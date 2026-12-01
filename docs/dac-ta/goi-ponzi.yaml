@@ -1,0 +1,201 @@
+# Gói ponzi, bản 1. Bản quy phạm; giải thích ở 06-phat-hien-va-goi.md.
+# Mọi khóa trừ `package` là payload của TypologyPublished. `package` là phần đóng gói: mỗi mục detectors
+# được phát hành bằng một DetectorRuleActivated. Đáp án kịch bản (scenario_ref, T0) không nằm trong tệp này.
+# Ngưỡng nằm ở bộ chính sách, ở đây chỉ ghi tên.
+# Trạng thái của chỉ báo: not_evaluable_when đúng và expr đúng thì not_evaluable; precondition sai thì failed; thiếu n_min thì theo short_is; còn lại theo expr.
+
+typology_id: ponzi
+version: 1
+policy_version: "ref, điền khi phát hành"
+
+canonical_params:
+  period: "rule:cluster_period"      # 7, 14 hoặc 30 ngày, 06 mục 4.1
+  window: "rule:whole_life"          # từ đầu cụm, tối đa policy.window_max
+  max_hops: 3
+  harm: {E_victim: "tổng vị thế ròng âm của người nạp đạt chuẩn người trả độc lập", E_other: "phần dòng vào còn lại", lambda: 0.3}
+
+indicators:
+  I1:
+    name: "Trả người nạp bằng tiền của người nạp khác"
+    is_core: true
+    tools: [counterparty_net_position, source_of_funds]
+    not_evaluable_when: "ponzi:ring_gate.transient exists"
+    expr: "ponzi:paid_by_others >= policy.ponzi.others_share"
+    n_min: {payees: 5, payouts: 5}
+    short_is: "failed nếu coverage đạt, ngược lại not_evaluable"
+    coverage_basis: "tiền ra có đích phân giải được"
+    source: "J.S. Held (2025)"
+  I2:
+    name: "Tập người nạp mở"
+    is_core: true
+    tools: [counterparty_net_position, growth_curve]
+    not_evaluable_when: "ponzi:ring_gate.transient exists"
+    precondition: "ponzi:paid_depositors >= policy.ponzi.min_paid"
+    expr: "ponzi:open_share >= policy.ponzi.open_share_min"
+    n_min: {new_units: 3, periods_with_new: 2, age: 3}
+    short_is: "failed nếu coverage đạt, ngược lại not_evaluable"
+    coverage_basis: "tiền vào có nguồn phân giải được"
+    source: "cơ chế; cần kiểm chứng"
+  I3:
+    name: "Vào và ra không cân theo kỳ"
+    is_core: false
+    tools: [counterparty_net_position]
+    expr: "period_balance >= policy.ponzi.imbalance_min"
+    n_min: {periods: 3}
+    short_is: not_evaluable
+    coverage_basis: "tiền giữa cụm và người nạp"
+    source: "cơ chế; cần kiểm chứng"
+  I4:
+    name: "Không có tiền ra cho hoạt động sinh lời thật"
+    is_core: false
+    tools: [trace_funds, business_consistency]
+    expr: "ponzi:productive_share <= policy.ponzi.productive_max"
+    n_min: {payees: 10}
+    short_is: not_evaluable
+    coverage_basis: "tiền ra có đích phân giải được, tính cả qua internal đã ghép"
+    source: "J.S. Held (2025); The Citizen (2021)"
+  I5:
+    name: "Người nạp mới tăng theo cấp số"
+    is_core: false
+    tools: [growth_curve]
+    expr: "any(new_payer_series trend_up policy.ponzi.growth_min, ponzi:out_over_new_in trend_up policy.ponzi.growth_min)"
+    n_min: {periods: 5}
+    short_is: not_evaluable
+    coverage_basis: "tiền vào có nguồn phân giải được"
+    source: "cơ chế; cần hiệu chỉnh"
+  I6:
+    name: "Khoản chi đều theo tỷ lệ cố định"
+    is_core: false
+    tools: [counterparty_net_position]
+    expr: "ponzi:fixed_rate_share >= policy.ponzi.fixed_share_min"
+    n_min: {repeat_payees: 5}
+    short_is: "failed nếu coverage đạt, ngược lại not_evaluable"
+    coverage_basis: "tiền giữa cụm và người nạp"
+    source: "lời hứa lãi cố định"
+  I7:
+    name: "Tiền trộn với chi tiêu cá nhân của người vận hành"
+    is_core: false
+    tools: [trace_funds]
+    expr: "ponzi:personal_share >= policy.ponzi.personal_min"
+    n_min: {payouts: 3}
+    short_is: failed
+    coverage_basis: "tiền ra có đích phân giải được"
+    source: "J.S. Held (2025)"
+  I8:
+    name: "Rút dần khi dòng vào chậm lại"
+    is_core: false
+    tools: [trace_funds, growth_curve]
+    precondition: "ponzi:inflow_vs_peak <= policy.ponzi.slow_ratio"
+    expr: "ponzi:drain_share >= policy.ponzi.drain_min"
+    n_min: {periods: 6}
+    short_is: not_evaluable
+    coverage_basis: "tiền ra, gồm cả tiền mặt và onchain"
+    source: "Banking Exchange"
+
+look_alikes:
+  hui:
+    name: "Hụi, họ"
+    tests:
+      h1: {name: "Không thêm chân sau kỳ đầu", expr: "ponzi:ring_gate.no_added_leg exists"}
+      h2: {name: "Tiền chéo dây, cận trên", expr: "ponzi:ring_gate.cross <= policy.ring_cross_tol"}
+      h3: {name: "Cân bằng trên cả cụm", expr: "ponzi:ring_gate.imbalance <= policy.ring_balance_tol"}
+      h4: {name: "Hụt ròng", expr: "ponzi:ring_gate.deficit <= policy.ring_deficit_tol"}
+      h5: {name: "Phủ tiền", expr: "ponzi:ring_gate.coverage >= policy.ring_coverage_min"}
+      h6: {name: "Cổng bền", expr: "ponzi:ring_gate.periods_on >= policy.ring_gate_periods"}
+    explains: ["ponzi:I3", "ponzi:I4", "ponzi:I7"]
+    reference_types: [L1_hui_thuong, L2_hui_bo_tham, L3_hui_the_chan, L4_hui_co_nguoi_vo, L5_hui_nhieu_day, L10_hui_vien_nhieu_day]
+  goi_von:
+    name: "Gọi vốn cộng đồng, startup"
+    min_age_periods: 8
+    tests:
+      g1: {name: "Ngành nghề đã xác minh", expr: "ponzi:verified_activity exists", coverage_basis: "hồ sơ doanh nghiệp đã xác minh"}
+      g2: {name: "Có chi sinh lời thật", expr: "ponzi:supplier_over_customer >= policy.ponzi.supplier_min", coverage_basis: "tiền ra có đích phân giải được, tính cả qua internal đã ghép"}
+      g3: {name: "Biên kinh doanh đủ trả người nạp", expr: "ponzi:margin_cover >= policy.ponzi.margin_cover_min", coverage_basis: "tiền vào có nguồn phân giải được và tiền ra có đích phân giải được, lấy số nhỏ hơn"}
+    explains: ["ponzi:I1", "ponzi:I2", "ponzi:I3", "ponzi:I5"]
+    reference_types: [L6_startup]
+  quy_nhom:
+    name: "Quỹ nhóm"
+    tests:
+      q1: {name: "Ít người", expr: "count_distinct(unit) <= policy.ponzi.group_max"}
+      q2: {name: "Quen nhau từ trước", expr: "ponzi:prior_ties_share >= policy.ponzi.ties_min"}
+      q3: {name: "Không thêm người", expr: "ponzi:late_joiners <= 0"}
+      q4: {name: "Chi cho mục đích chung", expr: "ponzi:common_purpose_share >= policy.ponzi.purpose_min"}
+      q5: {name: "Không ai rút nhiều hơn số đã nạp", expr: "net_winners <= 0"}
+    explains: ["ponzi:I3", "ponzi:I4"]
+    reference_types: [L7_quy_nhom]
+  gay_quy:
+    name: "Gây quỹ từ thiện, ủng hộ qua livestream"
+    tests:
+      t1: {name: "Không ai nhận lại quá số đã nạp", expr: "net_winners <= 0", coverage_basis: "tiền giữa cụm và người nạp"}
+      t2: {name: "Tiền tới người thụ hưởng ngoài cụm", expr: "ponzi:beneficiary_share >= policy.ponzi.beneficiary_min", coverage_basis: "tiền ra có đích phân giải được"}
+      t3: {name: "Không chi về cụm hay bên liên kết", expr: "ponzi:linked_out_share <= policy.ponzi.linked_out_max", coverage_basis: "tiền ra có đích phân giải được"}
+    explains: ["ponzi:I2", "ponzi:I3", "ponzi:I5"]
+    demote_to_unclassified: [t3]
+    reference_types: [L8_tu_thien]
+
+predicates:
+  "ponzi:paid_by_others":      {tools: [source_of_funds, counterparty_net_position, reconstruct_rosca], value: ratio_interval, n_min: 5, direction: both_ends, khuon: T}
+  "ponzi:paid_depositors":     {tools: [counterparty_net_position], value: count, n_min: 1, direction: up_only, khuon: Q}
+  "ponzi:open_share":          {tools: [counterparty_net_position, growth_curve, reconstruct_rosca], value: ratio, n_min: 3, direction: both, khuon: T}
+  "ponzi:productive_share":    {tools: [trace_funds, business_consistency], value: ratio, n_min: 10, direction: both, khuon: T}
+  "ponzi:out_over_new_in":     {tools: [growth_curve], value: series, n_min: 5, direction: both, khuon: T}
+  "ponzi:fixed_rate_share":    {tools: [counterparty_net_position], value: ratio, n_min: 5, direction: both, khuon: T}
+  "ponzi:personal_share":      {tools: [trace_funds], value: ratio, n_min: 3, direction: both, khuon: T}
+  "ponzi:inflow_vs_peak":      {tools: [growth_curve], value: ratio, n_min: 6, direction: both, khuon: T}
+  "ponzi:drain_share":         {tools: [trace_funds], value: ratio, n_min: 3, direction: both, khuon: T}
+  "ponzi:ring_gate":           {tools: [reconstruct_rosca], value: record, n_min: 4, direction: both, khuon: T}
+  "ponzi:verified_activity":   {tools: [business_consistency], value: bool, n_min: 1, direction: up_only, khuon: R}
+  "ponzi:supplier_over_customer": {tools: [trace_funds, business_consistency], value: ratio, n_min: 10, direction: both, khuon: T}
+  "ponzi:margin_cover":        {tools: [counterparty_net_position, trace_funds], value: ratio, n_min: 10, direction: both, khuon: T}
+  "ponzi:prior_ties_share":    {tools: [find_shared_links, trace_funds], value: ratio, n_min: 5, direction: up_only, khuon: T}
+  "ponzi:late_joiners":        {tools: [growth_curve], value: count, n_min: 3, direction: up_only, khuon: Q}
+  "ponzi:common_purpose_share": {tools: [trace_funds], value: ratio, n_min: 1, direction: both, khuon: T}
+  "ponzi:beneficiary_share":   {tools: [trace_funds], value: ratio, n_min: 1, direction: both, khuon: T}
+  "ponzi:linked_out_share":    {tools: [trace_funds, find_shared_links], value: ratio, n_min: 1, direction: up_only, khuon: T}
+
+tool_refs: {reconstruct_rosca: 1}
+
+allocation_methods:
+  same_ring_period: {gate: "ponzi:ring_gate", uses_finding: rotating_group}
+
+finding_kinds:
+  rotating_group:
+    components: "Transfer (khoản góp, khoản hốt)"
+    attributes:
+      start_period: int
+      period_days: int
+      leg_amount: money
+      legs: int
+      merged_rings: int          # số dây không tách được, 1 nếu chắc
+      operator_legs: int
+      replaced_legs: int
+      added_legs: int
+      cross_upper: ratio         # tiền chéo dây, cận trên
+      imbalance: ratio
+      deficit: ratio
+      coverage: ratio
+      unmatched_amount: money
+      ambiguous: "interval"
+
+registry_values:
+  complaint_kind: ["ponzi:stopped_paying", "ponzi:cannot_withdraw"]
+  action_kind: []                # chỉ dùng hành động của lõi
+
+dossier_template: "ponzi.dossier@1"
+action_templates: {suspicious_activity_report: lõi, trace_request: lõi, user_warning: lõi}
+edge_kinds: {}
+event_schemas: {}
+projection_rules: {}
+detector_refs: [ponzi.d1_tra_nguoi_nap, ponzi.d2_tang_truong, ponzi.d3_ty_le_co_dinh, ponzi.d4_rut_dan]
+
+labels: {finding_attributes: "S1 T1", component_refs: "S2 T1"}
+
+package:
+  format_version: 1
+  question: "Ai rút ra nhiều hơn số mình nạp, và phần chênh lấy từ hoạt động sinh lời thật hay từ tiền nạp của người khác?"
+  dossier_sections: [net_position_table, period_balance_table, growth_curve, money_inside, collapse_signs]
+  detectors:
+    ponzi.d1_tra_nguoi_nap: {kind: rule, indicators: [I1], reason_code: payback_depositors}
+    ponzi.d2_tang_truong:   {kind: rule, indicators: [I5], reason_code: payer_growth}
+    ponzi.d3_ty_le_co_dinh: {kind: rule, indicators: [I6], reason_code: fixed_rate}
+    ponzi.d4_rut_dan:       {kind: rule, indicators: [I8], reason_code: drain}

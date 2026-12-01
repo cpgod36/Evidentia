@@ -1,0 +1,1188 @@
+# Danh mục 64 sự kiện lõi của Evidentia, bản 1.
+# Đây là bản quy phạm (nguồn để sinh lược đồ và test). Luật đọc nó nằm ở 01-su-kien-va-phong-bi.md.
+#
+# Cách đọc một trường:   ten_truong[?]: "<kiểu> S<n> [T<n>] [external|agent|human]"
+#   dấu ? sau tên      : trường không bắt buộc, hoặc bắt buộc có điều kiện (xem rules)
+#   S<n>               : nhãn nhạy cảm của trường (bắt buộc ghi)
+#   T<n>               : nhãn chia sẻ; không ghi nghĩa là T0
+#   external|agent|human : nhãn author; không ghi nghĩa là system
+#
+# Các khóa của một sự kiện:
+#   demo       : true nếu lõi demo chạy đủ vòng; false nếu chỉ có lược đồ và test ghi
+#   family     : world (dữ kiện từ hệ thống ngoài) | derived (suy ra) | control (điều phối, quyết định) | audit (nhật ký)
+#   by         : các actor.kind được phép ghi
+#   assert     : loại dữ kiện
+#   conf       : nơi sinh confidence khi inferred: detector | resolver | matcher | g | none
+#   key        : khóa tự nhiên (trong một institution_id); ghi trùng khóa thì theo luật ghi lặp
+#   compart    : none | own:<kind> (tạo ngăn mới) | refs (theo bao đóng tham chiếu) | element (mã hóa theo phần tử)
+#   release    : lối ra khỏi ngăn mà sự kiện này được phép mang
+
+schema_catalog_version: 1
+
+compartment_kinds: [case, alert, sample, request, report, trace]
+
+# Tham chiếu tới các loại này không kéo ngăn.
+no_pull: [Typology, DetectorRule, PolicyVersion, Institution, OnboardingPoint, Party, Account,
+          ExternalAccount, Merchant, Device, PhoneNumber, EmailAddress, IPAddress, Session,
+          Transfer, Posting, BusinessProfile, BehaviorBaseline, ExternalEvent, ResolvedEntity, Edge]
+
+types:
+  id:        "ULID hoặc mã do hệ thống nguồn cấp, kèm tiền tố loại, ví dụ acc:bank-a:10021"
+  ref<X>:    "tham chiếu tới một thực thể hoặc sự kiện loại X"
+  ver_ref<X>: "ref<X>@version"
+  event_ref: "tham chiếu tới một sự kiện bất kỳ"
+  money:     "số nguyên, đơn vị nhỏ nhất của đồng tiền, >= 0"
+  int:       "số nguyên"
+  dec:       "số thập phân viết dạng chuỗi"
+  ratio:     "số thập phân trong [0,1]"
+  time:      "thời điểm UTC, tới micro giây"
+  date:      "ngày theo lịch"
+  bool:      "đúng/sai"
+  text:      "chữ tự do"
+  code:      "mã lý do trong danh sách đóng của lõi"
+  reg<L>:    "giá trị trong danh sách L của registry"
+  token:     "token do dịch vụ cấp token phát"
+  hash:      "SHA-256 trên dạng chuẩn, viết hex"
+  hmac:      "HMAC-SHA-256, khóa do tổ chức giữ"
+  key_ref:   "mã của một khóa mã hóa trong kho khóa"
+  enum(...): "danh sách đóng"
+  list<X>:   "danh sách có thứ tự"
+  map<K,V>:  "bảng ánh xạ"
+  endpoint:  "ref<Account> | ref<ExternalAccount> | ref<Merchant>"
+  Budget:    "{tool_calls: int, tokens: int, deadline: time}"
+  Window:    "{from: time, to: time}"
+  Scope:     "{accounts: list<endpoint>, institutions: list<ref<Institution>>, window: Window}"
+  Member:    "{ref: ref<Party>|ref<Account>, c: ratio, tier: enum(core,extended,reference), basis_families: list<enum(technical,identity,onboarding,coordinated_flow)>}"
+  TierChange: "{ref: ref<Party>|ref<Account>, from_tier: enum(core,extended,reference), to_tier: enum(core,extended,reference)}"
+  Claim:     "{stance: enum(supports,contradicts), expr: cây vị từ; đặc tả ở phần 3}"
+  Override:  "{id: hash, target_kind: enum(indicator,look_alike,novel_legit,unclassified), target_id: id, direction: enum(down,up), explains: list<id>, claims: list<Claim>}"
+  OverrideVerdict: "{override_id: hash, status: enum(stands,refuted,failed_mandatory,unresolved_ambiguous,unresolved_blind,not_run), mandatory_test_ref: ref<AgentStepRecorded>, objection_refs: list<id>}"
+  Objection: "{id: id, kind: enum(claim,test_request), claim: Claim, test_request: {target_kind: enum(look_alike,typology), target_id: id, tool: id, params: map<id,dec>}, note: text không chứa số}"
+  IndicatorRow: "{typology_id: id, indicator_id: id, state: enum(met,failed,not_evaluable,explained), explained_by: hash|id, coverage: ratio, evidence: list<id>}"
+  DecisiveRef: "{ref: id, kind: enum(claim,indicator,look_alike,override), stance: enum(supports,contradicts), state: id}"
+  Verdict:   "{top: {hypothesis_kind: enum(typology,look_alike,novel_legit,unclassified,no_match), id: id}, ranking: list<id>}"
+  DrawProof: "{pool_hash: hash, seed_commitment: hmac, index: int, excluded: list<id>}"
+  AddedRef:  "{ref: endpoint, claim: Claim}"
+  ShiftClaim: "{ref: id, steps: enum(-1,1), claim: Claim}"
+  CheckFail: "{check: code, at: id}"
+  Escalation: "{trigger: enum(sar_48h), reason_code: code, reason_text: text, paired_action_id: ref<Action>}"
+  KeyedRef:  "{ref: id, key_ref: key_ref}"
+
+registry_lists: [complaint_kind, action_kind, external_event_kind, finding_kind, allocation_method, purpose_category]
+
+events:
+
+  # ---------- Thế giới (9) ----------
+  PartyRegistered:
+    group: the_gioi
+    demo: true
+    family: world
+    by: [system]
+    assert: [observed]
+    key: [party_id]
+    compart: none
+    payload:
+      party_id: "ref<Party> S2"
+      party_kind: "enum(individual,organization) S1"
+      display_name: "text S2 external"
+      phone_token: "token S2 T1"
+      email_token?: "token S2 T1"
+  KYCVerified:
+    group: the_gioi
+    demo: true
+    family: world
+    by: [system, human]
+    assert: [observed, attested]
+    key: [party_id, occurred_at]
+    compart: none
+    payload:
+      party_id: "ref<Party> S2"
+      level: "enum(basic,full) S1"
+      method: "enum(counter,ekyc,nfc_chip) S1"
+  AccountOpened:
+    group: the_gioi
+    demo: true
+    family: world
+    by: [system]
+    assert: [observed]
+    key: [account_id]
+    compart: none
+    payload:
+      account_id: "ref<Account> S2 T1"
+      account_type: "enum(current,wallet,card,loan,crypto_custodial,merchant_settlement,internal) S1"
+      holder_party_id: "ref<Party> S2"
+      currency: "code S0"
+      opened_channel: "enum(branch,agent,app,web) S1"
+      onboarding_point_id: "ref<OnboardingPoint> S1"
+    rules: ["account_type = internal thì holder_party_id là Party của chính tổ chức"]
+  OnboardingPointRegistered:
+    group: the_gioi
+    demo: true
+    family: world
+    by: [system]
+    assert: [observed]
+    key: [onboarding_point_id]
+    compart: none
+    payload:
+      onboarding_point_id: "ref<OnboardingPoint> S1"
+      point_kind: "enum(branch,agent,staff,digital) S1"
+      parent_point_id?: "ref<OnboardingPoint> S1"
+      area_code?: "code S1"
+  DeviceBound:
+    group: the_gioi
+    demo: true
+    family: world
+    by: [system]
+    assert: [observed]
+    key: [account_id, device_id, occurred_at]
+    compart: none
+    payload:
+      account_id: "ref<Account> S2 T1"
+      device_id: "ref<Device> S2 T1"
+      binding_method: "enum(otp,biometric,counter) S1"
+  SessionStarted:
+    group: the_gioi
+    demo: true
+    family: world
+    by: [system]
+    assert: [observed]
+    key: [session_id]
+    compart: none
+    payload:
+      session_id: "ref<Session> S1"
+      account_id: "ref<Account> S2 T1"
+      device_id: "ref<Device> S2 T1"
+      ip_id: "ref<IPAddress> S1 T1"
+      auth_method: "enum(password,otp,biometric) S1"
+  MerchantOnboarded:
+    group: the_gioi
+    demo: true
+    family: world
+    by: [system]
+    assert: [observed]
+    key: [merchant_id]
+    compart: none
+    payload:
+      merchant_id: "ref<Merchant> S1 T2"
+      mcc: "code S0 T2"
+      legal_name: "text S2 external"
+      settlement_account_id: "ref<Account> S2 T1"
+  BusinessProfileDeclared:
+    group: the_gioi
+    demo: true
+    family: world
+    by: [system]
+    assert: [observed]
+    key: [party_id, occurred_at]
+    compart: none
+    payload:
+      party_id: "ref<Party> S2"
+      activity_kind: "code S1 external"
+      description?: "text S2 external"
+      sales_channel: "enum(marketplace,social,store,other) S1 external"
+      expected_monthly_volume?: "money S1 external"
+  BusinessProfileVerified:
+    group: the_gioi
+    demo: true
+    family: world
+    by: [system, human]
+    assert: [attested]
+    key: [party_id, occurred_at]
+    compart: none
+    payload:
+      party_id: "ref<Party> S2"
+      profile_ref: "event_ref S1"
+      verification_method: "enum(license,marketplace_link,site_visit) S1"
+      verified_by: "id S2"
+      verified_fields: "list<enum(activity_kind,sales_channel,expected_monthly_volume)> S1"
+      result: "enum(match,mismatch) S1"
+    rules: ["chỉ trường trong verified_fields với result = match mới thành attested"]
+
+  # ---------- Tiền (5) ----------
+  TransferInitiated:
+    group: tien
+    demo: true
+    family: world
+    by: [system]
+    assert: [observed]
+    key: [transfer_id]
+    compart: none
+    payload:
+      transfer_id: "ref<Transfer> S1 T2"
+      end_to_end_id?: "id S2 T1"
+      rail: "enum(internal,interbank_fast,card,bill_payment,cash,onchain,cross_border) S1 T2"
+      from_ref: "endpoint S2 T1"
+      to_ref: "endpoint S2 T1"
+      amount: "money S1 T2"
+      currency: "code S0 T2"
+      purpose_text?: "text S2 external"
+      purpose_category?: "reg<purpose_category> S1 external"
+      session_id?: "ref<Session> S1"
+    rules:
+      - "end_to_end_id bắt buộc khi rail là interbank_fast hoặc cross_border, hoặc khi một đầu là tài khoản internal"
+      - "purpose_category do bộ phân loại tất định trong tổ chức điền; mang author = external vì suy từ purpose_text"
+  TransferCompleted:
+    group: tien
+    demo: true
+    family: world
+    by: [system]
+    assert: [observed]
+    key: [transfer_id]
+    compart: none
+    payload:
+      transfer_id: "ref<Transfer> S1 T2"
+      completed_at: "time S1 T2"
+      fx_rate?: "dec S0"
+  TransferReversed:
+    group: tien
+    demo: true
+    family: world
+    by: [system]
+    assert: [observed]
+    key: [reversal_transfer_id]
+    compart: none
+    payload:
+      transfer_id: "ref<Transfer> S1 T2"
+      reversal_transfer_id: "ref<Transfer> S1 T2"
+      reason_code: "code S1"
+  InboundTransferReceived:
+    group: tien
+    demo: true
+    family: world
+    by: [system]
+    assert: [observed]
+    key: [transfer_id]
+    compart: none
+    payload:
+      transfer_id: "ref<Transfer> S1 T2"
+      end_to_end_id: "id S2 T1"
+      to_account_id: "ref<Account> S2 T1"
+      amount: "money S1 T2"
+      currency: "code S0 T2"
+      from_external_account: "ref<ExternalAccount> S2 T1"
+      from_institution: "ref<Institution> S0 T2"
+      name_as_seen?: "text S2 external"
+  PostingRecorded:
+    group: tien
+    demo: true
+    family: world
+    by: [system]
+    assert: [observed]
+    key: [posting_id]
+    compart: none
+    payload:
+      posting_id: "ref<Posting> S1"
+      transfer_id: "ref<Transfer> S1 T2"
+      account_id: "ref<Account> S2 T1"
+      direction: "enum(debit,credit) S1"
+      amount: "money S1"
+      currency: "code S0"
+      amount_base: "money S1"
+      fx_source: "code S0"
+      value_date: "date S1"
+      posting_seq: "int S1"
+      balance_after: "int S1"
+
+  # ---------- Tín hiệu bên ngoài (3) ----------
+  VictimReportReceived:
+    group: tin_hieu
+    demo: true
+    family: world
+    by: [human, system]
+    assert: [observed, attested]
+    key: [report_id]
+    compart: "own:report"
+    payload:
+      report_id: "ref<VictimReport> S2"
+      complaint_kind: "reg<complaint_kind> S2 external"
+      reporter_account_ref: "ref<Account> S2"
+      transfer_refs: "list<ref<Transfer>> S2 external"
+      matched_transfer_refs: "list<ref<Transfer>> S2"
+      claimed_amount?: "money S2 external"
+      counterparty_tokens?: "list<token> S2 T1"
+      narrative_ref?: "id S2 external"
+      intake_method: "enum(form,agent_drafted) S1"
+      attested_by?: "id S2"
+      key_ref: "key_ref S1"
+      retention_until: "time S1"
+    rules: ["intake_method = agent_drafted thì chỉ thành cớ khi có attested_by"]
+  ExternalEventPublished:
+    group: tin_hieu
+    demo: true
+    family: world
+    by: [system]
+    assert: [observed]
+    key: [event_id]
+    compart: none
+    payload:
+      event_id: "ref<ExternalEvent> S0 T3"
+      event_kind: "reg<external_event_kind> S0 T3"
+      starts_at: "time S0 T3"
+      ends_at: "time S0 T3"
+      region?: "code S0 T3"
+      source: "text S0 T3"
+  PayeeCheckPerformed:
+    group: tin_hieu
+    demo: false
+    family: world
+    by: [system]
+    assert: [observed]
+    key: [check_id]
+    compart: none
+    payload:
+      check_id: "id S1"
+      payee_token: "token S2 T1"
+      risk_level: "enum(low,medium,high) S2"
+      payer_verified: "bool S1"
+      in_transfer_flow: "bool S1"
+      transfer_ref?: "ref<Transfer> S1"
+      proceeded: "bool S1"
+
+  # ---------- Phát hiện (7) ----------
+  AlertRaised:
+    group: phat_hien
+    demo: true
+    family: derived
+    by: [system]
+    assert: [inferred]
+    conf: detector
+    key: [alert_id]
+    compart: "own:alert"
+    payload:
+      alert_id: "ref<Alert> S2"
+      detector_id: "ref<DetectorRule> S1"
+      detector_version: "int S1"
+      detector_kind: "enum(rule,model,anomaly) S1"
+      typology_id?: "ref<Typology> S1"
+      score: "ratio S2"
+      subject_refs: "list<ref<ResolvedEntity>|endpoint> S2"
+      reason_codes: "list<code> S2"
+      key_ref: "key_ref S1"
+      retention_until: "time S1"
+    rules: ["typology_id trống khi và chỉ khi detector_kind = anomaly"]
+  AlertTriaged:
+    group: phat_hien
+    demo: true
+    family: control
+    by: [agent, human]
+    assert: [inferred, attested]
+    conf: none
+    key: [alert_id]
+    compart: refs
+    payload:
+      alert_id: "ref<Alert> S2"
+      triage_outcome: "enum(open_case,merge,dismiss) S2"
+      case_id?: "ref<Case> S2"
+    rules: ["case_id bắt buộc khi open_case hoặc merge; actor agent không ghi được dismiss"]
+  RandomSampleDrawn:
+    group: phat_hien
+    demo: true
+    family: control
+    by: [system]
+    assert: [observed]
+    key: [sample_id]
+    compart: "own:sample"
+    payload:
+      sample_id: "ref<Sample> S1"
+      policy_version: "ref<PolicyVersion> S0"
+      frame_commitment: "hmac S1"
+      seed_commitment: "hmac S1"
+      stratum: "code S1"
+      inclusion_prob: "ratio S1"
+      selected_count: "int S1"
+      selected_refs: "list<KeyedRef> S2"
+      retention_until: "time S1"
+  EntityResolved:
+    group: phat_hien
+    demo: true
+    family: derived
+    by: [system]
+    assert: [inferred]
+    conf: resolver
+    key: [resolved_entity_id, version]
+    compart: none
+    payload:
+      resolved_entity_id: "ref<ResolvedEntity> S2"
+      version: "int S1"
+      members: "list<Member> S2"
+      confidence: "ratio S1"
+  EntityResolutionRevised:
+    group: phat_hien
+    demo: true
+    family: derived
+    by: [system]
+    assert: [inferred]
+    conf: resolver
+    key: [resolved_entity_id, new_version]
+    compart: none
+    payload:
+      resolved_entity_id: "ref<ResolvedEntity> S2"
+      previous_version: "int S1"
+      new_version: "int S1"
+      added_members: "list<Member> S2"
+      removed_members: "list<Member> S2"
+      tier_changes: "list<TierChange> S2"
+      successor_ids?: "list<ref<ResolvedEntity>> S2"
+      reason_code: "code S1"
+    rules: ["không được nêu case_id hay bất kỳ tham chiếu có ngăn nào, để phép gộp không rò việc điều tra"]
+  BehaviorBaselineUpdated:
+    group: phat_hien
+    demo: true
+    family: derived
+    by: [system]
+    assert: [inferred]
+    conf: none
+    key: [account_id, window]
+    compart: none
+    payload:
+      account_id: "ref<Account> S2 T1"
+      window: "Window S1"
+      baseline_ref: "ref<BehaviorBaseline> S1"
+      drift_score: "dec S1"
+  ReviewQueueRanked:
+    group: phat_hien
+    demo: true
+    family: control
+    by: [coordinator]
+    assert: [observed]
+    key: [queue_id, ranking_version]
+    compart: element
+    payload:
+      queue_id: "enum(investigation,review) S1"
+      ranking_version: "int S1"
+      ranked_refs: "list<id> S2"
+      scores: "list<dec> S2"
+      shift_claims: "list<ShiftClaim> S2 agent"
+      reserved_share: "ratio S1"
+      policy_version: "ref<PolicyVersion> S0"
+
+  # ---------- Vòng đời vụ (11) ----------
+  InvestigationRequested:
+    group: vong_doi
+    demo: true
+    family: control
+    by: [human]
+    assert: [observed]
+    key: [request_id]
+    compart: "own:request"
+    payload:
+      request_id: "ref<InvestigationRequest> S2"
+      requested_by: "id S2"
+      basis_kind: "enum(suspicious_behavior,regulator_notice,internal_referral,other_listed) S2"
+      basis_commitment: "hmac S1"
+      subject_refs: "list<ref<ResolvedEntity>|endpoint> S2"
+      scope: "Scope S2"
+      key_ref: "key_ref S1"
+      retention_until: "time S1"
+  InvestigationDecided:
+    group: vong_doi
+    demo: true
+    family: control
+    by: [human, coordinator]
+    assert: [attested, observed]
+    key: [decision_for, decided_by]
+    compart: refs
+    payload:
+      decision_for: "list<ref<InvestigationRequest>|ref<VictimReport>|ref<Case>> S2"
+      outcome: "enum(approved,declined,expired) S2"
+      decided_by: "id S2"
+      draw_proof: "DrawProof S2"
+      conflict_check_ref: "ref<ConflictCheckPerformed> S2"
+    rules:
+      - "approved và declined do human ghi (attested); expired do coordinator ghi (observed)"
+      - "decided_by khác người yêu cầu và khác attested_by của báo cáo"
+  ConflictCheckPerformed:
+    group: vong_doi
+    demo: true
+    family: control
+    by: [coordinator]
+    assert: [observed]
+    key: [check_id]
+    compart: refs
+    read_role: coordinator_only
+    payload:
+      check_id: "id S1"
+      purpose: "enum(approve,assign) S1"
+      request_id?: "ref<InvestigationRequest> S2"
+      report_ids?: "list<ref<VictimReport>> S2"
+      case_id?: "ref<Case> S2"
+      checked_refs: "list<id> S2"
+      result: "enum(clear,linked,unknown) S2"
+      link_refs: "list<id> S2"
+    rules: ["đúng một trong request_id, report_ids, case_id có giá trị"]
+  CaseOpened:
+    group: vong_doi
+    demo: true
+    family: control
+    by: [agent, human, coordinator]
+    assert: [observed]
+    key: [case_id]
+    compart: "own:case"
+    payload:
+      case_id: "ref<Case> S2"
+      trigger_kind: "enum(alert,random_sample,sealed_escalation,victim_report,linked_case,human_request,inbound_trace,data_revision) S2"
+      trigger_ref: "event_ref S2"
+      subject_cluster_ref: "ver_ref<ResolvedEntity> S2"
+      scope: "Scope S2"
+      budget: "Budget S1"
+      priority: "dec S2"
+      read_mode: "enum(open,sealed) S2"
+      policy_version: "ref<PolicyVersion> S0"
+      key_ref: "key_ref S1"
+      supersedes_case_id?: "ref<Case> S2"
+    rules:
+      - "lõi demo từ chối trigger_kind = data_revision và inbound_trace (ngoài phạm vi)"
+      - "agent chỉ ghi được với trigger_kind = alert"
+  CaseStatusChanged:
+    group: vong_doi
+    demo: true
+    family: control
+    by: [coordinator]
+    assert: [observed]
+    key: [case_id, ledger_offset]
+    compart: refs
+    payload:
+      case_id: "ref<Case> S2"
+      from_status: "enum(opened,investigating,challenging,revising,sealed_scoring,submitted,under_review,monitoring,insufficient,fallback_delivered,closed) S2"
+      to_status: "enum(opened,investigating,challenging,revising,sealed_scoring,submitted,under_review,monitoring,insufficient,fallback_delivered,closed) S2"
+      reason_code: "code S2"
+      read_mode?: "enum(open,sealed) S2"
+      assignees?: "list<id> S2"
+      draw_proof?: "DrawProof S2"
+      trigger_ref?: "event_ref S2"
+    rules:
+      - "read_mode bắt buộc khi sealed_scoring -> investigating"
+      - "assignees và draw_proof bắt buộc khi vào under_review hoặc khi thêm người thứ hai"
+      - "trigger_ref bắt buộc khi rời monitoring để điều tra lại"
+  CaseScopeChanged:
+    group: vong_doi
+    demo: true
+    family: control
+    by: [agent, human]
+    assert: [observed]
+    key: [case_id, ledger_offset]
+    compart: refs
+    payload:
+      case_id: "ref<Case> S2"
+      added_refs: "list<AddedRef> S2"
+      removed_refs: "list<endpoint> S2"
+      reason: "text S2 agent"
+      cumulative_added: "int S1"
+      requested_by: "id S2"
+      approved_by?: "id S2"
+    rules: ["approved_by bắt buộc, là người, khi cumulative_added vượt trần của bộ chính sách"]
+  CaseBudgetGranted:
+    group: vong_doi
+    demo: true
+    family: control
+    by: [human]
+    assert: [attested]
+    key: [case_id, round]
+    compart: refs
+    payload:
+      case_id: "ref<Case> S2"
+      granted_by: "id S2"
+      budget_delta: "Budget S1"
+      round: "int S1"
+    rules: ["round <= N; mỗi thành phần của budget_delta <= 50% ngân sách ở CaseOpened"]
+  CaseBudgetExhausted:
+    group: vong_doi
+    demo: true
+    family: control
+    by: [system]
+    assert: [observed]
+    key: [case_id, ledger_offset]
+    compart: refs
+    payload:
+      case_id: "ref<Case> S2"
+      budget_used: "Budget S1"
+      open_questions: "list<id> S2"
+  CasesLinked:
+    group: vong_doi
+    demo: true
+    family: control
+    by: [coordinator]
+    assert: [inferred]
+    conf: matcher
+    key: [case_a, case_b]
+    compart: element
+    payload:
+      case_a: "ref<Case> S2"
+      case_b: "ref<Case> S2"
+      shared_refs: "list<id> S2"
+      confidence: "ratio S2"
+      proposed_by: "id S2"
+    rules: ["tầng điều phối dựng; agent hoặc người chỉ đề xuất, ghi ở proposed_by"]
+  PopulationCapReached:
+    group: vong_doi
+    demo: true
+    family: control
+    by: [coordinator]
+    assert: [observed]
+    key: [period, cap_kind, cap_scope, level]
+    compart: none
+    read_role: coordinator_and_audit
+    payload:
+      period: "code S1"
+      cap_kind: "enum(total,per_pack,human_request,victim_report,inbound_trace,sealed) S1"
+      cap_scope?: "id S1"
+      level: "enum(80,100) S1"
+      used: "int S1"
+      cap: "int S1"
+      policy_version: "ref<PolicyVersion> S0"
+    rules: ["không mang tham chiếu tới vụ hay chủ thể nào"]
+  CaseClosed:
+    group: vong_doi
+    demo: true
+    family: control
+    by: [coordinator]
+    assert: [observed]
+    key: [case_id]
+    compart: refs
+    payload:
+      case_id: "ref<Case> S2"
+      close_reason: "enum(disposition,scored_unread,trace_answered) S2"
+      disposition_id?: "ref<Disposition> S2"
+      closed_by: "id S2"
+      sealed: "bool S2"
+      key_ref: "key_ref S1"
+      retention_until: "time S1"
+    rules:
+      - "disposition_id có khi và chỉ khi close_reason = disposition"
+      - "sealed = true khi và chỉ khi kết luận là không đáng ngờ, hoặc close_reason = scored_unread"
+      - "từ chối khi còn hành động của vụ đang chờ, đã duyệt chưa thi hành, hoặc lỗi; SAR coi là thi hành khi có ReportFiled, bị bác khi đủ số ActionRejected (phần 9 mục 2.5, 4.1)"
+
+  # ---------- Điều tra (10) ----------
+  HypothesisProposed:
+    group: dieu_tra
+    demo: true
+    family: derived
+    by: [agent, human]
+    assert: [inferred, attested]
+    conf: none
+    key: [hypothesis_id]
+    compart: refs
+    payload:
+      hypothesis_id: "ref<Hypothesis> S2"
+      case_id: "ref<Case> S2"
+      statement?: "text S2 agent"
+      statement_template: "id S1"
+      hypothesis_kind: "enum(typology,look_alike,novel_legit,unclassified) S2"
+      typology_id?: "ref<Typology> S2"
+      look_alike_id?: "id S2"
+      explains?: "list<id> S2"
+    rules:
+      - "typology_id bắt buộc với typology; look_alike_id với look_alike; explains với novel_legit"
+      - "statement trống khi agent chạy trên model ngoài tổ chức"
+  EvidenceAttached:
+    group: dieu_tra
+    demo: true
+    family: derived
+    by: [agent, human]
+    assert: [inferred, attested]
+    conf: none
+    key: [evidence_id]
+    compart: refs
+    payload:
+      evidence_id: "ref<Evidence> S2"
+      hypothesis_id: "ref<Hypothesis> S2"
+      case_id: "ref<Case> S2"
+      ref: "id S2"
+      stance: "enum(supports,contradicts) S2"
+      claim_id: "hash S2"
+      claim: "Claim S2"
+  EvidenceRevalidated:
+    group: dieu_tra
+    demo: true
+    family: control
+    by: [system]
+    assert: [observed]
+    key: [case_id, ref, cause_ref]
+    compart: refs
+    payload:
+      ref: "id S2"
+      case_id: "ref<Case> S2"
+      cause_ref: "event_ref S2"
+      cluster_ref: "ver_ref<ResolvedEntity> S2"
+      at_ledger_offset: "int S1"
+      projection_version: "int S1"
+      state_at_submission: "id S2"
+      result: "enum(holds,flips,not_evaluable) S2"
+      changed: "bool S2"
+    rules: ["changed = true khi result = flips, hoặc khi trạng thái lúc nộp là met/failed mà nay not_evaluable"]
+  HypothesisChallenged:
+    group: dieu_tra
+    demo: true
+    family: derived
+    by: [agent, human]
+    assert: [inferred, attested]
+    conf: none
+    key: [case_id, hypothesis_id, round]
+    compart: refs
+    payload:
+      hypothesis_id: "ref<Hypothesis> S2"
+      case_id: "ref<Case> S2"
+      round: "int S1"
+      verdict: "enum(pass,fail,unresolved) S2"
+      override_verdicts: "list<OverrideVerdict> S2"
+      objections: "list<Objection> S2 agent"
+      tests_run: "list<ref<AgentStepRecorded>> S2"
+      top_contradictions: "list<id> S2"
+      missing_evidence: "list<id> S2"
+      challenger_model: "id S1"
+    rules: ["verdict phải bằng giá trị tính từ override_verdicts; khác thì từ chối ghi"]
+  AgentStepRecorded:
+    group: dieu_tra
+    demo: true
+    family: audit
+    by: [agent, system]
+    assert: [observed]
+    key: [step_id]
+    compart: refs
+    release: [history_count]
+    payload:
+      step_id: "id S1"
+      case_id: "ref<Case> S2"
+      phase: "enum(investigating,challenging,revising,sealed_scoring,under_review) S1"
+      agent_id: "id S1"
+      agent_version: "id S1"
+      tool: "id S1"
+      tool_version: "int S1"
+      input: "map<id,id> S2"
+      at_ledger_offset: "int S1"
+      projection_version: "int S1"
+      status: "enum(ok,error) S1"
+      error_class?: "enum(infra,semantic,external_induced) S1"
+      output_hash: "hash S1"
+      duration_ms: "int S1"
+      tokens_in?: "int S1"
+      tokens_out?: "int S1"
+      prompt_hmac?: "hash S1"
+      gate_seq?: "int S1"
+    rules:
+      - "tool = model_call thì tokens_in, tokens_out, prompt_hmac bắt buộc; tool khác thì cấm. tokens_out = 0 khi model lỗi"
+      - "gate_seq có khi và chỉ khi tool = model_call và model ở ngoài tổ chức; trỏ đúng một dòng nhật ký cổng có cùng content_hmac"
+      - "agent_id = core hoặc validator thì actor.kind = system và không trừ ngân sách"
+      - "tool = propose_override mang toàn văn override trong input"
+      - "release chỉ được mang khi tool = customer_history"
+  FindingDerived:
+    group: dieu_tra
+    demo: true
+    family: derived
+    by: [system]
+    assert: [inferred]
+    conf: matcher
+    key: [finding_id]
+    compart: refs
+    payload:
+      finding_id: "ref<DerivedFinding> S2"
+      finding_kind: "reg<finding_kind> S1"
+      schema_ref: "id S0"
+      case_id: "ref<Case> S2"
+      component_refs: "list<id> S2"
+      attributes: "map<id,id> S2"
+      match_confidence: "ratio S1"
+      projection_version: "int S1"
+  DossierReturned:
+    group: dieu_tra
+    demo: true
+    family: audit
+    by: [system]
+    assert: [observed]
+    key: [case_id, ledger_offset]
+    compart: refs
+    payload:
+      case_id: "ref<Case> S2"
+      return_kind: "enum(dossier,override) S1"
+      phase: "enum(investigating,challenging,revising,sealed_scoring) S1"
+      attempt: "int S1"
+      failed_checks: "list<CheckFail> S2"
+      override_key?: "hash S2"
+      override_id?: "hash S2"
+    rules: ["override_key và override_id bắt buộc khi return_kind = override"]
+  DossierSubmitted:
+    group: dieu_tra
+    demo: true
+    family: derived
+    by: [agent, system]
+    assert: [inferred]
+    conf: g
+    key: [dossier_id, version]
+    compart: refs
+    payload:
+      dossier_id: "ref<Dossier> S2"
+      case_id: "ref<Case> S2"
+      version: "int S1"
+      dossier_offset: "int S1"
+      c1_verdict: "Verdict S2"
+      agent_verdict: "Verdict S2"
+      overrides: "list<Override> S2"
+      indicator_table: "list<IndicatorRow> S2"
+      cluster_ref: "ver_ref<ResolvedEntity> S2"
+      top_hypothesis: "ref<Hypothesis> S2"
+      confidence?: "ratio S2"
+      typology_versions: "map<ref<Typology>,int> S1"
+      g_version: "id S0"
+      reference_set_version: "id S0"
+      policy_version: "ref<PolicyVersion> S0"
+      decisive_refs: "list<DecisiveRef> S2"
+      top_contradictions: "list<id> S2"
+      amount_at_risk: "money S2"
+      inflow_7d: "money S2"
+      suspicious_transfer_refs: "list<ref<Transfer>> S2"
+      draft_action_ids: "list<ref<Action>> S2"
+      produced_by: "enum(agent,rule_fallback) S1"
+      fallback_reason?: "code S1"
+      challenge_status: "enum(run,not_run) S1"
+      validator_report: "ref<AgentStepRecorded> S2"
+      flags: "list<enum(stale_claims_dropped,report_followup)> S2"
+    rules:
+      - "flags do bộ kiểm điền, được rỗng; approvals_required được tính lại từ trường này"
+      - "report_followup có khi và chỉ khi vụ đã có ReportFiled trước bản hồ sơ này"
+      - "confidence có khi và chỉ khi top_hypothesis có hypothesis_kind = typology"
+      - "decisive_refs do bộ kiểm điền; bộ kiểm từ chối bản do agent tự điền"
+      - "produced_by = rule_fallback thì actor.kind = system và fallback_reason bắt buộc"
+  DossierQuestionAnswered:
+    group: dieu_tra
+    demo: true
+    family: derived
+    by: [agent]
+    assert: [inferred]
+    conf: none
+    key: [dossier_id, question_ref]
+    compart: refs
+    payload:
+      dossier_id: "ref<Dossier> S2"
+      asked_by: "id S2"
+      question_ref: "id S2 human"
+      answer_claims: "list<Claim> S2"
+      validator_result: "enum(pass,fail) S1"
+  RecordAccessed:
+    group: dieu_tra
+    demo: true
+    family: audit
+    by: [system]
+    assert: [observed]
+    key: [case_id, reader, ledger_offset]
+    compart: refs
+    payload:
+      case_id: "ref<Case> S2"
+      reader: "id S2"
+      refs: "list<id> S2"
+      purpose: "enum(review,approve_action,answer_question,audit) S1"
+
+  # ---------- Quyết định (8) ----------
+  DossierReviewed:
+    group: quyet_dinh
+    demo: true
+    family: control
+    by: [human]
+    assert: [attested]
+    key: [dossier_id, version, actor]
+    compart: refs
+    payload:
+      dossier_id: "ref<Dossier> S2"
+      version: "int S1"
+      outcome: "enum(approved,rejected,monitoring,more_requested) S2"
+      reason_codes: "list<code> S2"
+      questions?: "list<text> S2 human"
+      review_seconds: "int S1"
+  ActionRequested:
+    group: quyet_dinh
+    demo: true
+    family: control
+    by: [agent, human, system]
+    assert: [observed]
+    key: [action_id]
+    compart: refs
+    payload:
+      action_id: "ref<Action> S2"
+      case_id: "ref<Case> S2"
+      dossier_id: "ref<Dossier> S2"
+      action_kind: "reg<action_kind> S2"
+      target_ref: "id S2"
+      justification: "list<hash> S2"
+      approvals_required: "enum(1,2) S1"
+      produced_by: "enum(agent,rule_fallback,human) S1"
+      reason_codes?: "list<code> S2"
+    rules:
+      - "reason_codes chỉ người ghi; bắt buộc, không rỗng, khi người đề xuất user_warning mà lõi không tự nháp (9.A3)"
+      - "bản nháp của agent chỉ được ghi trong cùng lô với DossierSubmitted chứa nó"
+      - "justification là danh sách claim_id có trong hồ sơ, không phải văn xuôi"
+  ActionApproved:
+    group: quyet_dinh
+    demo: true
+    family: control
+    by: [human]
+    assert: [attested]
+    key: [action_id, approved_by]
+    compart: refs
+    payload:
+      action_id: "ref<Action> S2"
+      approved_by: "id S2"
+      escalation?: "Escalation S2 human"
+    rules: ["escalation bắt buộc khi duyệt user_warning hoặc account_restriction qua leo thang 48 giờ"]
+  ActionRejected:
+    group: quyet_dinh
+    demo: true
+    family: control
+    by: [human]
+    assert: [attested]
+    key: [action_id, rejected_by]
+    compart: refs
+    payload:
+      action_id: "ref<Action> S2"
+      rejected_by: "id S2"
+      reason: "code S2"
+      escalation?: "Escalation S2 human"
+    rules: ["escalation bắt buộc khi từ chối trong phiên leo thang 48 giờ"]
+  ActionExecuted:
+    group: quyet_dinh
+    demo: true
+    family: control
+    by: [system]
+    assert: [observed]
+    key: [action_id]
+    compart: refs
+    release: [action]
+    payload:
+      action_id: "ref<Action> S2"
+      executed_at: "time S2"
+      expires_at?: "time S2"
+      result: "enum(done,failed) S2"
+      release_ref: "id S1"
+    rules: ["từ chối khi số ActionApproved từ những người khác nhau nhỏ hơn approvals_required"]
+  ActionRevoked:
+    group: quyet_dinh
+    demo: true
+    family: control
+    by: [human]
+    assert: [attested]
+    key: [action_id, revoked_by]
+    compart: refs
+    payload:
+      action_id: "ref<Action> S2"
+      revoked_by: "id S2"
+      reason_code: "code S2"
+  DispositionRecorded:
+    group: quyet_dinh
+    demo: true
+    family: control
+    by: [human]
+    assert: [attested]
+    key: [disposition_id, decided_by]
+    compart: refs
+    payload:
+      disposition_id: "ref<Disposition> S2"
+      case_id: "ref<Case> S2"
+      outcome: "enum(not_suspicious,monitor,suspicious_report) S2"
+      decided_by: "id S2"
+      approvals_required: "enum(1,2) S1"
+      monitor_until?: "time S2"
+      rationale: "text S2 human"
+    rules:
+      - "monitor_until bắt buộc khi outcome = monitor"
+      - "từ chối khi cùng người chưa có DossierReviewed trên bản hồ sơ mới nhất"
+      - "outcome trái với agent_verdict hoặc c1_verdict thì DossierReviewed đó phải có reason_codes không rỗng (9.D4)"
+  ReportFiled:
+    group: quyet_dinh
+    demo: true
+    family: control
+    by: [human]
+    assert: [attested]
+    key: [report_id]
+    compart: refs
+    payload:
+      report_id: "ref<Report> S2"
+      case_id: "ref<Case> S2"
+      action_id: "ref<Action> S2"
+      report_type: "code S2"
+      reference_no: "id S2"
+
+  # ---------- Học và quản trị (6) ----------
+  TypologyProposed:
+    group: hoc
+    demo: false
+    family: derived
+    by: [agent]
+    assert: [inferred]
+    conf: none
+    key: [candidate_id]
+    compart: element
+    payload:
+      candidate_id: "id S1"
+      case_ids: "list<ref<Case>> S2"
+      indicators_draft: "map<id,id> S2 agent"
+      look_alikes_draft: "map<id,id> S2 agent"
+      support_count: "int S2"
+  TypologyPublished:
+    group: hoc
+    demo: true
+    family: control
+    by: [human]
+    assert: [attested]
+    key: [typology_id, version]
+    compart: none
+    release: [aggregate]
+    payload:
+      typology_id: "ref<Typology> S0 T3"
+      version: "int S0 T3"
+      indicators: "map<id,id> S0 T3"
+      look_alikes: "map<id,id> S0 T3"
+      registry_values: "map<id,id> S0 T3"
+      finding_kinds: "map<id,id> S0"
+      edge_kinds: "map<id,id> S0"
+      event_schemas: "map<id,id> S0"
+      projection_rules: "map<id,id> S0"
+      predicates: "map<id,id> S0"
+      detector_refs: "list<ref<DetectorRule>> S0"
+      dossier_template: "id S0"
+      action_templates: "map<id,id> S0"
+      canonical_params: "map<id,id> S0"
+      tool_refs: "map<id,int> S0"
+      allocation_methods: "map<id,id> S0"
+      labels: "map<id,id> S0"
+      policy_version: "ref<PolicyVersion> S0"
+  TypologyRetired:
+    group: hoc
+    demo: false
+    family: control
+    by: [human]
+    assert: [attested]
+    key: [typology_id, version]
+    compart: none
+    payload:
+      typology_id: "ref<Typology> S0 T3"
+      version: "int S0 T3"
+      retired_by: "id S2"
+      reason_code: "code S0"
+      replaced_by?: "ref<Typology> S0 T3"
+  DetectorRuleProposed:
+    group: hoc
+    demo: false
+    family: derived
+    by: [agent]
+    assert: [inferred]
+    conf: none
+    key: [rule_id, change_kind, ledger_offset]
+    compart: element
+    payload:
+      rule_id: "ref<DetectorRule> S1"
+      change_kind: "enum(new,tighten,loosen,retrain) S1"
+      definition: "map<id,id> S2 agent"
+      backtest_summary: "map<id,dec> S2"
+      source_case_ids: "list<ref<Case>> S2"
+      independent_source_count: "int S2"
+  DetectorRuleActivated:
+    group: hoc
+    demo: true
+    family: control
+    by: [human]
+    assert: [attested]
+    key: [rule_id, version]
+    compart: none
+    release: [aggregate]
+    payload:
+      rule_id: "ref<DetectorRule> S1"
+      version: "int S1"
+      definition: "map<id,id> S1"
+      detector_kind: "enum(rule,model,anomaly) S1"
+      typology_id?: "ref<Typology> S1"
+      thresholds_ref: "id S1"
+      policy_version: "ref<PolicyVersion> S0"
+      approved_by: "id S2"
+  PolicyVersionActivated:
+    group: hoc
+    demo: true
+    family: control
+    by: [human]
+    assert: [attested]
+    key: [policy_version]
+    compart: none
+    payload:
+      policy_version: "ref<PolicyVersion> S0"
+      values: "map<id,id> S0"
+      values_hash: "hash S0"
+      change_kind: "enum(tighten,loosen,neutral) S0"
+      activated_by: "list<id> S0"
+      effective_from: "time S0"
+      supersedes?: "ref<PolicyVersion> S0"
+    rules:
+      - "change_kind = loosen thì activated_by có ít nhất hai người khác nhau"
+      - "change_kind do tầng ghi tính lại từ values và so với giá trị khai; khác thì từ chối"
+
+  # ---------- Liên tổ chức (5): chỉ lược đồ và test ghi ở lõi demo ----------
+  TraceRequestSent:
+    group: lien_to_chuc
+    demo: false
+    family: control
+    by: [human]
+    assert: [attested]
+    key: [request_id]
+    compart: refs
+    release: [action]
+    payload:
+      request_id: "ref<TraceRequest> S2 T2"
+      request_kind: "enum(trace_funds,cluster_query) S2 T2"
+      correlation_id: "id S2 T2"
+      case_ref: "ref<Case> S2"
+      responder: "ref<Institution> S0 T2"
+      subject_tokens: "list<token> S2 T1"
+      end_to_end_ids?: "list<id> S2 T1"
+      legal_basis_kind: "code S1 T2"
+      basis_commitment: "hmac S1 T2"
+      questions: "list<code> S1 T2"
+      policy_version: "ref<PolicyVersion> S0 T2"
+      scope: "Window S1 T2"
+      expires_at: "time S1 T2"
+  TraceRequestAccepted:
+    group: lien_to_chuc
+    demo: false
+    family: control
+    by: [human]
+    assert: [attested]
+    key: [request_id]
+    compart: "own:trace"
+    payload:
+      request_id: "ref<TraceRequest> S2"
+      accepted_by: "id S2"
+  TraceRequestDeclined:
+    group: lien_to_chuc
+    demo: false
+    family: control
+    by: [human, system]
+    assert: [attested, observed]
+    key: [request_id]
+    compart: "own:trace"
+    payload:
+      request_id: "ref<TraceRequest> S2"
+      reason_code: "enum(basis_invalid,out_of_scope,rate_limited,no_match) S2"
+  TraceResponseSent:
+    group: lien_to_chuc
+    demo: false
+    family: control
+    by: [human, system]
+    assert: [attested, observed]
+    key: [request_id]
+    compart: refs
+    release: [action]
+    payload:
+      request_id: "ref<TraceRequest> S2 T2"
+      findings: "map<id,id> S2 T2"
+      release_slot: "enum(T72,T168) S1 T2"
+      responder_signature: "id S1 T2"
+      response_commitment: "hmac S1 T2"
+  TraceBoundaryReached:
+    group: lien_to_chuc
+    demo: false
+    family: control
+    by: [system]
+    assert: [observed]
+    key: [correlation_id, last_hop_ref]
+    compart: refs
+    payload:
+      correlation_id: "id S2"
+      case_ref: "ref<Case> S2"
+      institution_id: "ref<Institution> S0"
+      last_hop_ref: "id S2"
+      last_seen_at: "time S1"

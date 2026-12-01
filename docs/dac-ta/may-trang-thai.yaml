@@ -1,0 +1,70 @@
+# Máy trạng thái của một vụ, bản 1. Bản quy phạm; giải thích ở 04-vong-doi-vu.md.
+# guard và set dùng các bộ đếm ở mục counters. Mọi bộ đếm tính lại được từ sổ.
+# by: ai gây ra bước này (agent | challenger | validator | human | coordinator | world)
+
+version: 1
+initial: opened
+final: closed
+
+params: {K_consec: 3, K_total: 6, returns_max: 3, N: 2, revisit_max: 3, round_max: 2}
+
+counters:
+  read_mode:     "open | sealed, lấy từ CaseOpened, đổi ở CaseStatusChanged"
+  sealed_kind:   "none | sample | weak | deferred, suy từ CaseOpened; deferred = có tín hiệu nhưng bị hoãn vì trần"
+  round:         "lượt phản biện trong vòng điều tra hiện tại: 0, 1, 2"
+  revised:       "đã dùng lượt sửa trong vòng hiện tại"
+  challenged:    "đã phản biện đúng tập override hiện tại"
+  returns:       "số DossierReturned{dossier} tính K, trong vòng hiện tại"
+  more:          "số vòng more_requested đã cấp"
+  revisit:       "số lần quay lại vì EvidenceRevalidated{changed}"
+  disposed:      "kết luận đủ chữ ký, sau DossierSubmitted mới nhất"
+  actions_settled: "mọi hành động của vụ đã ngã ngũ (phần 9 mục 4.1); phép kiểm máy trạng thái coi là True, phép kiểm ở phần 9 mục 4.2 xét riêng"
+
+transitions:
+  # Mở vụ
+  - {id: O1, from: opened, to: investigating, by: coordinator, event: CaseOpened, guard: "read_mode == 'open'", reason: started}
+  - {id: O2, from: opened, to: sealed_scoring, by: coordinator, event: CaseOpened, guard: "read_mode == 'sealed'", reason: sealed_start}
+
+  # Điều tra
+  - {id: I1, from: investigating, to: challenging, by: agent, event: AgentStepRecorded, guard: "not challenged", set: "round=1", reason: ready_for_challenge}
+  - {id: I2, from: investigating, to: submitted, by: agent, event: DossierSubmitted, guard: "challenged", set: "disposed=False", reason: resubmitted}
+  - {id: I3, from: investigating, to: insufficient, by: coordinator, event: CaseBudgetExhausted, reason: budget}
+  - {id: I4, from: investigating, to: fallback_delivered, by: coordinator, event: AgentStepRecorded, reason: k_reached}
+  - {id: I5, from: investigating, to: investigating, by: validator, event: DossierReturned, guard: "challenged and returns < returns_max - 1", set: "returns=returns+1", reason: returned, self: true}
+  - {id: I6, from: investigating, to: fallback_delivered, by: validator, event: DossierReturned, guard: "challenged and returns == returns_max - 1", set: "returns=returns+1", reason: returns_exhausted}
+  - {id: I7, from: investigating, to: investigating, by: agent, event: AgentStepRecorded, guard: "challenged", set: "challenged=False", reason: overrides_changed, self: true}
+
+  # Phản biện
+  - {id: C1, from: challenging, to: submitted, by: agent, event: DossierSubmitted, set: "challenged=True; disposed=False", reason: challenge_passed, when: "verdict = pass"}
+  - {id: C2, from: challenging, to: revising, by: challenger, event: HypothesisChallenged, guard: "not revised", set: "revised=True", reason: challenge_failed, when: "verdict = fail, lần đầu trong vòng"}
+  - {id: C3, from: challenging, to: submitted, by: agent, event: DossierSubmitted, guard: "revised", set: "challenged=True; disposed=False", reason: challenge_not_resolved, when: "verdict = fail, lần hai"}
+  - {id: C4, from: challenging, to: submitted, by: agent, event: DossierSubmitted, set: "challenged=True; disposed=False", reason: challenge_unresolved, when: "verdict = unresolved"}
+  - {id: C5, from: challenging, to: submitted, by: coordinator, event: DossierSubmitted, set: "challenged=True; disposed=False", reason: challenge_not_run, when: "phản biện chạm K, hết ngân sách hoặc hết hạn"}
+  - {id: C6, from: challenging, to: investigating, by: validator, event: DossierReturned, guard: "returns < returns_max - 1", set: "returns=returns+1; challenged=True", reason: returned}
+  - {id: C7, from: challenging, to: fallback_delivered, by: validator, event: DossierReturned, guard: "returns == returns_max - 1", set: "returns=returns+1", reason: returns_exhausted}
+  - {id: C8, from: challenging, to: insufficient, by: coordinator, event: CaseBudgetExhausted, reason: budget}
+
+  # Sửa
+  - {id: R1, from: revising, to: challenging, by: agent, event: AgentStepRecorded, set: "round=2", reason: revised}
+  - {id: R2, from: revising, to: insufficient, by: coordinator, event: CaseBudgetExhausted, reason: budget}
+  - {id: R3, from: revising, to: fallback_delivered, by: coordinator, event: AgentStepRecorded, reason: k_reached}
+
+  # Tới tay người
+  - {id: S1, from: submitted, to: under_review, by: coordinator, event: CaseStatusChanged, reason: assigned}
+  - {id: S2, from: insufficient, to: under_review, by: coordinator, event: CaseStatusChanged, set: "disposed=False", reason: assigned}
+  - {id: S3, from: fallback_delivered, to: under_review, by: coordinator, event: CaseStatusChanged, set: "disposed=False", reason: assigned}
+  - {id: U1, from: under_review, to: investigating, by: human, event: CaseBudgetGranted, guard: "more < N and not disposed", set: "more=more+1; round=0; revised=False; challenged=False; returns=0", reason: more_requested}
+  - {id: U2, from: under_review, to: investigating, by: validator, event: EvidenceRevalidated, guard: "revisit < revisit_max", set: "revisit=revisit+1; round=0; revised=False; challenged=False; returns=0; disposed=False", reason: evidence_changed}
+  - {id: U3, from: under_review, to: monitoring, by: human, event: DispositionRecorded, guard: "not disposed and actions_settled", set: "disposed=True", reason: monitor}
+  - {id: U4, from: under_review, to: under_review, by: human, event: DispositionRecorded, guard: "not disposed", set: "disposed=True", reason: disposed, self: true}
+  - {id: U5, from: under_review, to: closed, by: coordinator, event: CaseClosed, guard: "disposed and actions_settled", reason: disposition}
+  - {id: U6, from: under_review, to: under_review, by: coordinator, event: CaseStatusChanged, guard: "not disposed", reason: reviewer_added, self: true}
+
+  # Theo dõi
+  - {id: M1, from: monitoring, to: investigating, by: world, event: CaseStatusChanged, set: "round=0; revised=False; challenged=False; returns=0; disposed=False", reason: new_trigger, when: "cảnh báo mới, báo cáo mới đã khớp, vụ liên kết có cớ riêng"}
+  - {id: M3, from: monitoring, to: investigating, by: validator, event: EvidenceRevalidated, guard: "revisit < revisit_max", set: "revisit=revisit+1; round=0; revised=False; challenged=False; returns=0; disposed=False", reason: evidence_changed}
+  - {id: M2, from: monitoring, to: closed, by: coordinator, event: CaseClosed, reason: monitor_expired}
+
+  # Niêm phong
+  - {id: Z1, from: sealed_scoring, to: closed, by: coordinator, event: CaseClosed, guard: "sealed_kind != 'deferred'", reason: scored_unread}
+  - {id: Z2, from: sealed_scoring, to: investigating, by: coordinator, event: CaseStatusChanged, guard: "sealed_kind == 'deferred'", set: "read_mode='open'", reason: cap_released}
