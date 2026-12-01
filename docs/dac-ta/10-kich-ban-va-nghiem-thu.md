@@ -138,7 +138,7 @@ Startup kỳ 3–7, shop và gây quỹ kỳ 3 ra "chưa xếp được mẫu" k
 
 | Lớp | Gồm | Chạy với model | Đạt khi |
 | --- | --- | --- | --- |
-| **A. Đơn vị** | Test của phần 1–9 (308 dòng) | Không | 100% |
+| **A. Đơn vị** | Test của phần 1–9 (312 dòng) | Không | 100% |
 | **B. Máy kiểm** | Máy trạng thái (4 mục 8), đoạn cuối vụ (9 mục 4.2), cổng và đột biến (8 mục 9), nạp gói (6.T1), phủ sự kiện (mục 3) | Không | 100% |
 | **C. Kịch bản, model giả** | `must` của K1–K14 với **bốn model giả**: luôn im; ngẫu nhiên đúng lược đồ; **đối kháng** (luôn cố gỡ nghi, đòi dữ liệu ngoài phạm vi, bịa handle); ghi lại từ lượt chạy thật | Không | 100% `must`, mọi seed |
 | **D. Kịch bản, model thật** | Như trên, 20 seed × 5 lượt | Có | 100% `must`; và ≥ 90% lượt K1 ra hồ sơ của agent, không phải dự phòng |

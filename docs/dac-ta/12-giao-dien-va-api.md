@@ -104,7 +104,7 @@ Chỉ có khi sổ là `synthetic`. Nằm ở cột riêng, tách khỏi màn ng
 | **12.C2** | "Tạo lại thế giới" dựng một sổ mới từ seed. Cùng seed, cùng kịch bản thì sổ giống từng byte (10.S1) |
 | **12.C3** | Kịch bản "Ngẫu nhiên" chọn tập ca theo seed. "Cài lỗi" là ca K9 trên một hồ sơ do seed chọn |
 | **12.C4** | Danh sách model gồm bốn model giả của phần 10 (luôn im, ngẫu nhiên, đối kháng, ghi lại) và các dòng trong danh sách nhà cung cấp (8 mục 6). Dòng `synthetic_only` hiện kèm chữ "lưu dữ liệu" (8.D3). Đổi model chỉ áp cho phiên agent mới |
-| **12.C5** | Có model giả ngoài "ghi lại" thì Kịch bản bị khóa ở seed đã ghi, vì băng ghi chỉ khớp đúng thế giới đó |
+| **12.C5** | Chọn model "ghi lại" thì Kịch bản và seed bị khóa ở bản đã ghi, vì băng ghi chỉ khớp đúng thế giới đó |
 | **12.C6** | Bảng điều khiển không có trên sổ `real`. Bản dựng cho sổ `real` không chứa mã của bảng này |
 
 ### 4.2 Chế độ trực tuyến

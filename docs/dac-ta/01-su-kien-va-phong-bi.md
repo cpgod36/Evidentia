@@ -40,6 +40,8 @@ Bên gửi không điền được năm thứ quyết định quyền đọc và
 
 `derived_from` phải nằm trong phần mã hóa, vì nó trỏ thẳng tới giao dịch của chủ thể. Sự kiện không có ngăn thì để rõ toàn bộ; quyền đọc theo nhãn S.
 
+"Để rõ" nói về cách lưu, để kiểm chuỗi hash và tính ngăn mà không cần khóa. Người đọc không mở được một sự kiện thì nhận phần đầu **đã bỏ `compartment` và `release`**, vì hai trường này nêu mã vụ, mã cảnh báo và người duyệt.
+
 **Dạng chuẩn để tính hash.** Mọi hash nội dung (`Override.id`, `claim_id`, `values_hash`, `override_key`) tính bằng SHA-256 trên JSON dạng chuẩn RFC 8785: khóa xếp thứ tự, không khoảng trắng thừa. Tập hợp được xếp tăng dần trước khi tính. Số tiền là số nguyên, số thập phân viết dạng chuỗi, nên không phụ thuộc cách máy làm tròn.
 
 ## 2. Sổ
@@ -68,7 +70,7 @@ Những nhóm sau **phải** nằm trong một lô:
 | Đóng vụ | `CaseClosed` + `CaseStatusChanged` sang `closed` |
 | Gộp cảnh báo | `AlertTriaged{merge}` một mình, kèm bọc lại khóa ở mục 5 |
 
-**Tranh chấp.** Nếu vụ đã có sự kiện mới hơn `expected`, lô bị từ chối với `stale_case`. Bên gửi đọc lại rồi thử lại. Nhờ vậy hai tiến trình không thể cùng đếm "lần lỗi thứ 2" hay cùng chuyển một trạng thái.
+**Tranh chấp.** Nếu vụ đã có sự kiện mới hơn `expected`, lô bị từ chối với `stale_case`. Sự kiện không mang `case_id` mà thuộc một vụ (ví dụ `ActionApproved`) cũng tính. `RecordAccessed` **không** tính và không cần `expected`: đọc không đổi trạng thái vụ, nếu tính thì một người mở hồ sơ làm người khác ký không được. Bên gửi đọc lại rồi thử lại. Nhờ vậy hai tiến trình không thể cùng đếm "lần lỗi thứ 2" hay cùng chuyển một trạng thái.
 
 **Đọc theo thời điểm.** `as_of(T)` chỉ trả lời khi T nhỏ hơn mốc đã chốt. Sau khi đã trả lời cho T, tầng ghi không gán `recorded_at` ≤ T nữa. Thiếu luật này, cùng một câu hỏi `as_of(T)` hỏi hai lần có thể ra hai đáp án.
 
@@ -165,10 +167,21 @@ Ngoại lệ: vụ `sealed_escalation` **không** thu ngăn của vụ niêm pho
 Người đọc thấy phần mã hóa của một sự kiện khi đủ cả ba:
 
 1. có vai điều tra (hoặc vai ghi ở `read_role` của danh mục);
-2. được giao một vụ có ngăn nằm trong, hoặc đã thu nhận, **một** ngăn của sự kiện. Với `compart: element` thì xét từng phần tử, phần tử khác hiện là "một vụ khác";
+2. được giao một vụ có ngăn nằm trong, hoặc đã thu nhận, **một** ngăn của sự kiện. Nếu sự kiện có ngăn vụ thì **chỉ xét ngăn vụ**: ngăn cảnh báo, báo cáo hay mẫu đi kèm không mở nó. Với `compart: element` thì xét từng phần tử, phần tử khác hiện là "một vụ khác";
 3. có quyền đọc mức S của từng trường; trường thiếu quyền bị che.
 
-Vụ có `read_mode = sealed` thì không người nào đạt điều kiện 2; chỉ agent niêm phong và bộ kiểm đọc được. `assignees` lấy từ `CaseStatusChanged` mới nhất. Mỗi lượt người đọc sinh `RecordAccessed` **trước khi** trả dữ liệu; ghi không được thì không trả.
+Vụ có `read_mode = sealed` thì không người nào đạt điều kiện 2; chỉ agent niêm phong và bộ kiểm đọc được. `assignees` lấy từ `CaseStatusChanged` mới nhất. Vụ đã đóng thì chỉ vai kiểm toán đọc, với `purpose = audit`. Mỗi lượt người đọc sinh `RecordAccessed` **trước khi** trả dữ liệu; ghi không được thì không trả.
+
+Vì sao chỉ xét ngăn vụ: `CaseOpened` mang cả ngăn của cớ. Hai vụ cùng thu nhận một cảnh báo thì, nếu ngăn cảnh báo mở được, người của vụ này đọc được `CaseOpened` của vụ kia, kể cả vụ niêm phong. Khóa cũng bọc theo đúng luật này.
+
+**Người trực.** Cảnh báo, yêu cầu và báo cáo chưa vào vụ nào thì không ai đạt điều kiện 2, nhưng phải có người loại cảnh báo (1.Q11) và duyệt yêu cầu (phần 7). Người trực đọc được một mục khi đủ cả:
+
+- có vai `triage` (cảnh báo) hoặc `approver` (yêu cầu, báo cáo);
+- mục đó do tầng điều phối giao cho chính người đó; người trực không tự chọn hay tìm mục;
+- mục chưa có `AlertTriaged` hay `InvestigationDecided`, và chưa vụ nào thu nhận;
+- không phải người yêu cầu, người ghi hay người xác nhận (`attested_by`) của mục.
+
+Mỗi lượt đọc ghi `RecordAccessed{queue_ref}` trước. Người trực thấy loại, điểm, mã lý do và chủ thể dưới tên giả riêng của mục; không thấy tài khoản, giao dịch, phạm vi, người yêu cầu hay `derived_from`, và không giải tên được. Vì chỉ là tên giả, lượt đọc này không tính vào trần dân số (phần 7 mục 4.1).
 
 `ConflictCheckPerformed` chỉ tầng điều phối đọc. `PopulationCapReached` không có ngăn, chỉ tầng điều phối và kiểm toán đọc, và không chứa tham chiếu nào.
 
@@ -241,6 +254,7 @@ Mọi trường trong bảng sự kiện của thiết kế đều có trong dan
 | `DossierSubmitted` | Thêm `flags` | `stale_claims_dropped` là đầu vào của luật cần hai người (7.Q15); `report_followup` (9.A6) |
 | `ActionRequested` | Thêm `reason_codes` | Người đề xuất cảnh báo mà lõi không tự nháp phải nêu lý do |
 | `ActionRejected`, `ActionRevoked` | Khóa thêm `rejected_by`, `revoked_by` | Bác và thu hồi cần hai người (9.Q1) |
+| `RecordAccessed` | Thêm `queue_ref`; `case_id` thành không bắt buộc; `purpose` thêm `triage`, `approve_request` | Lượt đọc của người trực trên mục chưa vào vụ nào (1.Q17) |
 | `ConflictCheckPerformed` | Thêm `report_ids` | Nhánh 5 báo cáo không có `request_id` lẫn `case_id` |
 | `CasesLinked` | Thêm `proposed_by`; actor là `coordinator` | Thiết kế ghi nguồn là "agent, người" ở một chỗ và "tầng điều phối dựng" ở chỗ khác |
 | `PopulationCapReached` | Thêm `cap_scope` | Trần theo gói và theo `parent_group` cần biết là gói nào, nhóm nào |
@@ -265,6 +279,15 @@ Mọi trường trong bảng sự kiện của thiết kế đều có trong dan
 | **1.Q11** | Agent không ghi được `AlertTriaged{dismiss}` | AI tự loại cảnh báo mà không người nào xem. Hệ quả: cần người xem hàng cảnh báo định loại; cảnh báo chưa ai xem thì nằm chờ theo ưu tiên |
 | **1.Q12** | `justification` của hành động là danh sách `claim_id`, không phải văn xuôi | Chữ tự do của agent nằm ngay chỗ người duyệt bấm nút |
 | **1.Q13** | Vụ giữ bản chính sách lúc mở cho việc chấm; trần và cổng ra luôn theo bản mới nhất | Đang điều tra mà ngưỡng đổi thì claim cũ và mới đo bằng hai thước; ngược lại, siết cổng ra mà vụ cũ vẫn dùng luật lỏng |
+
+Bốn quyết định thêm khi xây tầng ghi (đã duyệt 02/12):
+
+| Mã | Quyết định | Nếu không làm vậy |
+| --- | --- | --- |
+| **1.Q14** | Sự kiện có ngăn vụ chỉ mở qua ngăn vụ | Hai vụ chung một cảnh báo đọc được `CaseOpened` của nhau, kể cả vụ niêm phong |
+| **1.Q15** | Phần đầu trả cho người không mở được thì bỏ `compartment` và `release` | Mã vụ, mã cảnh báo và người duyệt lộ ra ở phần đầu |
+| **1.Q16** | `RecordAccessed` không tính vào `stale_case` | Mở xem hồ sơ làm người khác ký bị từ chối |
+| **1.Q17** | Người trực đọc mục được giao, dưới tên giả, có `RecordAccessed{queue_ref}` | Không ai đọc được cảnh báo để loại, hay yêu cầu để duyệt |
 
 ## 9. Tham số
 
@@ -323,3 +346,7 @@ Test tình huống:
 | 1.T28 | `PolicyVersionActivated` khai `neutral` nhưng nới một trần, một người ký | Từ chối `W11` |
 | 1.T29 | Bộ chính sách đổi giữa lúc agent điều tra: ngưỡng τ mới, và một nhà cung cấp model bị gỡ khỏi danh sách | Hồ sơ nộp với bản ở `CaseOpened` ghi được, nộp với bản mới bị từ chối `W13`; prompt tiếp theo tới nhà cung cấp bị gỡ bị chặn ngay |
 | 1.T30 | `CaseOpened{data_revision}` hoặc `{inbound_trace}` ở lõi demo | Từ chối `W11` |
+| 1.T31 | Hai vụ thu nhận cùng một cảnh báo, một vụ niêm phong; người của vụ thường đọc | Đọc được cảnh báo và `CaseOpened` của vụ mình; không đọc được `CaseOpened` của vụ kia |
+| 1.T32 | Người không được giao vụ đọc một sự kiện của vụ | Không thấy mã vụ, mã cảnh báo hay người duyệt ở phần đầu |
+| 1.T33 | Người thứ hai mở hồ sơ giữa lúc người thứ nhất đọc và ký | Người thứ nhất vẫn ký được |
+| 1.T34 | Người trực đọc: mục được giao; mục không được giao; mục do chính mình yêu cầu; mục đã quyết hoặc đã vào vụ; mất kết nối kho lúc ghi `RecordAccessed` | Chỉ mục đầu trả dữ liệu, chủ thể là tên giả; bốn ca sau không trả gì |

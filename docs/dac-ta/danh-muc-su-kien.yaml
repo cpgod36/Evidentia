@@ -866,10 +866,13 @@ events:
     key: [case_id, reader, ledger_offset]
     compart: refs
     payload:
-      case_id: "ref<Case> S2"
+      case_id?: "ref<Case> S2"
+      queue_ref?: "ref<Alert>|ref<InvestigationRequest>|ref<VictimReport> S2"
       reader: "id S2"
       refs: "list<id> S2"
-      purpose: "enum(review,approve_action,answer_question,audit) S1"
+      purpose: "enum(review,approve_action,answer_question,audit,triage,approve_request) S1"
+    rules:
+      - "đúng một trong case_id, queue_ref có giá trị; queue_ref khi và chỉ khi purpose = triage (cảnh báo) hoặc approve_request (yêu cầu, báo cáo)"
 
   # ---------- Quyết định (8) ----------
   DossierReviewed:

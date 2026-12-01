@@ -58,7 +58,7 @@ Loại `model` (học từ hồ sơ đã kết luận) có trong lược đồ; 
 
 ### 1.4 Từ cảnh báo tới vụ
 
-`AlertTriaged` do agent phân loại ghi: `open_case` hoặc `merge`. Agent phân loại **không** được `dismiss`; chỉ người được. Mọi cảnh báo phải có đúng một `AlertTriaged` trong `policy.triage_sla` (2 ngày), nếu không thì báo động.
+`AlertTriaged` do agent phân loại ghi: `open_case` hoặc `merge`. Agent phân loại **không** được `dismiss`; chỉ người trực được, trên mục tầng điều phối giao (1.Q17). Mọi cảnh báo phải có đúng một `AlertTriaged` trong `policy.triage_sla` (2 ngày), nếu không thì báo động.
 
 ## 2. Xếp hàng đợi
 

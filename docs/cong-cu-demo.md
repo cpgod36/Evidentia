@@ -99,7 +99,7 @@ Luật dùng màu:
 
 | Việc | Công cụ | Vì sao | Tình trạng |
 | --- | --- | --- | --- |
-| Test | pytest | 308 test của phần 1–9 và 22 test của phần 12 | Thêm vào dự án |
+| Test | pytest | 312 test của phần 1–9 và 22 test của phần 12 | Thêm vào dự án |
 | Test sinh tự động | Hypothesis | Tự tìm đầu vào làm sai luật | Thêm vào dự án |
 | Soát mã | ruff | Bắt lỗi và giữ một kiểu viết | Thêm vào dự án |
 | Quản lý mã | Git, GitHub; hai kho riêng tư | Đáp án ở kho thứ hai | Git có, 2.53; chưa tạo kho |
