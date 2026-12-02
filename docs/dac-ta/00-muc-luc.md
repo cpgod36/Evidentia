@@ -34,7 +34,7 @@ Khi `EvidenceRevalidated` xảy ra trên vụ **đang mở**, nó thuộc lõi d
 | 9 | [Hồ sơ, hành động, duyệt, đóng vụ](09-ho-so-hanh-dong-dong-vu.md) | Đã duyệt 01/12 |
 | 10 | [Kịch bản giả lập với kết quả kỳ vọng và bộ nghiệm thu](10-kich-ban-va-nghiem-thu.md), kèm [tệp kịch bản](kich-ban.yaml) | Đã duyệt 01/12 |
 | 11 | [Dấu hiệu của Cờ bạc, Trốn thuế, Tín dụng đen](11-dau-hieu-ba-loai.md), ngoài lõi demo; kèm [bốn hồ sơ mẫu](../ho-so-mau.md) | Dấu hiệu đã duyệt 01/12, chưa có tệp gói |
-| 12 | [Giao diện người duyệt, bảng điều khiển demo, chế độ trực tuyến, API](12-giao-dien-va-api.md) | Viết 02/12, chờ duyệt |
+| 12 | [Giao diện người duyệt, bảng điều khiển demo, chế độ trực tuyến, API](12-giao-dien-va-api.md) | Đã duyệt 02/12 |
 
 ## Quy ước
 

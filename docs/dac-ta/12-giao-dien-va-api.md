@@ -1,6 +1,6 @@
 # Phần 12. Giao diện người duyệt, bảng điều khiển demo, chế độ trực tuyến và API
 
-Bản 1, viết 02/12/2026, chờ duyệt. Căn cứ: phần 4, 7, 8, 9, 10 và bản mô phỏng đã chốt (mã tham khảo ở `mo-phong/`, nội dung chữ ở [hồ sơ mẫu](../ho-so-mau.md), bảng màu ở [công cụ demo](../cong-cu-demo.md) mục 4).
+Bản 1, viết 02/12/2026, đã duyệt 02/12/2026. Căn cứ: phần 4, 7, 8, 9, 10 và bản mô phỏng đã chốt (mã tham khảo ở `mo-phong/`, nội dung chữ ở [hồ sơ mẫu](../ho-so-mau.md), bảng màu ở [công cụ demo](../cong-cu-demo.md) mục 4).
 
 Bản mô phỏng là **thiết kế nhìn**, không phải đặc tả. Chỗ nào bản mô phỏng và các phần 1–11 nói khác nhau thì đặc tả thắng; mục 6 liệt kê những chỗ đó.
 
@@ -192,7 +192,7 @@ Tiền đi dưới dạng số nguyên đồng. Giao diện định dạng thàn
 | `demo_live_runs_per_session` | 2 | Đặc tả |
 | Cắt chữ của người ngoài | 200 ký tự | 9.H7 |
 
-## 8. Quyết định của đặc tả (chờ duyệt)
+## 8. Quyết định của đặc tả (đã duyệt 02/12)
 
 | Mã | Quyết định | Vì sao |
 | --- | --- | --- |
