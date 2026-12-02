@@ -3,6 +3,7 @@
 import importlib.util
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, call
 
 import pytest
@@ -39,7 +40,8 @@ def test_stuck_process_is_killed_and_reaped_after_terminate_timeout():
 
 def test_interrupted_measurement_preserves_interrupt_and_reaps_stuck_process(tmp_path, monkeypatch):
     output = tmp_path / "measurement"
-    proc = Mock(spec=subprocess.Popen)
+    original_popen = subprocess.Popen
+    proc = Mock(spec=original_popen)
     proc.poll.return_value = None
     proc.wait.side_effect = [subprocess.TimeoutExpired("benchmark", 15), -9]
 
@@ -50,7 +52,10 @@ def test_interrupted_measurement_preserves_interrupt_and_reaps_stuck_process(tmp
 
     monkeypatch.setattr(collector, "api", api)
     monkeypatch.setattr(collector, "command", lambda args: {})
-    monkeypatch.setattr(collector.subprocess, "Popen", lambda *args, **kwargs: proc)
+    # Chỉ thay phụ thuộc của collector: platform.platform() có thể tự gọi subprocess.
+    monkeypatch.setattr(collector, "subprocess", SimpleNamespace(
+        Popen=lambda *args, **kwargs: proc, TimeoutExpired=subprocess.TimeoutExpired))
+    assert subprocess.Popen is original_popen
     monkeypatch.setattr(collector.sys, "argv", ["measure_gpu.py", "synthetic:model", "--output", str(output)])
     monkeypatch.setattr(collector.time, "sleep", Mock(side_effect=KeyboardInterrupt))
     with pytest.raises(KeyboardInterrupt):
