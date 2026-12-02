@@ -10,10 +10,9 @@ from evidentia.detect import offset_time
 from evidentia.gate import ECHO, Echo, Gate, Segment, Value
 from evidentia.gatelog import AUDIT, GENESIS, GateLog, cross_check, dec_refs
 from evidentia.keys import KeyGone
-from evidentia.ledger import Submission
 from evidentia.templates import TEMPLATES
 
-from .test_gate import CAO, SYSTEM, Echoer, first_event, flow, world
+from .test_gate import PROVIDER, SYSTEM, AutoGate, Echoer, activate, first_event, flow, world
 
 LINE_KEYS = {"seq", "at", "channel", "destination", "policy_version", "template_versions", "segments", "content_hmac",
              "bytes", "tokens", "scanner", "decision", "prev_hash"}
@@ -35,7 +34,7 @@ class Keys:
 def w():
     b, tb = world()
     out, keys = Echoer(), Keys()
-    return b, tb, Gate(b.led, tb, keys, out, destination="provider:test"), out, keys
+    return b, tb, AutoGate(b.led, tb, keys, out), out, keys
 
 
 def lines(g):
@@ -44,13 +43,6 @@ def lines(g):
 
 def flows(g, case_id="case:1"):
     return sum(1 for _, (rt, _) in g.rows_of(case_id).items() if rt == "R_flow")
-
-
-def activate(b, **values):
-    pol = {k: str(v) for k, v in values.items()}
-    b.led.append([Submission("PolicyVersionActivated", {
-        "policy_version": "policy:7", "values": pol, "values_hash": content_hash(pol), "change_kind": "neutral",
-        "activated_by": ["u:cao"], "effective_from": b.now()}, b.now(), "attested")], CAO)
 
 
 def model_call(tb, case_id, gate_seq, prompt_hmac):
@@ -71,7 +63,7 @@ def test_8_L2_a_line_has_the_set_fields_and_keeps_no_content(w):
     [ln] = lines(g)
     assert set(ln) == LINE_KEYS
     assert ln["seq"] == got["gate_seq"] == 1 and ln["decision"] == "sent" and ln["scanner"] == "pass"
-    assert ln["channel"] == "model_projection" and ln["destination"] == "provider:test"
+    assert ln["channel"] == "model_projection" and ln["destination"] == "test/model-x"
     assert ln["template_versions"] == ["rows.flow@1", "system.investigate@1"]
     assert ln["bytes"] == len(got["text"].encode()) and ln["tokens"] == (ln["bytes"] + 3) // 4
     assert ln["content_hmac"] == got["prompt_hmac"] and ln["prev_hash"] == GENESIS
@@ -134,7 +126,7 @@ class BrokenLog(GateLog):
 def test_8_T19_a_log_that_cannot_be_written_sends_nothing(w):
     b, tb, _, _, keys = w
     out = Echoer()
-    g = Gate(b.led, tb, keys, out, log=BrokenLog())
+    g = AutoGate(b.led, tb, keys, out, log=BrokenLog())
     got = g.send(session="s1", case_id="case:1", segments=[SYSTEM, flow(g)])
     assert got == {"decision": "denied", "code": "log_failed"} and out.sent == []
     assert g.alarms == ["log_failed"] and g.sessions["s1"].replies == []
@@ -145,7 +137,7 @@ def test_8_T19_a_log_that_cannot_be_written_sends_nothing(w):
 def test_8_G6_the_line_is_in_the_log_before_the_transport_is_called(w):
     b, tb, _, _, keys = w
     seen = []
-    g = Gate(b.led, tb, keys, lambda text: seen.append(len(g.log.lines(AUDIT))) or "ok")
+    g = AutoGate(b.led, tb, keys, lambda text, _: seen.append(len(g.log.lines(AUDIT))) or "ok")
     g.send(session="s1", case_id="case:1", segments=[SYSTEM])
     g.send(session="s1", case_id="case:1", segments=[SYSTEM])
     assert seen == [1, 2]
@@ -176,7 +168,7 @@ def test_8_L5_a_denied_send_is_logged_with_why(w):
 
 def test_8_L5_a_scanner_block_is_logged_with_its_code_and_the_hmac_of_what_was_built(w):
     _, _, g, _, _ = w
-    g.transport = lambda text: "call 0901112223"
+    g.transport = lambda text, _: "call 0901112223"
     g.send(session="s1", case_id="case:1", segments=[SYSTEM])
     g.send(session="s1", case_id="case:1", segments=[SYSTEM, Echo(0)])
     ln = lines(g)[1]
@@ -184,18 +176,30 @@ def test_8_L5_a_scanner_block_is_logged_with_its_code_and_the_hmac_of_what_was_b
     assert ln["content_hmac"] is not None and ln["bytes"] > 0
 
 
-def test_8_L5_no_provider_is_logged_with_what_was_built(w):
+def test_8_L5_a_send_with_no_session_is_logged_too(w):
     b, tb, _, _, keys = w
-    g = Gate(b.led, tb, keys)
-    assert g.send(session="s1", case_id="case:1", segments=[SYSTEM])["code"] == "no_provider"
+    g = Gate(b.led, tb, keys, Echoer())
+    assert g.send(session="s1", case_id="case:1", segments=[SYSTEM])["code"] == "no_session"
     [ln] = lines(g)
-    assert ln["scanner"] == "pass" and ln["decision"] == {"denied": "no_provider"}
-    assert ln["content_hmac"] is not None and ln["bytes"] == len(TEMPLATES["system.investigate"].text)
+    assert ln["scanner"] == "not_run" and ln["decision"] == {"denied": "no_session"} and ln["destination"] == "none"
+
+
+def test_8_G6_a_provider_that_fails_after_the_line_was_written_is_an_infra_error(w):
+    _, _, g, _, _ = w
+
+    def down(text, provider):
+        raise ConnectionError("reset")
+    g.transport = down
+    got = g.send(session="s1", case_id="case:1", segments=[SYSTEM])
+    assert got == {"decision": "failed", "code": "provider_error", "error_class": "infra", "gate_seq": 1}
+    [ln] = lines(g)
+    assert ln["decision"] == "sent" and ln["bytes"] == len(TEMPLATES["system.investigate"].text)
+    assert g.sessions["s1"].replies == [] and g.sessions["s1"].denials == 0
 
 
 def test_8_L2_size_is_counted_in_bytes(w):
     _, _, g, _, _ = w
-    g.transport = lambda text: "đã xem xong"
+    g.transport = lambda text, _: "đã xem xong"
     g.send(session="s1", case_id="case:1", segments=[SYSTEM])
     g.send(session="s1", case_id="case:1", segments=[Echo(0)])
     ln = lines(g)[1]
@@ -220,7 +224,7 @@ def test_8_T29_five_denials_stop_the_session_with_an_alarm(w):
 
 def test_8_L5_the_limit_is_read_from_the_policy_in_force(w):
     b, _, g, _, _ = w
-    activate(b, gate_denials=2)
+    activate(b, "policy:7", gate_denials=2, **PROVIDER)
     for _ in range(2):
         g.send(session="s1", case_id="case:1", segments=[Segment("system.free")])
     assert g.sessions["s1"].stopped
@@ -240,8 +244,7 @@ def test_8_L6_only_the_audit_role_reads_the_log(w):
 
 def test_8_T20_a_hundred_sends_rebuild_from_the_ledger_and_every_hmac_matches(w):
     b, _, g, out, _ = w
-    activate(b, harm_high=10**9)
-    pol_ref = first_event(b, "PolicyVersionActivated")["id"]
+    pol_ref = activate(b, harm_high=10**9, **PROVIDER)["id"]
     party = first_event(b, "PartyRegistered", party_id="party:Nguyễn Văn An")["id"]
     n1 = flows(g, "case:1")
     assert n1 >= 3

@@ -7,8 +7,12 @@ reference it cannot find: the whole send is refused, nothing of it goes (8.G3). 
 compartment is refused and raises an alarm.
 
 Every send, sent or denied, leaves one line in the gate log before anything goes (8.G6, 8.L5; gatelog.py). A
-session denied `policy.gate_denials` times stops, with an alarm. The provider list (section 6) comes in a later part;
-the transport here is whatever the caller wires in.
+session denied `policy.gate_denials` times stops, with an alarm.
+
+A session is opened for one job of one case (open_session) and is bound to the provider the policy in force names for
+that job (providers.py). Each send checks again that the provider is still listed (8.G5): once it is removed, the next
+send is denied and the session is over (8.T18). Jobs that may not leave the institution never open a session here.
+The transport is called as transport(text, provider); talking to the provider's endpoint is its business.
 """
 
 from __future__ import annotations
@@ -21,11 +25,12 @@ from .canon import fmt_time
 from .catalog import T
 from .claims import TOOL_ROWS
 from .compart import case_of
-from .detect import offset_time, policy_in_force
+from .detect import activation_in_force, offset_time, policy_in_force
 from .gatelog import GateLog, dec_refs, enc_refs, mac, tokens_of
 from .keys import KeyGone
 from .ledger import Ledger
 from .projection import DROP, PERIOD_COLS, RATIO_COLS, REST_COLS, TECH_COLS, TIME_COLS, Projection
+from .providers import Provider, Route, route, usable
 from .rows import ROW_TYPES
 from .scanner import SEP, Part, scan
 from .templates import APP_VERSION, TEMPLATES
@@ -66,18 +71,26 @@ class Refused(Exception):
 @dataclass
 class Session:
     case_id: str
+    role: str = ""
+    provider: Provider | None = None
     replies: list[str] = field(default_factory=list)
     inside: bool = False
     denials: int = 0
     stopped: bool = False
+    ended: str = ""                        # why the session can send no more: provider_gone
+
+    @property
+    def destination(self) -> str:
+        return f"{self.provider.name}/{self.provider.model}" if self.provider else "none"
 
 
 class Gate:
     def __init__(self, led: Ledger, toolbox: Toolbox, key_of, transport=None, *, log: GateLog | None = None,
-                 channel: str = "model_projection", destination: str = "none"):
+                 channel: str = "model_projection", inside: bool = False):
         self.led, self.tb, self.key_of, self.transport = led, toolbox, key_of, transport
         self.log = log if log is not None else GateLog()
-        self.channel, self.destination = channel, destination
+        self.channel = channel
+        self.inside = inside                 # an inside model is there (it is reached without the gate)
         self.inside_all = ""                 # set when the builder is found wrong: every case goes inside
         self.sessions: dict[str, Session] = {}
         self.alarms: list[str] = []
@@ -89,17 +102,55 @@ class Gate:
             self._proj[case_id] = Projection(self.key_of(case_id))
         return self._proj[case_id]
 
+    # ---------- which model (section 1.2, section 6) ----------
+
+    def providers(self) -> list[Provider]:
+        head = self.led.head()["ledger_offset"]
+        return usable(activation_in_force(self.led, head, offset_time(self.led, head)), self.led.ledger_kind)
+
+    def route(self, role: str, case_id: str) -> Route:
+        """Where a job of this case runs: a listed provider, the inside model, or nowhere (8.Q10, 8.T27)."""
+        head = self.led.head()["ledger_offset"]
+        read_mode = self.tb.case(case_id, head).read_mode
+        listed = self.providers() if self.transport is not None else []
+        return route(role, read_mode, listed, self.inside, bool(self.inside_all))
+
+    def open_session(self, *, session: str, case_id: str, role: str) -> dict:
+        """A session for one job of one case, bound to the provider the policy in force names for it. A job that
+        must stay inside, or a sealed case, never opens one (8.T25, 8.T26)."""
+        if session in self.sessions:
+            return {"decision": "refused", "code": "session_exists"}
+        r = self.route(role, case_id)
+        if r.where != "outside":
+            return {"decision": "refused", "code": "inside_only" if r.where == "inside" else r.reason}
+        self.sessions[session] = Session(case_id, role, r.provider)
+        return {"decision": "opened", "provider": r.provider.name, "model": r.provider.model,
+                "synthetic_only": r.provider.synthetic_only}
+
     # ---------- sending ----------
 
     def send(self, *, session: str, case_id: str, segments) -> dict:
         """8.G2: there is no other way in; a string, or anything that is not a list of segments, is refused."""
         if not isinstance(segments, list | tuple) or not all(isinstance(s, Segment | Echo) for s in segments):
             raise TypeError("the gate takes typed segments, not text")
-        s = self.sessions.setdefault(session, Session(case_id))
+        s = self.sessions.get(session)
+        if s is None:
+            return self._deny(Session(case_id), case_id, segments, "no_session")
+        try:
+            return self._send(s, case_id, segments)
+        except Exception:                                             # noqa: BLE001 - 8.G8: a broken gate is shut
+            return self._deny(s, case_id, segments, "gate_error", alarm=True)
+
+    def _send(self, s: Session, case_id: str, segments) -> dict:
         if s.case_id != case_id:
             return self._deny(s, case_id, segments, "session_of_another_case", alarm=True)
         if s.stopped:
             return self._deny(s, case_id, segments, "session_stopped")
+        if s.ended:
+            return self._deny(s, case_id, segments, s.ended)
+        if s.provider not in self.providers():                        # 8.G5, 8.T18: a removal counts at once
+            s.ended = "provider_gone"
+            return self._deny(s, case_id, segments, s.ended)
         if self.inside_all or s.inside:
             return self._deny(s, case_id, segments, "inside_only")
         try:
@@ -113,21 +164,23 @@ class Gate:
             s.inside = True
             return self._deny(s, case_id, segments, verdict.code, verdict.scope == "all", text=text, parts=parts,
                               scanner={"block": verdict.code})
-        if self.transport is None:
-            return self._deny(s, case_id, segments, "no_provider", text=text, parts=parts, scanner="pass")
-        seq = self._write(case_id, segments, text, parts, "pass", "sent")
+        seq = self._write(s, case_id, segments, text, parts, "pass", "sent")
         if seq is None:                                              # 8.G6: no line, no send
             return self._deny(s, case_id, segments, "log_failed", alarm=True, logged=False)
-        reply = self.transport(text)
+        try:
+            reply = self.transport(text, s.provider)
+        except Exception:                                             # noqa: BLE001 - the agent sees only infra
+            return {"decision": "failed", "code": "provider_error", "error_class": "infra", "gate_seq": seq}
         s.replies.append(reply)
         return {"decision": "sent", "text": text, "reply": reply, "gate_seq": seq,
-                "prompt_hmac": mac(self.key_of(case_id), text)}
+                "prompt_hmac": mac(self.key_of(case_id), text), "provider": s.provider.name,
+                "model": s.provider.model}
 
     def _deny(self, s: Session, case_id: str, segments, code: str, alarm: bool = False, *, text=None, parts=(),
               scanner="not_run", logged=True) -> dict:
         if alarm:
             self.alarms.append(code)
-        if logged and self._write(case_id, segments, text, parts, scanner, {"denied": code}) is None:
+        if logged and self._write(s, case_id, segments, text, parts, scanner, {"denied": code}) is None:
             self.alarms.append("log_failed")
         s.denials += 1
         if s.denials >= int(self.policy()[1].get("gate_denials", GATE_DENIALS)) and not s.stopped:     # 8.L5
@@ -141,7 +194,7 @@ class Gate:
         head = self.led.head()["ledger_offset"]
         return policy_in_force(self.led, head, offset_time(self.led, head))
 
-    def _write(self, case_id: str, segments, text, parts, scanner, decision) -> int | None:
+    def _write(self, s: Session, case_id: str, segments, text, parts, scanner, decision) -> int | None:
         """One line, written before the transport is called. The refs and every HMAC are under the case key; the
         content itself is not kept (8.L1, 8.L2). Returns the line's seq, or None when it could not be written."""
         try:
@@ -162,7 +215,7 @@ class Gate:
             head = self.led.head()["ledger_offset"]
             version, _ = self.policy()
             line = {"seq": seq, "at": fmt_time(offset_time(self.led, head)), "channel": self.channel,
-                    "destination": self.destination, "policy_version": version,
+                    "destination": s.destination, "policy_version": version,
                     "template_versions": sorted({f"{g.template_id}@{APP_VERSION}" for g in segments
                                                  if isinstance(g, Segment)}),
                     "segments": segs, "content_hmac": None if text is None else mac(key, text),
