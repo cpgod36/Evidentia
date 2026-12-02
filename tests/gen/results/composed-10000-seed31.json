@@ -1,0 +1,186 @@
+{
+  "seed": 31,
+  "seed_use": "tuning_only",
+  "storage": "in_memory",
+  "generator_version": 5,
+  "commerce_version": 1,
+  "population": 10000,
+  "individuals": 9697,
+  "shops": 300,
+  "startups": 3,
+  "checkpoints": [
+    {
+      "week": 1,
+      "events": 257545,
+      "head": {
+        "ledger_offset": 257545,
+        "hash": "1121e0a3049fd768bad3da758a6c0b14aada286ab78a7872c8d3ec46282ca828",
+        "recorded_at": "2026-01-09T11:47:21.123116Z"
+      },
+      "customers_active_before": 10000,
+      "customers_active_during": 0,
+      "customers_debit_before": 10000,
+      "customers_debit_during": 0,
+      "elapsed_seconds": 84.02611279999837
+    },
+    {
+      "week": 2,
+      "events": 447265,
+      "head": {
+        "ledger_offset": 447265,
+        "hash": "fb5f8cb6edabcf11ae4ea89f756ddc88c4cdb292c36cec34b7c243f4170bb6a6",
+        "recorded_at": "2026-01-16T11:04:30.641250Z"
+      },
+      "customers_active_before": 10000,
+      "customers_active_during": 0,
+      "customers_debit_before": 10000,
+      "customers_debit_during": 0,
+      "elapsed_seconds": 143.46780960005708
+    },
+    {
+      "week": 3,
+      "events": 637845,
+      "head": {
+        "ledger_offset": 637845,
+        "hash": "b9b239f2fbffc0a4bdbc927f96fe9a1f01067da2ab7074a8d492cff1d68bbc29",
+        "recorded_at": "2026-01-23T10:49:00.267895Z"
+      },
+      "customers_active_before": 10000,
+      "customers_active_during": 0,
+      "customers_debit_before": 10000,
+      "customers_debit_during": 0,
+      "elapsed_seconds": 186.45768160000443
+    },
+    {
+      "week": 4,
+      "events": 828115,
+      "head": {
+        "ledger_offset": 828115,
+        "hash": "0012e2f0835f53099e0fb7f2a575b00b8fb82d65f2115b733c0b35f29c09d0bb",
+        "recorded_at": "2026-01-30T10:17:56.182120Z"
+      },
+      "customers_active_before": 10000,
+      "customers_active_during": 0,
+      "customers_debit_before": 10000,
+      "customers_debit_during": 0,
+      "elapsed_seconds": 231.21031510015018
+    },
+    {
+      "week": 5,
+      "events": 1017600,
+      "head": {
+        "ledger_offset": 1017600,
+        "hash": "8168cab5515e28a7414219d9bf7eed79af7420b210cc2f5ab5271d4fd5323304",
+        "recorded_at": "2026-02-06T11:21:21.231020Z"
+      },
+      "customers_active_before": 10000,
+      "customers_active_during": 0,
+      "customers_debit_before": 10000,
+      "customers_debit_during": 0,
+      "elapsed_seconds": 275.93366040010005
+    },
+    {
+      "week": 6,
+      "events": 1207510,
+      "head": {
+        "ledger_offset": 1207510,
+        "hash": "52f300004d7337c7427ac48ca87f63c7de75657e879d149b2a089c0e8d75d7bf",
+        "recorded_at": "2026-02-13T11:40:48.016964Z"
+      },
+      "customers_active_before": 10000,
+      "customers_active_during": 0,
+      "customers_debit_before": 10000,
+      "customers_debit_during": 0,
+      "elapsed_seconds": 322.48148960014805
+    },
+    {
+      "week": 7,
+      "events": 1396585,
+      "head": {
+        "ledger_offset": 1396585,
+        "hash": "301cad410619e6b6dbe3dd0725e0dd02a89c2e6128a13e849be4fb3d84bafb16",
+        "recorded_at": "2026-02-20T11:20:47.791657Z"
+      },
+      "customers_active_before": 10000,
+      "customers_active_during": 0,
+      "customers_debit_before": 10000,
+      "customers_debit_during": 0,
+      "elapsed_seconds": 374.36927220015787
+    },
+    {
+      "week": 8,
+      "events": 1586520,
+      "head": {
+        "ledger_offset": 1586520,
+        "hash": "b9512b20180ab4ac7cb7660bfc29f6154fda58544e90005993da9dfd8e26dcb1",
+        "recorded_at": "2026-02-27T10:37:51.728621Z"
+      },
+      "customers_active_before": 10000,
+      "customers_active_during": 0,
+      "customers_debit_before": 10000,
+      "customers_debit_during": 0,
+      "elapsed_seconds": 426.2337352000177,
+      "chain_valid": true
+    },
+    {
+      "week": 9,
+      "events": 1776915,
+      "head": {
+        "ledger_offset": 1776915,
+        "hash": "2ca42188492e13da5042f69b8e3f87ea8ee4093f7e5d3aef2574af638ffd667b",
+        "recorded_at": "2026-03-06T11:16:45.368030Z"
+      },
+      "customers_active_before": 10000,
+      "customers_active_during": 10000,
+      "customers_debit_before": 10000,
+      "customers_debit_during": 10000,
+      "elapsed_seconds": 481.6372329001315,
+      "chain_valid": true
+    }
+  ],
+  "event_counts": {
+    "OnboardingPointRegistered": 12,
+    "PartyRegistered": 10001,
+    "AccountOpened": 10001,
+    "KYCVerified": 10000,
+    "DeviceBound": 10000,
+    "SessionStarted": 355199,
+    "MerchantOnboarded": 300,
+    "BusinessProfileDeclared": 303,
+    "BusinessProfileVerified": 303,
+    "InboundTransferReceived": 60990,
+    "TransferCompleted": 345199,
+    "PostingRecorded": 690398,
+    "TransferInitiated": 284209
+  },
+  "all_balances_and_sequences_match": true,
+  "customers_never_overdraw": true,
+  "all_events_world": true,
+  "elapsed_seconds": 485.889813600108,
+  "files_sha256": {
+    "src/evidentia_gen/background.py": "5732b71f8e9bd1b9d0a576984a039bdf2c61a1be25052d63e79216eea5a5b36f",
+    "src/evidentia_gen/background.yaml": "9bf539c08daaefce5f9bf448893c48a0f749249be242d2e9d99d2a79fe0b902a",
+    "src/evidentia_gen/commerce.py": "d52baae36e47cc9c8f6e696e801415662070058be5289ba779fe9647279b522f",
+    "src/evidentia_gen/commerce.yaml": "f749223d1b8021437d9358b7bf42e748a9110145dbb6d7b9329a289e6fe4a6ce",
+    "src/evidentia_gen/population.py": "85e30a2ca69dab2dff84f11c48ebb8a39a16e1370725474d902701b9a0a4a58e",
+    "src/evidentia_gen/operations.py": "1119bfca365b200a0be30701f4be7a35601c697dc92a6cb9e28e1fbebc4619b0",
+    "docs/dac-ta/kich-ban.yaml": "3c50722d360391b0d4e14a465be49926837e7e1aef3a8250aa7325465759c2c5"
+  },
+  "limits": [
+    "Prefix: 8 background weeks plus 1 scenario week, not all 32 weeks",
+    "No core clustering measurement; no core algorithms read/imported",
+    "Not a held-out seed or model evaluation",
+    "In-memory storage; no large file-I/O performance claim",
+    "Elapsed time includes concurrent unit validation; not a performance comparison."
+  ],
+  "original_collector_sha256": "fe38bc75a0cc158667d8ce33d37835855b219dc054f21b862238a25d4e85f053",
+  "reproducible_collector": "tests/gen/measure_composed_world.py",
+  "reproducible_collector_sha256": "4a828c16557097ce9e666d548754f3b91edc5e07e751966f698282ec6330ce85",
+  "collector_note": "Repository wrapper uses explicit output/seed arguments; measurement loop unchanged from original collector.",
+  "unit_validation": {
+    "full_passed": 1446,
+    "generator_passed": 157,
+    "ruff_clean": true,
+    "database_and_keys_byte_equality_scope": "small deterministic tests only"
+  }
+}

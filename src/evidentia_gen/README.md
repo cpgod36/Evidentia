@@ -72,8 +72,9 @@ và kết quả hợp lệ vẫn do tầng ghi kiểm từ YAML. `verifier_key` 
 
 Mỗi bước là một lần ghi nguyên tử, giữ tính ghi một lần khi thử lại, kể cả sau khi đồng hồ đã tiến.
 Hồ sơ tự khai và kết quả xác minh là hai sự kiện riêng; helper không tự coi hồ sơ tự khai là đã xác minh.
-Chưa dựng phân bố 300 shop, chưa nối chi tiêu nền vào shop, chưa phục hồi trạng thái nguồn sau khi
-khởi động lại. Các thao tác này không quyết định phân loại hay kết luận điều tra.
+Thao tác merchant riêng không tự chọn số shop; chế độ nền ghép phía dưới đọc cơ cấu từ đặc tả và
+nối chi tiêu vào shop. Chưa phục hồi trạng thái nguồn sau khởi động lại. Các thao tác này không
+quyết định phân loại hay kết luận điều tra.
 
 ## Cách dùng tối thiểu
 
@@ -111,8 +112,9 @@ sự kiện từ YAML, tính nguyên tử khi bị từ chối và tính ghi m�
 
 `background.py` bổ sung `BackgroundPopulation` và `load_background_policy()`. Chính sách khởi điểm
 trong `background.yaml` có phiên bản: mặc định 10.000 khách, 8 tuần nền và tiếp tục sinh hoạt trong
-24 tuần dành cho kịch bản. Đây là nền chung; chưa dựng các nhóm hụi/shop/quỹ của bảng `background`
-trong `kich-ban.yaml`. Cao đã xác nhận cách hiểu số nhóm và cho phép đặt tham số riêng có phiên bản
+24 tuần dành cho kịch bản. Chế độ cơ cấu bên dưới ghép cá nhân, shop và startup; chưa dựng dòng tiền
+của các dây hụi/nhóm/quỹ trong bảng `background` của `kich-ban.yaml`. Cao đã xác nhận cách hiểu số nhóm
+và cho phép đặt tham số riêng có phiên bản
 ở [issue #3](https://github.com/cpgod36/evidentia/issues/3#issuecomment-7338750987).
 
 Mỗi khách có ngày mở được xáo theo seed trước giai đoạn nền, chủ thể, tài khoản, KYC và thiết bị riêng.
@@ -129,8 +131,8 @@ Mỗi tuần lập 2–4 khoản chi cho các khách khác nhau (giới hạn b�
 Ngân sách chi thay đổi theo tuần, có thể vượt thu nhập quy theo tuần để dùng tiền tích lũy; mỗi khoản
 được chặn ở số dư hiện có. Tuần không nhận thu nhập vẫn có sinh hoạt từ tiền tích lũy và tiền nhận.
 Khoản chi không đủ tiền có thể bị giảm hoặc không phát sinh; số tiền lần thử đầu được giữ khi ghi lỗi
-rồi thử lại. Các tỷ lệ chỉ dùng số nguyên và Fraction. Chưa có shop hay nền nhóm chuyên biệt; đây là
-bước đa dạng hóa sinh hoạt cá nhân trước khi ghép đúng dân số trong kich-ban.yaml.
+rồi thử lại. Các tỷ lệ chỉ dùng số nguyên và Fraction. Chế độ không truyền cơ cấu vẫn là nền cá nhân
+đơn giản để kiểm thử; muốn ghép đúng số khách và tổ chức thì dùng chế độ cơ cấu phiên bản 5 bên dưới.
 Thời điểm, người nhận, mức tiền và lựa chọn rút được suy từ HMAC; không dùng giờ máy hay random toàn cục.
 Mức tiền, tỷ lệ, độ trễ, số điểm mở và số nguồn ngoài đều đọc từ chính sách, không viết cứng trong hàm.
 Đây là phân bố nền do Long chọn ban đầu, chưa hiệu chỉnh theo dữ liệu thật hay bộ phát hiện.
@@ -166,7 +168,7 @@ Lượt này dùng `Ledger(":memory:")`; lượt ghi tệp đã dừng vì I/O c
 tệp ở quy mô này. Bằng chứng so byte SQLite và tệp khóa là các test quy mô nhỏ, được ghi riêng.
 Báo cáo quy mô trên là bản chụp phiên bản 1 trong PR #13; chưa chạy lại 10.000 khách với phiên bản 3.
 
-Chưa có K1–K14, nhóm nền chuyên biệt, bộ cài lỗi, xuất đáp án, hồi phục trạng thái nguồn sau khởi động lại
+Chưa có K1–K14, dòng tiền hụi/quỹ, bộ cài lỗi, xuất đáp án, hồi phục trạng thái nguồn sau khởi động lại
 hay điều khiển từ giao diện. Chưa công bố `build_world` hoặc `inject` dạng giả để tránh bị hiểu là đã thực hiện
 hợp đồng đầy đủ. Các lớp nền ở đây chưa thay ba lối vào của hợp đồng PR #7; các bước sau mới nối chúng.
 
@@ -179,5 +181,53 @@ Không tự cộng số dư hoặc bỏ qua tầng ghi. Giới hạn chu kỳ b�
 
 Kiểm thử dùng seed tinh chỉnh 31 chứng minh nhóm chu kỳ bốn tuần có tiền vào trong cả bốn tuần,
 kiểm nhịp từng người, ngày mở trước thu nhập, không âm, chia advance và byte tệp sổ/khóa.
-Cao đã chốt dân số đầy đủ là population trừ số tổ chức: 9.697 cá nhân, 300 shop, 3 startup ở cấu hình
-mặc định; bước này chưa ghép cơ cấu đó hay shop vào nền chung.
+Cao đã chốt số cá nhân là population trừ số tổ chức: 9.697 cá nhân, 300 shop, 3 startup ở cấu hình mặc định.
+
+## Nền ghép cá nhân, shop và startup (phiên bản 5)
+
+```python
+from evidentia_gen.commerce import load_commerce_policy
+from evidentia_gen.population import load_population_composition
+
+policy = load_background_policy()
+composition = load_population_composition("docs/dac-ta/kich-ban.yaml", population=policy.population)
+clock = SimulatedClock(policy.setup_start)
+ledger = Ledger(":memory:", institution_id="inst:synthetic", ledger_kind="synthetic", clock=clock, seed=b"31")
+world = BackgroundPopulation(31, ledger, policy, composition=composition, commerce=load_commerce_policy())
+world.advance(policy.scenario_start)
+```
+
+Số shop/startup đọc từ đặc tả, số cá nhân tính bằng phép trừ, không chép cứng phần bù. Cả 10.000 khách
+có chủ thể, tài khoản, KYC, thiết bị và phiên lúc mở; điểm và ngày mở cùng được xáo theo seed. Tài khoản
+clearing và chủ thể của tổ chức chính nằm ngoài số khách. Shop có `merchant_settlement` và merchant;
+startup có tài khoản `current`. Cả hai có hồ sơ kinh doanh tự khai và sự kiện xác minh riêng theo YAML.
+
+Chi của cá nhân chọn hỗn hợp bạn bè và shop, có shop ưa dùng ổn định để tạo khách quay lại. Shop và
+startup có doanh thu từ đối tác ngoài, trả lương cho cá nhân sẵn có và chi nhà cung cấp ngoài. Mọi
+khoản chi dùng cùng `Operations`; `pay_external` ghi đích ngoài thực tế, cùng hai bút toán qua clearing.
+Nguồn không tự cộng số dư và không cho ví khách âm. Thử lại sau lỗi giữ số tiền đã tính.
+
+`commerce.yaml` phiên bản 1 giữ các lựa chọn ban đầu: tỷ lệ chọn shop 3/5, quy mô tự khai 10–100 triệu,
+doanh thu ngoài quy theo chu kỳ 4 tuần, trả nhà cung cấp 1/2 và lương 1/4 doanh thu đó. Thời điểm, nhân
+viên nhận lương và đối tác chọn theo HMAC. Đây là phân bố tổng hợp, chưa hiệu chỉnh theo bộ phát hiện
+hay dữ liệu thực; chu kỳ 4 tuần chưa thay cho lịch tháng dương lịch.
+
+`residents` gồm toàn bộ khách; `layout` và các pool là nội bộ. `select_members` chỉ chọn cá nhân từ
+toàn bộ pool, kể cả phần bổ sung; không thêm người theo kịch bản. `describe()` vẫn chỉ trả metadata
+chung, không trả loại khách, thành viên hay đáp án. Chưa có Generator/K1–K14 hoặc dòng tiền hụi/quỹ.
+
+`tests/gen/test_composed_world.py` kiểm số khách và loại tài khoản, merchant/hồ sơ, giao dịch trước và
+trong kịch bản, mua lặp, lương, nhà cung cấp ngoài, số dư và thứ tự bút toán, thử lại khi onboarding lỗi,
+Hypothesis cho chia advance và byte SQLite/khóa. Lượt đo quy mô được ghi riêng, không thay kiểm thử
+nhỏ về tính giống byte và không phải bằng chứng chất lượng phát hiện.
+
+Đo ngày 02/12/2026, seed 31 chỉ dùng tinh chỉnh: 9.697 cá nhân, 300 shop, 3 startup; 1.586.520 sự kiện
+ở cuối 8 tuần nền và 1.776.915 sau thêm 1 tuần. Toàn bộ 10.000 khách có giao dịch và bút toán chi ở cả
+hai giai đoạn; số dư/thứ tự bút toán khớp tính lại từ sự kiện, không âm ví khách, chuỗi hash hợp lệ ở
+cả hai mốc. [Báo cáo cùng hash nguồn](../../tests/gen/results/composed-10000-seed31.json).
+
+Lượt này dùng sổ trong bộ nhớ, chưa đo ghi tệp lớn, cụm của lõi hay toàn bộ 32 tuần. Thời gian chạy có
+kiểm thử khác chạy đồng thời, không dùng để so hiệu năng. Bằng chứng giống byte vẫn ở kiểm thử nhỏ.
+Chạy lại bộ thu bằng `uv run python -m tests.gen.measure_composed_world --output luu-tru/world-v5-seed31`.
+Thư mục đầu ra phải mới; có thể truyền `--seed` để kiểm tra seed tinh chỉnh khác. Bộ thu không gọi model,
+không đọc thuật toán gom cụm và không thay đồng hồ giả lập bằng giờ máy.

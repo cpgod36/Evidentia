@@ -310,6 +310,18 @@ class Operations:
             "from_institution": self.ids.ref("institution", external_key),
         }), complete=complete)
 
+    def pay_external(self, key: str, account: str, amount: int, *, clearing: str, external_key: str) -> str:
+        """Chi tới đối tác ngoài; bút toán đối ứng vẫn ở tài khoản internal của tổ chức."""
+        if not self._accounts[clearing].internal:
+            raise ValueError("external payment requires an internal clearing account")
+        values = {"account": account, "amount": amount, "clearing": clearing, "external_key": external_key}
+        ref = self.ids.ref("transfer", key)
+        return self._move(key, values, account, clearing, amount, ("TransferInitiated", {
+            "transfer_id": ref, "end_to_end_id": self.ids.ref("end_to_end", key), "rail": "interbank_fast",
+            "from_ref": account, "to_ref": self.ids.ref("external", external_key),
+            "amount": amount, "currency": self.policy.currency,
+        }))
+
     def complete(self, transfer: str) -> str:
         """Phát sự kiện hoàn tất đã xảy ra tại nguồn, có thể nhận muộn sau nhiều bút toán khác."""
         movement = self._movements[transfer]
