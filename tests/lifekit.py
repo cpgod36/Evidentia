@@ -25,7 +25,7 @@ def human(u: str) -> Identity:
 
 class Life:
     def __init__(self, pool=("u:1", "u:2", "u:3", "u:4"), read_mode="open", trigger="alert", cluster="ent:S",
-                 case_id="case:1", priority="1", policy=None, bank=None):
+                 case_id="case:1", priority="1", policy=None, bank=None, scope=("acc:boss",)):
         self.b = bank or Bank()
         self.b.led.registry["action_kind"] = {"suspicious_activity_report", "account_restriction", "user_warning",
                                               "contact_customer", "reverification", "trace_request"}
@@ -38,7 +38,7 @@ class Life:
         self.root = self.b.led.scan(1, 1)[0]["id"]
         self.made: list[str] = []
         self.verdicts: tuple[str, str] | None = None
-        self.open(case_id, read_mode, trigger, cluster, priority)
+        self.open(case_id, read_mode, trigger, cluster, priority, scope=scope)
 
     # ---------- writing ----------
 
@@ -56,12 +56,13 @@ class Life:
                               {c: self.b.led.case_head(c)})
         return r[0]["id"]
 
-    def open(self, case_id, read_mode="open", trigger="alert", cluster="ent:S", priority="1", who=AGENT):
+    def open(self, case_id, read_mode="open", trigger="alert", cluster="ent:S", priority="1", who=AGENT,
+             scope=("acc:boss",)):
         alert = self.put("AlertRaised", {"alert_id": f"alert:{case_id}", "key_ref": f"key:alert:{case_id}",
                                          "subject_refs": ["acc:boss"], "typology_id": "typ:x",
                                          "retention_until": self.now(400)}, SYS, case=case_id)
         p = {"case_id": case_id, "trigger_kind": trigger, "trigger_ref": alert, "subject_cluster_ref": f"{cluster}@1",
-             "scope": {"accounts": ["acc:boss"], "institutions": ["inst:a"], "window": {"from": self.now(-90), "to": self.now()}},
+             "scope": {"accounts": list(scope), "institutions": ["inst:a"], "window": {"from": self.now(-90), "to": self.now()}},
              "budget": self.co.budget_for(trigger, "normal", self.b.clock.now_us()), "priority": priority,
              "read_mode": read_mode, "policy_version": "policy:1", "key_ref": f"key:{case_id}"}
         writer = who if trigger == "alert" else COORD
