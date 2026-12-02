@@ -17,6 +17,7 @@ from .canon import fmt_time, parse_time
 from .ledger import Identity, Ledger, Submission
 from .lifecycle import DAY_US, MACHINE, CaseLife, business_days_after
 from .people import CLEAR, DrawPolicy, Staff, conflict, left_out, order, pick, pool_of
+from .sealed import handed_in, score_of
 
 COORD = Identity("coordinator", "coordinator", "core")
 SYSTEM = Identity("system", "core", "core")
@@ -521,6 +522,11 @@ class Coordinator:
         if not drawn:
             if self.k_reached(life, "sealed"):
                 return self.scored(life.case_id, "not_scored")             # 4.T27: not scored counts as above
+            got = score_of(self.led, life.case_id)                         # part 7 section 3.2
+            if got is not None:
+                return self.scored(life.case_id, got, int(handed_in(self.led, life.case_id)["amount_at_risk"]))
+            if self.exhausted(life, "sealed"):
+                return self.scored(life.case_id, "not_scored")             # budget or time used up
             return None
         kind = life.counters["sealed_kind"]
         decided = [e["payload"] for e in events if e["type"] == "InvestigationDecided"]
