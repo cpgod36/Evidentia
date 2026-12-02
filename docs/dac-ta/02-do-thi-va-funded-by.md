@@ -69,7 +69,7 @@ Căn cứ luôn xét giữa một ứng viên (tài khoản hoặc hồ sơ) và
 Tính trên `FUNDS`, không trên `FUNDED_BY` (vì `FUNDED_BY` cần biết cụm trước). Ứng viên M đạt khi đủ cả ba:
 
 1. M **chủ động gửi** tiền cho tập lõi, hoặc lõi gửi cho M rồi M gửi tiếp, ít nhất 2 kỳ; kỳ là `policy.flow_period` (7 ngày), hai kỳ cách nhau không quá 6 kỳ.
-2. Quá nửa giá trị M gửi vào lõi truy ngược trong ≤ 2 chặng về **ít nhất 5 người trả** ngoài cụm, không liên kết với nhau (mục 3.2). Lương từ một nơi trả không đạt.
+2. Quá nửa giá trị M gửi vào lõi truy ngược trong ≤ 2 chặng về **ít nhất 5 người trả** ngoài cụm, không liên kết với nhau (mục 3.2). Lương từ một nơi trả không đạt. Nếu M dùng chung máy với lõi, người trả được **đếm chung** cho M và mọi hồ sơ khác cũng chung máy với lõi và cũng gửi vào lõi; chia 8 người trả thành 4 và 4 qua hai tài khoản đứng tên hộ không né được luật này (duyệt 02/12).
 3. Tiền đó đi tiếp tới chính những người đã trả vào cụm, **hoặc** được gom từ ≥ 2 tài khoản thành viên về một tài khoản. Vợ chồng chuyển tiền sinh hoạt không đạt.
 
 Mỗi thành viên mang thêm `c_noflow` và `tier_noflow`, tính lại khi bỏ họ này. Bộ kiểm dùng chúng để chống lập luận vòng tròn theo từng claim (phần 3).
@@ -284,9 +284,9 @@ Số tính thử (dây trả đều, phí 3% trừ khi ghi khác):
 | --- | --- | --- | --- | --- |
 | 10 chân, chủ không giữ chân | 0% | 0% | 0% | Bật |
 | 10 chân, chủ hốt kỳ đầu | 0% | 0% | 0% | Bật |
-| Như trên, **không có** luật chân chủ | 7,2% | 19,4% | | Tắt (sai) |
-| Bỏ thăm 15 chân, chủ hốt kỳ đầu | 0,6% | 1,1% | 0% | Bật |
-| Ba dây thật khác cỡ | 0,2% | 0,3% | 0% | Bật |
+| Như trên, **không có** luật chân chủ | 7,2% | 17,0% | 0% | Tắt (sai) |
+| Bỏ thăm 15 chân, chủ hốt kỳ đầu | 0,3% | 0,9% | 0% | Bật |
+| Ba dây thật khác cỡ | 0,1% | 0,3% | 0% | Bật |
 | 20 chân, một người vỡ từ giữa dây | 1,0% | 2,6% | 0% | Bật |
 | 10 chân, một người vỡ từ giữa dây | 3,6% | 5,3% | 2,1% | Tắt (giới hạn đã biết) |
 | Cùng dây vỡ đó, trong cụm có 4 dây | 0,4% | 0,6% | 0% | Bật |
@@ -335,7 +335,7 @@ Mọi số của đặc tả phải được hiệu chỉnh trên seed tinh ch�
 | **2.Q4** | Lô tiền dựng từ đầu sổ; vốn ròng K tính từ đầu sổ tới cuối cửa sổ | Agent chọn cửa sổ thì đổi được nguồn và đổi được vốn |
 | **2.Q5** | Tiền "của người vận hành" chỉ là tiền từ tổ chức đã xác minh, không liên kết, không quay vòng | Thiết kế nói tới vốn ròng nhưng chưa nói khoản nào được tính là vốn |
 | **2.Q6** | Thêm điều kiện **hụt ròng ≤ 1%** vào cổng `same_ring_period` | Tính thử: hụi giả trả trội 3–5% mỗi vòng lọt qua hai ngưỡng 5% cũ, vì hụi thật luôn thu đủ để trả nhưng hai ngưỡng cũ không phân biệt thiếu với thừa |
-| **2.Q7** | Thêm **luật chân chủ hụi** | Tính thử: hụi thật 10 chân mà chủ hốt kỳ đầu bị trượt cổng (chéo 7,2%, lệch 19,4%); 30 chân vẫn trượt vì lệch 6,5% |
+| **2.Q7** | Thêm **luật chân chủ hụi** | Tính thử: hụi thật 10 chân mà chủ hốt kỳ đầu bị trượt cổng (chéo 7,2%, lệch 17,0%); 20 chân vẫn trượt vì lệch 7,0% |
 | **2.Q8** | Hoàn tiền: đổi chỗ lô và gán lại các cạnh đã chi, không để âm và không sinh `unresolved` | Nếu sinh `unresolved`, kẻ gian nạp rồi hoàn để làm mù phép tính |
 | **2.Q9** | Tiền quay vòng là cận trên theo thời gian, đi tối đa 3 chặng, 90 ngày; vị thế ròng bỏ cả cặp chân | Chỉ bỏ một chân thì nhà đầu tư tái đầu tư bị tính sai |
 | **2.Q10** | `opening_balance` tính cả hai đầu khoảng | Không quy cho ai thì không được nghiêng về phía nào |
