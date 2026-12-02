@@ -474,3 +474,19 @@ def test_A4_a_proposer_alone_on_the_case_gets_someone_to_sign():
     assert L.tick() == ["U6"]
     (b,) = L.life.assignees - {a}
     L.sign(b, "act:c")
+
+
+def test_Q14_a_two_person_action_proposed_after_the_disposition_still_gets_its_signers():
+    L = Life()
+    L.to_review()
+    (a,) = L.life.assignees
+    L.decide(a, "suspicious_report")
+    assert L.tick() == ["U4"]
+    L.request("act:r", RESTRICT, who=a)                                  # a proposes; two others must sign
+    assert L.tick() == ["U6"]                                           # one person can already decide it (reject)
+    (b,) = L.life.assignees - {a}
+    L.sign(b, "act:r")
+    assert L.tick() == ["U6"]                                           # an approval needs one more
+    (c,) = L.life.assignees - {a, b}
+    L.sign(c, "act:r")
+    assert state(L, "act:r") == act.APPROVED

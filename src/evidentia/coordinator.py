@@ -452,9 +452,9 @@ class Coordinator:
         step = self._revisit(life, new, "U2")
         if step:
             return step
+        if self._short_of_signers(life):
+            return self._redraw(life, keep=life.assignees)                 # 9.A8, 4.Q14: signers come from the case
         if not life.counters["disposed"]:
-            if self._short_of_signers(life):
-                return self._redraw(life, keep=life.assignees)             # 9.A7, 9.A8: signers come from the case
             d = life.disposition()
             if d is not None:
                 if d[0] != "monitor":
