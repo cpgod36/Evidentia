@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hmac
 import os
+import re
 from dataclasses import dataclass, field
 
 from cryptography.exceptions import InvalidTag
@@ -44,6 +45,7 @@ NEVER = frozenset({"ExternalEventPublished"})                  # 8.P7
 GATE_DENIALS = 5                                               # policy.gate_denials (8.L5)
 ECHO = "assistant_echo"
 ECHO_THINKING = "echo_thinking"
+PUBLIC_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}(?::[a-z0-9_]{1,40}){0,3}$")   # a public S0 name
 OPAQUE_MAX = 64 * 1024                                         # policy.echo_opaque_max_bytes, per turn (8.E2)
 
 
@@ -440,6 +442,10 @@ class Gate:
         if x is None:
             return "missing", "missing"
         if t.kind in ("ref", "ver_ref"):
+            if s == 0:                                         # 3.1: S0 as it is (a pack, a policy version)
+                if not PUBLIC_RE.fullmatch(str(x)):
+                    raise Refused("text_value")
+                return "enum", str(x)
             return "alias", p.ref(str(x))
         if t.kind in ("enum", "reg"):
             return "enum", str(x)
@@ -457,7 +463,7 @@ class Gate:
             return "ratio", str(x)
         if t.name == "bool":
             return "bool", "true" if x else "false"
-        if t.name == "id" and s >= 1:
+        if t.name in ("id", "endpoint") and s >= 1:            # an endpoint is an account: an alias (3.1)
             return "alias", p.ref(str(x))
         if t.name in ("id", "code"):
             return "enum", p.code("", x) if s >= 1 else str(x)

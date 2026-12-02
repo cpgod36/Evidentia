@@ -48,6 +48,7 @@ REST_COLS = frozenset({"rest", "rows"})            # the one row for the rest of
 DROP_COLS = {"R_indicator": frozenset({"value", "threshold"})}      # money or count by indicator: not projected yet
 ENUMS = {"method": frozenset(METHODS), "kind": frozenset(LINK_KINDS)}
 CODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+INDICATOR_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}:[A-Za-z][A-Za-z0-9_]{0,19}$")   # typology:I1, a pack's own name
 
 
 def _mac(key: bytes, *parts: str) -> bytes:
@@ -330,7 +331,10 @@ class Projection:
     @staticmethod
     def code(col: str, v) -> str:
         s = str(v)
-        ok = s in ENUMS[col] if col in ENUMS else bool(CODE_RE.fullmatch(s))
+        if col == "indicator_id":
+            ok = bool(INDICATOR_RE.fullmatch(s))
+        else:
+            ok = s in ENUMS[col] if col in ENUMS else bool(CODE_RE.fullmatch(s))
         if not ok:
             raise ToolError("semantic", "value_outside_list")
         return s
