@@ -148,8 +148,13 @@ class Builder:
         self.offset = self.d["dossier_offset"]
         self.events = [e for e in evs if e["ledger_offset"] <= self.ev["ledger_offset"]]
         drafts = set(self.d["draft_action_ids"])
-        self.drafts = [e for e in evs if e["type"] == "ActionRequested" and e["payload"]["action_id"] in drafts
-                       and e["payload"]["dossier_id"] == self.d["dossier_id"]]
+        later = [e["ledger_offset"] for e in evs if e["type"] == "DossierSubmitted"
+                 and e["payload"]["dossier_id"] == self.d["dossier_id"] and e["ledger_offset"] > self.ev["ledger_offset"]]
+        until = min(later, default=float("inf"))
+        # the agent's drafts came in the dossier's batch (9.A1); the core's own (9.A2, 9.A3) follow it on this version
+        self.drafts = [e for e in evs if e["type"] == "ActionRequested" and e["payload"]["dossier_id"] == self.d["dossier_id"]
+                       and (e["payload"]["action_id"] in drafts or (e["payload"]["produced_by"] == "rule_fallback"
+                                                                    and self.ev["ledger_offset"] < e["ledger_offset"] < until))]
         self.cluster = recorded_clusters(self.led, self.offset).get(self.d["cluster_ref"].split("@", 1)[0])
         self.members = {r for r, _, _ in self.cluster.members} if self.cluster else set()
 
@@ -160,7 +165,7 @@ class Builder:
 
     def show(self, unit: str) -> str:
         """9.H5, 7.Q3: a counterparty outside the cluster is a pseudonym of the viewer on this case."""
-        if unit in self.members:
+        if unit in self.members or (self.cluster is not None and unit == self.cluster.id):
             return unit
         return "tg:" + self.led._mac(f"dossier|{self.viewer.id}|{self.case_id}|{unit}")[:10]
 

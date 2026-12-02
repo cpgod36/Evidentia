@@ -32,6 +32,16 @@ class Cluster:
 
 def recorded_clusters(ledger: Ledger, offset: int) -> dict[str, Cluster]:
     """The current version of every cluster at an offset, replayed from its events."""
+    return {k: Cluster.of(k, v["version"], v["members"].values()) for k, v in _replay(ledger, offset).items()
+            if v["members"]}
+
+
+def recorded_members(ledger: Ledger, offset: int) -> dict[str, dict[str, dict]]:
+    """Every cluster's members at an offset as recorded (ref, c, tier, basis_families), for what Cluster leaves out."""
+    return {k: dict(v["members"]) for k, v in _replay(ledger, offset).items() if v["members"]}
+
+
+def _replay(ledger: Ledger, offset: int) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for h, c in ledger.db.execute("SELECT header, content FROM events WHERE ledger_offset <= ? AND type IN"
                                   " ('EntityResolved','EntityResolutionRevised') ORDER BY ledger_offset", (offset,)).fetchall():
@@ -47,7 +57,7 @@ def recorded_clusters(ledger: Ledger, offset: int) -> dict[str, Cluster]:
         for ch in p["tier_changes"]:
             cur["members"][ch["ref"]] = cur["members"][ch["ref"]] | {"tier": ch["to_tier"]}
         cur["version"] = p["new_version"]
-    return {k: Cluster.of(k, v["version"], v["members"].values()) for k, v in out.items() if v["members"]}
+    return out
 
 
 class Network:
