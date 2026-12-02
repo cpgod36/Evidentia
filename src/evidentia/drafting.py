@@ -157,19 +157,13 @@ def core_drafts(life, d: dict, statuses: dict[str, str], members: list[dict], no
     taken = {(a.kind, a.target) for aid, a in life.actions.items()
              if states[aid] in act.LIVE or a.dossier == version}
     filed = any(states[aid] == act.FILED for aid, a in life.actions.items() if a.kind == act.SAR)
-    claims = sorted({x["ref"] for x in d["decisive_refs"]
-                     if x["stance"] == "supports" and x["state"] == MET and HEX64.match(x["ref"])})
+    claims = _claims(d)
     cluster = d["cluster_ref"].split("@", 1)[0]
     out, left = [], []
     tops = (d["c1_verdict"]["top"], d["agent_verdict"]["top"])
     if any(t["hypothesis_kind"] in act.SUSPICIOUS for t in tops) and not filed and (act.SAR, cluster) not in taken:
         out.append(_payload(life.case_id, d, act.SAR, cluster, claims))
-    same = tops[0] == tops[1] and tops[0]["hypothesis_kind"] == "typology"
-    down = any(o["direction"] == "down" and takes_effect("down", statuses.get(o["id"], "not_run")) for o in d["overrides"])
-    if d["produced_by"] != "agent" or d["challenge_status"] != "run" or not same or down:
-        return out, left
-    f = facts(tops[0]["id"])
-    if f is None or warning_conditions(f, pol):
+    if not warning_due(d, statuses, facts, pol):
         return out, left
     for m in sorted(members, key=lambda m: m["ref"]):
         why = eligible(m, pol)
@@ -180,6 +174,47 @@ def core_drafts(life, d: dict, statuses: dict[str, str], members: list[dict], no
     return out, left
 
 
+def _claims(d: dict) -> list[str]:
+    return sorted({x["ref"] for x in d["decisive_refs"]
+                   if x["stance"] == "supports" and x["state"] == MET and HEX64.match(x["ref"])})
+
+
+def warning_due(d: dict, statuses: dict[str, str], facts: Callable[[str], WarningFacts | None],
+                pol: DraftPolicy) -> bool:
+    """9.A3: an agent dossier that was challenged, both verdicts on the same typology, no down-flip standing, and
+    every condition of section 2.4 on the deterministic table."""
+    tops = (d["c1_verdict"]["top"], d["agent_verdict"]["top"])
+    same = tops[0] == tops[1] and tops[0]["hypothesis_kind"] == "typology"
+    down = any(o["direction"] == "down" and takes_effect("down", statuses.get(o["id"], "not_run")) for o in d["overrides"])
+    if d["produced_by"] != "agent" or d["challenge_status"] != "run" or not same or down:
+        return False
+    f = facts(tops[0]["id"])
+    return f is not None and not warning_conditions(f, pol)
+
+
+def escalation_drafts(life, d: dict, statuses: dict[str, str], members: list[dict], now: int,
+                      facts: Callable[[str], WarningFacts | None], pol: DraftPolicy,
+                      accounts_of: Callable[[str], list[str]], n: int) -> list[dict]:
+    """9.R2: round `n` of the 48-hour escalation. A restriction on every account of each eligible member and, when
+    9.A3 and section 2.4 hold, a warning on the member, for the two people drawn to decide together. Nothing on a
+    target that already has the same kind pending, approved or in force (9.A6)."""
+    states = life.states(now)
+    taken = {(a.kind, a.target) for aid, a in life.actions.items() if states[aid] in act.LIVE}
+    claims = _claims(d)
+    warn = warning_due(d, statuses, facts, pol)
+    out = []
+    for m in sorted(members, key=lambda m: m["ref"]):
+        if eligible(m, pol) is not None:
+            continue
+        targets = [(act.RESTRICTION, acc) for acc in accounts_of(m["ref"])]
+        targets += [(act.WARNING, m["ref"])] if warn else []
+        for kind, target in targets:
+            if (kind, target) not in taken:
+                p = _payload(life.case_id, d, kind, target, claims)
+                out.append(p | {"action_id": f"action:{life.case_id}:esc{n}:{kind}:{target}"})
+    return out
+
+
 class Drafter:
     """What the coordinator calls when a case is under review: the core's drafts for the latest dossier."""
 
@@ -187,11 +222,12 @@ class Drafter:
         self.tb, self.facts = tb, facts
         self.left: dict[tuple[str, int], list[dict]] = {}
 
-    def __call__(self, life, now: int) -> list[Submission]:
+    def _latest(self, life):
+        """The latest dossier, the challenge statuses of its overrides, its members, policy and facts."""
         evs = self.tb.led.case_events(life.case_id)
         sub = [e for e in evs if e["type"] == "DossierSubmitted"]
         if not sub:
-            return []
+            return None
         d = sub[-1]["payload"]
         statuses: dict[str, str] = {}
         for e in evs:
@@ -201,7 +237,23 @@ class Drafter:
         cluster = d["cluster_ref"].split("@", 1)[0]
         members = list(recorded_members(self.tb.led, off).get(cluster, {}).values())
         pol = DraftPolicy.of(case_policy(self.tb, life.case_id, off))
-        drafts, left = core_drafts(life, d, statuses, members, now,
-                                   lambda tid: self.facts(self.tb, life.case_id, off, tid), pol)
+        return d, statuses, members, pol, lambda tid: self.facts(self.tb, life.case_id, off, tid)
+
+    def __call__(self, life, now: int) -> list[Submission]:
+        got = self._latest(life)
+        if got is None:
+            return []
+        d, statuses, members, pol, facts = got
+        drafts, left = core_drafts(life, d, statuses, members, now, facts, pol)
         self.left[(life.case_id, d["version"])] = left
+        return [Submission("ActionRequested", p, fmt_time(now), "observed") for p in drafts]
+
+    def escalation(self, life, now: int, n: int) -> list[Submission]:
+        """9.R2: the drafts of escalation round `n`, written in one batch."""
+        got = self._latest(life)
+        if got is None:
+            return []
+        d, statuses, members, pol, facts = got
+        w = self.tb.world(d["dossier_offset"])
+        drafts = escalation_drafts(life, d, statuses, members, now, facts, pol, w.accounts_of, n)
         return [Submission("ActionRequested", p, fmt_time(now), "observed") for p in drafts]

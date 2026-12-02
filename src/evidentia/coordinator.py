@@ -49,6 +49,7 @@ class LifePolicy:
     qa_share: Fraction = Fraction(1, 10)
     revisit_gap_hours: int = 24
     review_sla_days: int = 5
+    revoke_sla_hours: int = 24                     # policy.revoke_sla (part 9 section 2.5)
     decision_ttl_days: int = 7
     lease_minutes: int = 10
     harm_high: int = 1_000_000_000
@@ -342,6 +343,7 @@ class Coordinator:
         done = []
         for _ in range(limit):
             life = self.life(case_id)
+            self._overdue(life)
             step = getattr(self, f"_in_{life.status}")(life)
             if step is None:
                 break
@@ -458,6 +460,9 @@ class Coordinator:
             return step
         if self._draft(life):
             return "draft"
+        step = self._escalation(life) or self._redraw_overdue(life)
+        if step:
+            return step
         if self._short_of_signers(life):
             return self._redraw(life, keep=life.assignees)                 # 9.A8, 4.Q14: signers come from the case
         if not life.counters["disposed"]:
@@ -503,6 +508,57 @@ class Coordinator:
         if subs:
             self._write(life.case_id, subs, SYSTEM)
         return bool(subs)
+
+    def _escalation(self, life: CaseLife) -> str | None:
+        """9.R1-R3: 48 hours after the first report of the case, with the report still drafted, the core drafts a
+        restriction and (when section 2.4 holds) a warning in one batch, and two people drawn at random decide them
+        together. A round whose drafts were all rejected opens the next one 48 hours after the last rejection. The
+        rounds are read from the ledger, so a restart does not draft twice."""
+        now = self.now()
+        if self.drafter is None or not life.in_session(now):
+            return None
+        rounds = sorted({a.requested_at for a in life.actions.values() if a.session})
+        if rounds:
+            last = {aid: life.action_state(aid, now) for aid, a in life.actions.items()
+                    if a.session and a.requested_at == rounds[-1]}
+            if any(s not in (act.REJECTED, act.SUPERSEDED) for s in last.values()):
+                return None                                    # still being decided, or one went through
+            rejected = [life.actions[aid].rejected_at for aid, s in last.items() if s == act.REJECTED]
+            if rejected and now < max(rejected) + act.POLICY.fence_hours * HOUR_US:
+                return None                                    # 9.R3; a round a new dossier replaced starts again
+        subs = self.drafter.escalation(life, now, len(rounds) + 1)
+        if not subs:
+            return None
+        self._write(life.case_id, subs, SYSTEM)
+        life = self.life(life.case_id)
+        drawn = self.draw(life, 2, purpose="escalation")
+        if drawn is not None:
+            people, proof, checks = drawn
+            self._write(life.case_id, [*checks, self._status(life, "U6", assignees=sorted(life.assignees | set(people)),
+                                                              draw_proof=proof)])
+        return "escalation"
+
+    def _overdue(self, life: CaseLife) -> list[str]:
+        """Section 2.5: shields the core proposed to take down (a claim turned false, or the target left the
+        cluster) and still in force after revoke_sla. Each raises an alarm once, whatever the case is doing."""
+        now, sla = self.now(), self.policy.revoke_sla_hours * HOUR_US
+        late = [aid for aid, a in sorted(life.actions.items())
+                if a.doubted_at is not None and now >= a.doubted_at + sla and life.action_state(aid, now) == act.EFFECTIVE]
+        for aid in late:
+            alarm = {"kind": "revoke_sla", "case_id": life.case_id, "action_id": aid}
+            if alarm not in self.alarms:
+                self.alarms.append(alarm)
+        return late
+
+    def _redraw_overdue(self, life: CaseLife) -> str | None:
+        """Section 2.5: one more person for a shield left in force past revoke_sla, once per shield. People are
+        added only under review (U6); the ledger tells whether it was done, so a restart does not draw twice."""
+        sla = self.policy.revoke_sla_hours * HOUR_US
+        for aid in self._overdue(life):
+            due = life.actions[aid].doubted_at + sla
+            if not any(h["step"] == "U6" and h["at"] >= due for h in life.history):
+                return self._redraw(life, keep=life.assignees)
+        return None
 
     def _short_of_signers(self, life: CaseLife) -> bool:
         """A pending action that the people on the case can no longer decide: too few of them left who may sign it

@@ -76,6 +76,8 @@ class Action:
     filed: bool = False
     justification: tuple[str, ...] = ()
     doubted_at: int | None = None        # a claim of its justification turned false, or its target left the cluster
+    session: bool = False                # drafted by the core in the 48-hour escalation (9.R2)
+    rejected_at: int | None = None       # the last rejection
 
     @property
     def signers(self) -> set[str]:

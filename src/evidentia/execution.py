@@ -200,16 +200,10 @@ class Executor:
 
 # ---------- shields in force: the core proposes taking them down (section 2.5, section 4.3) ----------
 
-@dataclass(frozen=True)
-class WatchPolicy:
-    revoke_sla_hours: int = 24                 # policy.revoke_sla
-
-
-def watch(ex: Executor, case_id: str, policy: WatchPolicy | None = None) -> list[str]:
+def watch(ex: Executor, case_id: str) -> list[str]:
     """For each warning or restriction in force: a claim of it now false, or its target out of the cluster, is
-    written as EvidenceRevalidated{flips}; from then one person may take it down. Left in force past revoke_sla: an
-    alarm. Returns what it wrote, by kind."""
-    pol = policy or WatchPolicy()
+    written as EvidenceRevalidated{flips}; from then one person may take it down, and the coordinator watches
+    revoke_sla. Returns the actions it wrote about."""
     life = ex.led.life(case_id)
     now, head = ex.now(), ex.led.head()["ledger_offset"]
     cluster = recorded_clusters(ex.led, head).get(life.cluster)
@@ -222,10 +216,6 @@ def watch(ex: Executor, case_id: str, policy: WatchPolicy | None = None) -> list
         if a.kind not in (act.WARNING, act.RESTRICTION) or life.action_state(aid, now) != act.EFFECTIVE:
             continue
         if a.doubted_at is not None:
-            if now - a.doubted_at >= pol.revoke_sla_hours * act.HOUR_US:
-                alarm = {"kind": "revoke_sla", "case_id": case_id, "action_id": aid}
-                if alarm not in ex.alarms:
-                    ex.alarms.append(alarm)
             continue
         ref = None
         if (w.holder(a.target) or a.target) not in members and a.target not in members:

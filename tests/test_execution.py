@@ -351,20 +351,6 @@ def test_T40_the_target_left_the_cluster_one_person_and_the_check_says_low_at_on
     assert api.level("acc:p0")["level"] == "low"
 
 
-def test_25_left_in_force_past_revoke_sla_raises_an_alarm():
-    w = effective_warning()
-    ex = w.executor()
-    w.checker.until, w.checker.after = w.b.led.head()["ledger_offset"], FALSE
-    w.b.pay("acc:p1", "acc:p2", 5_000)
-    watch(ex, "case:1")
-    w.b.clock.advance(seconds=23 * 3600)
-    watch(ex, "case:1")
-    assert ex.alarms == []
-    w.b.clock.advance(seconds=3600)
-    watch(ex, "case:1")
-    assert ex.alarms == [{"kind": "revoke_sla", "case_id": "case:1", "action_id": w.aid}]
-
-
 def test_25_a_shield_whose_claims_hold_stays_without_a_proposal():
     w = effective_warning()
     assert watch(w.executor(), "case:1") == []
