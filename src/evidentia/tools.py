@@ -189,6 +189,20 @@ class Toolbox:
         self._record(payload, agent_id)
         return payload["step_id"]
 
+    def refuse(self, *, agent_id: str, agent_version: str, case_id: str, tool: str, code: str,
+               error_class: str = "semantic", phase: str = "investigating") -> str:
+        """A call the runtime could not make: the model's answer broke the schema, or named an alias the case does
+        not hold (1.3: semantic), or the safe run had no model to run on. Written like any call (3.C7)."""
+        offset = self.led.head()["ledger_offset"]
+        params: dict = {}
+        payload = {"step_id": self._step_id(case_id, tool, params, offset), "case_id": case_id, "phase": phase,
+                   "agent_id": agent_id, "agent_version": agent_version, "tool": tool, "tool_version": 1,
+                   "input": self.encode(params), "at_ledger_offset": offset, "projection_version": 0,
+                   "status": "error", "error_class": error_class, "output_hash": content_hash({"error": code}),
+                   "duration_ms": 0}
+        self._record(payload, agent_id)
+        return payload["step_id"]
+
     def _offset(self, as_of: int | str | None) -> int:
         if as_of is None:
             return self.led.head()["ledger_offset"]          # 3.C2: end of the latest batch

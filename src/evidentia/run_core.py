@@ -105,6 +105,8 @@ class CoreRun:
     led: Ledger
     setup: Setup
     co: Coordinator | None = None
+    runtime: object | None = None                             # the agents (runtime.Runtime); None: no agent runs
+    turns: int = 10                                           # agent turns per case per pass
     seen: int = field(default=0)
     blocked: dict[str, str] = field(default_factory=dict)   # case -> the state it cannot leave yet
 
@@ -118,7 +120,8 @@ class CoreRun:
         self.seen = self.led.head()["ledger_offset"]
 
     def step(self, now_us: int) -> None:
-        """Detection, triage, then the coordinator on every case not closed."""
+        """Detection, triage, then the coordinator on every case not closed, and the agents' turns when a runtime
+        is given."""
         self.detection.run(fmt_time(now_us))
         triage(self.led, self.co)
         for e in self.led.scan(type_="CaseOpened"):
@@ -127,6 +130,8 @@ class CoreRun:
                 continue
             try:
                 self.co.tick(p["case_id"])
+                if self.runtime is not None:
+                    self.runtime.run(p["case_id"], self.turns)
             except RuntimeError:
                 if self.co.dossier_maker is not None:
                     raise
