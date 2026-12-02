@@ -25,7 +25,8 @@ TRUE, FALSE, NE = "true", "false", "not_evaluable"
 #: the row type each tool returns
 TOOL_ROWS = {"trace_funds": "R_flow", "source_of_funds": "R_funding", "counterparty_net_position": "R_netpos",
              "counterparty_profile": "R_cp", "growth_curve": "R_period", "find_shared_links": "R_link",
-             "resolve_cluster": "R_member", "get_case": "R_event", "get_entity": "R_attr"}
+             "resolve_cluster": "R_member", "get_case": "R_event", "get_entity": "R_attr",
+             "score_typology": "R_indicator"}
 
 
 @dataclass

@@ -83,9 +83,11 @@ def _t(us: int | None) -> str | None:
 
 
 class Toolbox:
-    def __init__(self, ledger: Ledger, settings: Settings | None = None):
+    def __init__(self, ledger: Ledger, settings: Settings | None = None, packs: dict | None = None):
+        """`packs`: (typology_id, version) -> PackRun, the pack files and their code the institution holds."""
         self.led = ledger
         self.s = settings or Settings()
+        self.packs = dict(packs or {})
         self.store = ProjectionStore(ledger)
         self._worlds: dict[tuple, World] = {}
 
@@ -604,6 +606,10 @@ class Toolbox:
         return rows, {}, 0
 
     # get_case -> R_event
+    # score_typology -> R_indicator (look-alike rows in meta)
+    def _t_score_typology(self, case: Case, params: dict, offset: int):
+        return _score_typology(self, case, params, offset)
+
     def _t_get_case(self, case: Case, params: dict, offset: int):
         role = params.get("_role", "investigator")
         rows = []
@@ -619,6 +625,81 @@ class Toolbox:
                 payload[k] = v
             rows.append({"offset": ev["ledger_offset"], "type": ev["type"], "id": ev["id"], "payload": payload})
         return rows, {}, 0
+
+
+# ---------- score_typology (part 3 section 2; part 6, 6.Q13) ----------
+
+def _round_start(tb: Toolbox, case_id: str, offset: int) -> int:
+    """Where the case's current round began: its last DossierSubmitted, or its opening (6.Q13)."""
+    evs = tb._case_events(case_id, offset)
+    marks = [e["ledger_offset"] for e in evs if e["type"] in ("CaseOpened", "DossierSubmitted")]
+    if not marks:
+        raise ToolError("semantic", "no_case")
+    return max(marks)
+
+
+def typology_versions(tb: Toolbox, case_id: str, offset: int) -> dict[str, int]:
+    """The version of every pack the case's current round uses: the latest published when the round began. A pack
+    published during the round applies from the next submission (6.Q13), so the dossier being drafted and its
+    replay keep the rules they were written under."""
+    start = _round_start(tb, case_id, offset)
+    out: dict[str, int] = {}
+    for e in tb.led.scan(1, start, "TypologyPublished"):
+        p = e.get("payload")
+        if p is not None:
+            out[p["typology_id"]] = p["version"]
+    return out
+
+
+def case_policy(tb: Toolbox, case_id: str, offset: int) -> dict:
+    """The thresholds of the policy version the case was opened under (1.Q13)."""
+    opened = next(e["payload"] for e in tb._case_events(case_id, offset) if e["type"] == "CaseOpened")
+    for e in tb.led.scan(1, offset, "PolicyVersionActivated"):
+        if e["payload"]["policy_version"] == opened["policy_version"]:
+            return dict(e["payload"]["values"])
+    return {}
+
+
+def _core_values(tb: Toolbox, case: Case, offset: int, period: int) -> dict:
+    """The core predicates a pack's expressions may name, computed by the same predicates the checker runs, on the
+    rows of the case's own tools at the pack's period. A predicate short of its n_min is left out: not evaluable."""
+    from .predicates import COMPUTE, NotEvaluable
+    netpos, netpos_meta, _ = tb._t_counterparty_net_position(case, {"period": period}, offset)
+    curve, curve_meta, _ = tb._t_growth_curve(case, {"period": period}, offset)
+    out = {}
+    for name, rows, meta, args in (("count_distinct", netpos, netpos_meta, {"column": "unit"}),
+                                   ("net_winners", netpos, netpos_meta, {}),
+                                   ("new_payer_series", curve, curve_meta, {}),
+                                   ("period_balance", curve, curve_meta, {})):
+        try:
+            out[name] = COMPUTE[name](rows, args, meta)
+        except NotEvaluable:
+            pass
+    return out
+
+
+def _score_typology(self: Toolbox, case: Case, params: dict, offset: int):
+    from .packapi import View
+    from .scoring import indicator_rows, look_alike_rows
+    self._cluster_param(case, params)
+    tid = params["typology_id"]
+    version = typology_versions(self, case.case_id, offset).get(tid)
+    if version is None:
+        raise ToolError("semantic", "no_pack")
+    run = self.packs.get((tid, version))
+    if run is None:
+        raise ToolError("infra", "pack_not_loaded")
+    net = self.network(case, offset)
+    values = dict(run.code.measure(View(net)))
+    period = int(values.get("period_days") or self.s.params.period_days)
+    values |= _core_values(self, case, offset, period)
+    policy = case_policy(self, case.case_id, offset)
+    first = min((f.date for f in net.paid_in), default=None)
+    age = period_of(net.w.today, period) - period_of(first, period) if first else None
+    rows = indicator_rows(run.pack, values, policy)
+    las, demote = look_alike_rows(run.pack, values, policy, age)
+    return rows, {"typology_id": tid, "version": version, "period_days": period, "age_periods": age,
+                  "look_alikes": sort_rows(ROW_TYPES["R_lookalike"], las), "demote_to_unclassified": demote}, 0
 
 
 def reader_for(agent_id: str, case_id: str, s_max: int = 2) -> Reader:
