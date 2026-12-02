@@ -30,7 +30,7 @@ def test_V4_a_true_claim_and_a_false_one():
 
 def test_T3_a_claim_on_a_call_of_another_case_is_refused():
     b, tb, ck = ponzi()
-    open_case(b, "case:2", ["acc:boss"], b.now(), b.now())
+    open_case(b, "case:2", ["acc:boss"], b.now(), b.now(), cid="ent:T")
     other = call(tb, "growth_curve", case_id="case:2")
     assert ck.check("case:1", in_at_least(other, 1)).errors == ["V2:tool_call_ref"]
 
