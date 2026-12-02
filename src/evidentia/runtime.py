@@ -14,6 +14,10 @@ A turn is one send through the gate and at most one tool call:
 6. the way back (8 section 3.6): an alias becomes the original, a window is moved back; an alias the case does not
    hold is a semantic error, never a guess;
 7. the reserve (4 section 4) leaves only the hand-in tools; then the toolbox runs the call and writes it (3.C7).
+   The investigator's write tools go through the checker instead: `propose_hypothesis` (3 section 2.4) and
+   `submit_dossier` (`submit.Submitter`). A claim comes back like any input, and its numbers too: a money threshold
+   or a bound on a money column back to the original scale, a time or a period back to the original clock
+   (8 section 3.6). A dossier that passes on a case already challenged on the same overrides goes in (I2).
 
 The safe run (4 section 5.2): when the next error would reach K, the coordinator names the step, and the turn runs
 once more on the inside model, with `+safe` on the agent version. With no inside model it fails (8 section 1.2) and
@@ -30,12 +34,15 @@ import re
 import secrets
 from dataclasses import dataclass
 
+from .canon import fmt_time
+from .claims import TOOL_ROWS
 from .coordinator import PHASE_ROLE, Coordinator
 from .gate import Echo, Gate, Message, Reply, Segment
 from .gatelog import mac, tokens_of
 from .models import model_turn
-from .projection import ALIAS_RE, Projection
+from .projection import ALIAS_RE, PERIOD_COLS, TIME_COLS, Projection
 from .prompt import Prompt
+from .rows import ROW_TYPES
 from .templates import TEMPLATES
 from .tools import ToolError
 
@@ -47,6 +54,10 @@ REPLY = "reply"                                    # the step of an answer that 
 STOP = ("not_its_turn", "stopped", "no_model", "leased", "denied")
 KEEP_RESULTS = 2                                   # results shown in full; older ones are named as dropped
 RESUME_STEPS = 2                                   # results a new session starts with
+WRITE_TOOLS = ("propose_hypothesis", "submit_dossier")
+WRITERS = ("investigator",)                        # the challenger writes objections, not hypotheses (5 section 7)
+HYPOTHESIS_KINDS = {"typology": "typology_id", "look_alike": "look_alike_id", "novel_legit": "explains",
+                    "unclassified": None}
 
 
 @dataclass(frozen=True)
@@ -87,13 +98,98 @@ def inbound(x, proj: Projection, key: str | None = None):
     return x
 
 
+def _bound(value, op: str, back):
+    if op in (">=", "<="):
+        return back(op, value)
+    raise ToolError("semantic", "bound_needed")      # the model saw rounded or moved values: = and in cannot hold
+
+
+def claims_back(claims, proj: Projection, tool_of, reg) -> list:
+    """8 section 3.6 for claims, once aliases are back: numbers the model read scaled or moved go back to the
+    originals. A shape the checker would refuse is left as it is; the checker says why (3.V1)."""
+    if not proj.outside or not isinstance(claims, list):
+        return claims
+
+    def money(op, x):
+        got = proj.money.back(op, x)
+        return list(got) if isinstance(got, tuple) else got
+
+    def at(op, x):
+        return fmt_time(proj.clock.back(op, x))
+
+    def leaf(e: dict) -> dict:
+        e = dict(e)
+        spec = reg.get(e["predicate"]) if isinstance(e.get("predicate"), str) else None
+        if spec is not None and spec.value == "money" and "threshold" in e and e.get("operator") in (">=", "<=", "in"):
+            e["threshold"] = money(e["operator"], e["threshold"])
+        rt = ROW_TYPES.get(TOOL_ROWS.get(tool_of(e.get("tool_call_ref")), ""))
+        if rt is None or not isinstance(e.get("filter"), list):
+            return e
+        out = []
+        for c in e["filter"]:
+            col = rt.col(c["column"]) if isinstance(c, dict) and isinstance(c.get("column"), str) else None
+            if col is None or "value" not in c:
+                out.append(c)
+                continue
+            c, op, v = dict(c), c.get("operator"), c["value"]
+            if col.money:
+                c["value"] = _bound(v, op, money)
+            elif col.name in TIME_COLS:
+                c["value"] = _bound(v, op, at)
+            elif col.name in PERIOD_COLS:
+                c["value"] = [proj.clock.back_period(x) for x in v] if isinstance(v, list) else proj.clock.back_period(v)
+            out.append(c)
+        e["filter"] = out
+        return e
+
+    def expr(e):
+        if not isinstance(e, dict):
+            return e
+        if "predicate" in e:
+            return leaf(e)
+        e = dict(e)
+        if isinstance(e.get("args"), list):
+            e["args"] = [expr(a) for a in e["args"]]
+        for k in ("num", "den"):
+            if k in e:
+                e[k] = expr(e[k])
+        return e
+
+    return [c | {"expr": expr(c["expr"])} if isinstance(c, dict) and "expr" in c else c for c in claims]
+
+
+def hypothesis_params(params: dict) -> dict:
+    """The fields of `propose_hypothesis` (3 section 2.4): its kind, what names it, its claims. No statement."""
+    kind = params.get("kind")
+    field = HYPOTHESIS_KINDS.get(kind) if isinstance(kind, str) else None
+    allowed = {"kind", "claims"} | ({field} if field else set())
+    if (kind not in HYPOTHESIS_KINDS or set(params) - allowed or not isinstance(params.get("claims"), list)
+            or not params["claims"] or not all(isinstance(c, dict) for c in params["claims"])):
+        raise ToolError("semantic", "schema")
+    out = {"kind": kind, "claims": params["claims"]}
+    if field == "explains":
+        v = params.get("explains")
+        if not isinstance(v, list) or not v or not all(isinstance(x, str) for x in v):
+            raise ToolError("semantic", "schema")
+        out["explains"] = sorted(set(v))
+    elif field is not None:
+        if not isinstance(params.get(field), str):
+            raise ToolError("semantic", "schema")
+        out[field] = params[field]
+    return out
+
+
 class Runtime:
     """Turns of the agents of every case, through one gate. `inside` is the inside model (`chat(messages)`), or None
     when the institution has none."""
 
-    def __init__(self, co: Coordinator, gate: Gate, *, inside=None, agent_version: str = "runtime:1"):
+    def __init__(self, co: Coordinator, gate: Gate, *, inside=None, agent_version: str = "runtime:1", writer=None):
+        """`writer` takes the write tools (`submit.Submitter`); by default the coordinator's dossier maker when it
+        is one. With none, a write tool is a semantic error."""
         self.co, self.gate, self.tb = co, gate, gate.tb
         self.inside = inside
+        self.writer = writer if writer is not None else (
+            co.dossier_maker if hasattr(co.dossier_maker, "submit_dossier") else None)
         self.version = agent_version
         self.sessions: dict[tuple[str, str], str] = {}
         self.log: dict[str, list[str | None]] = {}     # session -> the step each answer led to, in order
@@ -189,11 +285,42 @@ class Runtime:
         why = self.co.gate(case_id, role, tool)
         if why is not None:
             return Turn(why, tool=tool)                        # nothing was called, nothing is charged
+        if tool in WRITE_TOOLS:
+            return self._write(case_id, role, phase, version, tool, params, proj)
         got = self.tb.call(agent_id=agent_id, agent_version=version, case_id=case_id, tool=tool, params=params,
                            phase=phase, role=role)
         if got["status"] == "ok":
             return Turn("ok", got["step_id"], tool)
         return Turn(got["error_class"], got["step_id"], tool, got["error"])
+
+    def _write(self, case_id: str, role: str, phase: str, version: str, tool: str, params: dict,
+               proj: Projection) -> Turn:
+        agent_id = AGENT_IDS[role]
+        try:
+            if role not in WRITERS or self.writer is None:
+                raise ToolError("semantic", "not_allowed")
+            if tool == "propose_hypothesis":
+                p = hypothesis_params(params)
+                steps = {s["step_id"]: s["tool"] for s in self.tb.steps(case_id)}
+                p["claims"] = claims_back(p["claims"], proj, lambda ref: steps.get(ref) if isinstance(ref, str)
+                                          else None, self.writer.ck.reg)
+                got = self.writer.ck.propose_hypothesis(agent_id=agent_id, agent_version=version, case_id=case_id,
+                                                        phase=phase, **p)
+                return Turn("ok", got["step_id"], tool)
+            got = self.writer.submit_dossier(agent_id=agent_id, agent_version=version, case_id=case_id,
+                                             params=params, phase=phase)
+        except ToolError as e:
+            if e.error_class == "infra":
+                raise
+            step = self.tb.refuse(agent_id=agent_id, agent_version=version, case_id=case_id, tool=tool, code=e.code,
+                                  phase=phase)
+            return Turn("semantic", step, tool, e.code)
+        if got["returned"]:
+            return Turn("returned", got["step_id"], tool)
+        life = self.co.life(case_id)
+        if self.co.resubmits(life, got["step"]):
+            self.writer.hand_in(life, agent_id)
+        return Turn("ok", got["step_id"], tool)
 
     # ---------- the safe run (4 section 5.2) ----------
 
@@ -222,4 +349,5 @@ class Runtime:
         return self._act(case_id, role, phase, version, reply.text, Projection(key, outside=False))
 
 
-__all__ = ["AGENT_IDS", "SAFE", "Runtime", "Turn", "inbound", "parse"]
+__all__ = ["AGENT_IDS", "SAFE", "WRITE_TOOLS", "Runtime", "Turn", "claims_back", "hypothesis_params", "inbound",
+           "parse"]

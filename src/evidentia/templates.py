@@ -44,6 +44,11 @@ TEMPLATES = {t.id: t for t in (
     Template("policy.name", "policy", "Threshold in force: {}."),
     Template("indicators.state", "indicators", "Indicator {} is {} at coverage {}."),
     Template("returns.check", "returns", "Returned: check {} failed at {}."),
+    Template("returns.step", "returns", "Call {} ran; a claim cites it as tool_call_ref."),
+    Template("returns.hypothesis", "returns", "Hypothesis {} is recorded; submit_dossier takes it as top_hypothesis."),
+    Template("returns.not_written", "returns", "Your hypothesis was not recorded: a claim did not hold or could not "
+             "be evaluated."),
+    Template("returns.accepted", "returns", "Your dossier passed the checks."),
     Template("returns.call", "returns", "Your last call was not run: {} error."),
     Template("returns.empty", "returns", "Your last call returned no row."),
     Template("returns.hidden", "returns", "Your last call ran; its rows cannot be shown to you."),

@@ -1,0 +1,280 @@
+"""The investigator hands in its dossier (part 3 sections 2.4 and 6.2, part 9 section 1).
+
+`submit_dossier` takes typed fields only, never prose (3.V6, 3.V7 hold by construction):
+
+    top_hypothesis     the hypothesis the agent puts first
+    decisive_refs      up to 3 indicators of that typology, written `<typology>:<indicator>` (9 section 1.3)
+    confidence         what the agent thinks g gives, a ratio written as a string
+    override_ids       overrides that passed step 1 (6.3)
+    draft_action_ids   drafts of `draft_action`
+
+Every check runs before anything is answered, so one return lists every failure (6.2):
+
+    v1, v2, v4      each claim of the case, replayed at its call (6.1)
+    stale_data      true at its call, no longer true now (3.V5, 6.4)
+    tainted         a claim that clears suspicion rests on text the parties wrote (7.2)
+    v8              no legitimate hypothesis was tried
+    v11             an override that did not pass step 1
+
+The rest is filled in, not returned: the validator runs score_typology of every pack of the round (3.V9, which runs
+every look-alike test too); both verdicts, the confidence and the top hypothesis are recomputed (3.V12); a draft
+that is not in the case is dropped (3.V13). Where the agent said something else, the step's report says so.
+
+A dossier that fails is answered with `DossierReturned{dossier}`. A return where every failure is stale data does
+not count towards K, up to `stale_returns` per case; past that the stale claims are dropped and the dossier goes in
+(6.4). A dossier that passes leaves its step, and the DossierSubmitted is built from it when the case leaves the
+agents: after the challenge, at C5 when the challenger could not run (4.Q12), or straight away when the case was
+already challenged on the same overrides (I2). The claims are checked once more then, at the dossier offset; a claim
+that has gone stale since is dropped and flagged `stale_claims_dropped`.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from fractions import Fraction
+
+from .canon import fmt_time
+from .checker import LEGIT_KINDS, Checker
+from .claims import TRUE, Context
+from .decision import MET
+from .detect import policy_in_force
+from .fallback import Fallback
+from .ledger import Identity, Submission, WriteRejected
+from .lifecycle import CaseLife
+from .predicates import Registry
+from .tools import Toolbox, ToolError, case_policy
+from .verdict import situation, verdicts
+
+TOOL = "submit_dossier"
+VALIDATOR = Identity("system", "validator", "core")
+LISTS = ("decisive_refs", "override_ids", "draft_action_ids")
+DECISIVE_MAX = 3
+
+
+def registry_of(tb: Toolbox) -> Registry:
+    """The core predicates and those of every pack loaded, one version per typology (the latest)."""
+    reg = Registry()
+    latest = {}
+    for (tid, version), run in sorted(tb.packs.items()):
+        latest[tid] = run
+    for tid, run in sorted(latest.items()):
+        reg.add_pack(tid, run.pack.predicates)
+    return reg
+
+
+def shape(params: dict) -> dict:
+    """The fields of a submit, or a semantic error (3 section 1.3): no other key, no prose, no number as float."""
+    if not isinstance(params, dict) or set(params) - {"top_hypothesis", "confidence", *LISTS}:
+        raise ToolError("semantic", "schema")
+    top = params.get("top_hypothesis")
+    if not isinstance(top, str) or not top:
+        raise ToolError("semantic", "schema")
+    out: dict = {"top_hypothesis": top, "confidence": None}
+    for k in LISTS:
+        v = params.get(k, [])
+        if not isinstance(v, list) or not all(isinstance(x, str) for x in v) or len(set(v)) != len(v):
+            raise ToolError("semantic", "schema")
+        out[k] = sorted(v) if k != "decisive_refs" else list(v)
+    c = params.get("confidence")
+    if c is not None:
+        try:
+            if not isinstance(c, str) or not 0 <= Fraction(c) <= 1:
+                raise ValueError(c)
+        except (ValueError, ZeroDivisionError) as e:
+            raise ToolError("semantic", "schema") from e
+        out["confidence"] = str(Fraction(c))
+    return out
+
+
+def _check_code(err: str) -> str:
+    """V1:filter -> v1; stale_data and tainted as they are."""
+    head = err.split(":", 1)[0]
+    return head.lower() if head.startswith("V") else head
+
+
+class Submitter:
+    """The write side of the investigator's hand-in, and the coordinator's dossier maker: the agent's dossier when
+    there is an accepted submit, the system's (`Fallback`) otherwise."""
+
+    def __init__(self, checker: Checker, fallback: Fallback):
+        self.ck, self.fb = checker, fallback
+
+    @property
+    def tb(self) -> Toolbox:
+        return self.ck.tools
+
+    @property
+    def led(self):
+        return self.tb.led
+
+    def _head(self) -> int:
+        return self.led.head()["ledger_offset"]
+
+    def prepare(self, life: CaseLife) -> None:
+        self.fb.prepare(life)
+
+    def __call__(self, life: CaseLife, kind: str) -> dict:
+        if kind == "not_run" and self.accepted(life.case_id) is not None:
+            return self.build(life, "not_run")
+        return self.fb(life, kind)
+
+    # ---------- the call ----------
+
+    def submit_dossier(self, *, agent_id: str, agent_version: str, case_id: str, params: dict,
+                       phase: str = "investigating") -> dict:
+        p = shape(params)
+        life = self.led.life(case_id)
+        self.fb.prepare(life)                                # 3.V9; and C1+'s top is proposed if nobody did
+        off = self._head()
+        fails, _ = self._claims(case_id, off)
+        if not any(e["type"] == "HypothesisProposed" and e["payload"]["hypothesis_kind"] in LEGIT_KINDS
+                   and e["actor"]["kind"] == "agent" for e in self._events(case_id)):
+            fails.append({"check": "v8", "at": "hypothesis_kind"})
+        fails += [{"check": "v11", "at": o} for o in p["override_ids"]]      # none has passed step 1 yet
+        dropped = self.ck.stale_round([f["check"] for f in fails], self._free_returns(case_id)) == "drop"
+        if dropped:
+            fails = []                                       # 6.4: the stale claims go, the dossier goes in
+        out, _ = verdicts(self.tb, case_id, off, {}, (), self.fb.g, self.fb.policy)
+        _, report = self._front(case_id, off, p, out)
+        step = self.ck._record(agent_id, agent_version, case_id, TOOL, p,
+                               {"failed_checks": fails, "report": report, "stale_dropped": dropped}, phase)
+        if not fails:
+            return {"step_id": step["step_id"], "returned": False, "report": report, "step": step}
+        attempt = 1 + sum(1 for e in self._events(case_id)
+                          if e["type"] == "DossierReturned" and e["payload"]["return_kind"] == "dossier")
+        ret = {"case_id": case_id, "return_kind": "dossier", "phase": phase, "attempt": attempt, "failed_checks": fails}
+        self._append(case_id, Submission("DossierReturned", ret, fmt_time(self.led.clock.now_us()), "observed"),
+                     VALIDATOR)
+        return {"step_id": step["step_id"], "returned": True, "failed_checks": fails, "report": report, "step": step}
+
+    def _events(self, case_id: str) -> list[dict]:
+        return [e for e in self.led.case_events(case_id) if e.get("payload") is not None]
+
+    def _append(self, case_id: str, sub: Submission, who: Identity) -> None:
+        try:
+            self.led.append([sub], who, {case_id: self.ck._last(case_id)})
+        except WriteRejected as e:
+            raise ToolError("infra", e.code) from e
+
+    def _free_returns(self, case_id: str) -> int:
+        """Returns of the case where every failure was stale data (6.4: at most `stale_returns` are free)."""
+        return sum(1 for e in self._events(case_id) if e["type"] == "DossierReturned"
+                   and e["payload"]["return_kind"] == "dossier"
+                   and all(f["check"] == "stale_data" for f in e["payload"]["failed_checks"]))
+
+    def _claims(self, case_id: str, offset: int) -> tuple[list[dict], list[str]]:
+        """3.V1, V2, V4, V5 on every claim of the case: what failed, and the claims that only went stale."""
+        self.ck.policy = replace(self.ck.policy, values=case_policy(self.tb, case_id, offset))
+        kinds = {e["payload"]["hypothesis_id"]: e["payload"]["hypothesis_kind"]
+                 for e in self._events(case_id) if e["type"] == "HypothesisProposed"}
+        fails, stale = [], []
+        for e in self._events(case_id):
+            if e["type"] != "EvidenceAttached":
+                continue
+            ev = e["payload"]
+            claim = ev["claim"]
+            clearing = kinds.get(ev["hypothesis_id"]) in LEGIT_KINDS or claim.get("stance") == "contradicts"
+            ctx = Context(clearing=clearing, positive=clearing and claim.get("stance") == "supports")
+            v = self.ck.at_dossier(case_id, claim, offset, ctx)
+            if v.system_fault:
+                raise ToolError("infra", "replay_mismatch")             # 3.Q7: the system's fault, not the agent's
+            codes = sorted({_check_code(x) for x in v.errors})
+            if not codes and v.state == TRUE and v.tainted and clearing:
+                codes = ["tainted"]
+            if not codes and v.state != TRUE:
+                codes = ["v4"]
+            fails += [{"check": c, "at": ev["claim_id"]} for c in codes]
+            if codes == ["stale_data"]:
+                stale.append(ev["claim_id"])
+        return fails, stale
+
+    # ---------- what is recomputed (3.V12, 3.V13) ----------
+
+    def _is_top(self, case_id: str, hid: str, top: dict) -> bool:
+        kind = "unclassified" if top["hypothesis_kind"] == "no_match" else top["hypothesis_kind"]
+        for e in self._events(case_id):
+            p = e["payload"]
+            if e["type"] == "HypothesisProposed" and p["hypothesis_id"] == hid:
+                if p["hypothesis_kind"] != kind:
+                    return False
+                field = {"typology": "typology_id", "look_alike": "look_alike_id"}.get(kind)
+                return (field is None or p.get(field) == top["id"]) and (kind != "novel_legit" or hid == top["id"])
+        return False
+
+    def _front(self, case_id: str, offset: int, p: dict, out: dict) -> tuple[dict, list[dict]]:
+        """The top hypothesis and the decisive refs, and what the agent said that the checker did not keep."""
+        top = out["agent_verdict"]["top"]
+        report = []
+        hyp = p["top_hypothesis"]
+        if not self._is_top(case_id, hyp, top):
+            hyp = self.fb._matching(case_id, top) or hyp
+            report.append({"field": "top_hypothesis", "said": p["top_hypothesis"], "set": hyp})
+        sit = situation(self.tb, case_id, offset, self.fb.g)
+        board = {f"{r['typology_id']}:{r['indicator_id']}": r["state"] for r in out["indicator_table"]}
+        refs, against = self.fb._decisive(top, board, sit)
+        picks = p["decisive_refs"]
+        if picks:
+            ok = (top["hypothesis_kind"] == "typology" and len(picks) <= DECISIVE_MAX
+                  and all(x.split(":", 1)[0] == top["id"] and board.get(x) == MET for x in picks))
+            if ok:                                           # 9 section 1.3: the agent picks among the met ones
+                refs = [{"ref": x.split(":", 1)[1], "kind": "indicator", "stance": "supports", "state": MET}
+                        for x in picks] + [r for r in refs if r["stance"] == "contradicts"]
+            else:
+                report.append({"field": "decisive_refs", "said": picks,
+                               "set": [r["ref"] for r in refs if r["stance"] == "supports"]})
+        conf = out.get("confidence")
+        if p["confidence"] is not None and (conf is None or Fraction(str(conf)) != Fraction(p["confidence"])):
+            report.append({"field": "confidence", "said": p["confidence"], "set": conf})
+        if p["draft_action_ids"]:
+            report.append({"field": "draft_action_ids", "said": p["draft_action_ids"], "set": []})
+        return {"top_hypothesis": hyp, "decisive_refs": refs, "top_contradictions": against}, report
+
+    # ---------- the dossier ----------
+
+    def accepted(self, case_id: str) -> dict | None:
+        """The investigator's last submit that was not returned."""
+        cur = None
+        for e in self._events(case_id):
+            p = e["payload"]
+            if e["type"] == "AgentStepRecorded" and p["tool"] == TOOL and p["status"] == "ok":
+                cur = p | {"_id": e["id"]}
+            elif e["type"] == "DossierReturned" and p["return_kind"] == "dossier":
+                cur = None
+        return cur
+
+    def build(self, life: CaseLife, kind: str) -> dict:
+        """The DossierSubmitted payload of the agent's accepted submit, computed now (9 section 1)."""
+        case_id = life.case_id
+        step = self.accepted(case_id)
+        if step is None:
+            raise RuntimeError("the investigator has no accepted dossier")
+        p = shape(self.tb.decode(step["input"]))
+        self.fb.prepare(life)
+        off = self._head()
+        _, stale = self._claims(case_id, off)
+        opened = self._events(case_id)[0]["payload"]
+        filed = any(e["type"] == "ReportFiled" for e in self._events(case_id))
+        base = {"dossier_id": f"dos:{case_id}", "case_id": case_id, "version": self.fb._next_version(case_id),
+                "dossier_offset": off, "overrides": [], "cluster_ref": opened["subject_cluster_ref"],
+                "reference_set_version": "refset:none",
+                "policy_version": policy_in_force(self.led, off, self.led.clock.now_us())[0] or opened["policy_version"],
+                "draft_action_ids": [], "produced_by": "agent",
+                "challenge_status": "not_run" if kind == "not_run" else "run", "validator_report": step["step_id"],
+                "flags": (["stale_claims_dropped"] if stale else []) + (["report_followup"] if filed else []),
+                "suspicious_transfer_refs": [], "indicator_table": self.fb._rows(case_id, off)}
+        out, _ = verdicts(self.tb, case_id, off, base, (), self.fb.g, self.fb.policy)
+        front, _ = self._front(case_id, off, p, out)
+        out |= front
+        out["amount_at_risk"], out["inflow_7d"] = self.fb._amounts(case_id, out["agent_verdict"]["top"], off)
+        return out
+
+    def hand_in(self, life: CaseLife, agent_id: str) -> dict:
+        """I2: a case already challenged on the same overrides goes in as soon as its dossier passes."""
+        payload = self.build(life, "run")
+        step = self.accepted(life.case_id)
+        self._append(life.case_id, Submission("DossierSubmitted", payload, fmt_time(self.led.clock.now_us()),
+                                              "inferred", derived_from=[step["_id"]]), self.ck._who(agent_id))
+        return payload
+
+
+__all__ = ["Submitter", "registry_of", "shape"]

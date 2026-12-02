@@ -3,14 +3,19 @@
     opening(case_id)          the case's scope (accounts, window) and the packs of its round, by name (S0)
     result(case_id, step_id)  what one call gave: its rows, or why it gave none
 
-Rows go as `rows.*` segments, one per row, each ending with the row's handle so a claim can cite it (3.C6). One
+A read call that ran is named first (`returns.step`), so a claim can cite it as its `tool_call_ref`. Rows go as
+`rows.*` segments, one per row, each ending with the row's handle so a claim can cite it (3.C6). One
 result shows at most `PROMPT_ROWS` rows, the largest by money first (3.C5 picks the same way); the rest the model
 does not see, and the predicates still run on the whole result (3.C5). A row with a value the gate would refuse is
 left out here rather than have the gate refuse the whole send (8.G3) and leave the agent with no way forward.
+
+A write call answers in its own words: the hypothesis recorded, or not (3.Q3: the claims that did not hold are not
+named, the checker's measures stay with it); the dossier passed, or each check it failed (6.2).
 """
 
 from __future__ import annotations
 
+from .canon import content_hash
 from .claims import TOOL_ROWS
 from .gate import Gate, Refused, Segment, Value, row_kind
 from .rows import ROW_TYPES
@@ -18,6 +23,7 @@ from .templates import TEMPLATES
 from .tools import Toolbox, ToolError, typology_versions
 
 PROMPT_ROWS = 50
+RETURN_CHECKS = 20                    # checks named from one return; the rest the agent meets on the next one
 ROW_SEGMENTS = {
     "R_flow": ("rows.flow", ("from_unit", "to_unit", "hop", "amount", "count", "rail", "period", "handle")),
     "R_netpos": ("rows.netpos", ("unit", "period", "in", "out", "cum_net", "first_in", "handle")),
@@ -77,15 +83,21 @@ class Prompt:
         step = ev["payload"]
         if step["status"] != "ok":
             return [Segment("returns.call", (Value("enum", ev["id"], "error_class"),))]
+        if step["tool"] == "propose_hypothesis":
+            return self._hypothesis(case_id, step_id)
+        if step["tool"] == "submit_dossier":
+            return self._dossier(case_id, ev)
         rt = TOOL_ROWS.get(step["tool"])
+        named = Segment("returns.step", (Value("alias", ev["id"], "step_id"),))
+        named = [named] if self._fits(case_id, named) else []
         rows = self.gate.rows_of(case_id)
         mine = []
         while (h := Toolbox.handle(step_id, len(mine))) in rows:
             mine.append((h, rows[h][1]))
         if not mine:
-            return [Segment("returns.empty")]
+            return [*named, Segment("returns.empty")]
         if rt not in ROW_SEGMENTS:
-            return [Segment("returns.hidden")]
+            return [*named, Segment("returns.hidden")]
         template, cols = ROW_SEGMENTS[rt]
         money = ROW_TYPES[rt].money
         order = sorted(range(len(mine)), key=lambda i: (-(int(mine[i][1].get(money) or 0) if money else 0), i))
@@ -96,7 +108,35 @@ class Prompt:
             seg = Segment(template, vals)
             if self._fits(case_id, seg):
                 out.append(seg)
+        return [*named, *(out or [Segment("returns.hidden")])]
+
+    def _hypothesis(self, case_id: str, step_id: str) -> list[Segment]:
+        hid = "hyp:" + content_hash([case_id, step_id])[:24]          # as the checker names it
+        ev = next((e for e in self.gate.led.case_events(case_id)
+                   if e["type"] == "HypothesisProposed" and e["payload"]["hypothesis_id"] == hid), None)
+        if ev is None:
+            return [Segment("returns.not_written")]
+        seg = Segment("returns.hypothesis", (Value("alias", ev["id"], "hypothesis_id"),))
+        return [seg] if self._fits(case_id, seg) else [Segment("returns.hidden")]
+
+    def _dossier(self, case_id: str, step_ev: dict) -> list[Segment]:
+        """The return written right after this submit, if any."""
+        ret = None
+        for e in self.gate.led.case_events(case_id, step_ev["ledger_offset"] + 1):
+            if e["type"] == "AgentStepRecorded" and e["payload"]["tool"] == "submit_dossier":
+                break
+            if e["type"] == "DossierReturned" and e["payload"]["return_kind"] == "dossier":
+                ret = e
+                break
+        if ret is None:
+            return [Segment("returns.accepted")]
+        out = []
+        for i in range(min(len(ret["payload"]["failed_checks"]), RETURN_CHECKS)):
+            seg = Segment("returns.check", (Value("enum", ret["id"], f"failed_checks.{i}.check"),
+                                            Value("alias", ret["id"], f"failed_checks.{i}.at")))
+            if self._fits(case_id, seg):
+                out.append(seg)
         return out or [Segment("returns.hidden")]
 
 
-__all__ = ["PROMPT_ROWS", "ROW_SEGMENTS", "Prompt"]
+__all__ = ["PROMPT_ROWS", "RETURN_CHECKS", "ROW_SEGMENTS", "Prompt"]

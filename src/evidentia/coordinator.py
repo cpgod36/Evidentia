@@ -705,9 +705,22 @@ class Coordinator:
 
     @staticmethod
     def _submit_step(new: list[dict]) -> dict | None:
-        subs = [e["payload"] for e in new if e["type"] == "AgentStepRecorded" and e["payload"]["tool"] == "submit_dossier"
-                and e["payload"]["status"] == "ok"]
-        return subs[-1] if subs else None
+        """The last submit that the checker did not send back: a submit followed by DossierReturned{dossier} is
+        no hand-in (3 section 6.2)."""
+        last = None
+        for e in new:
+            p = e["payload"]
+            if e["type"] == "AgentStepRecorded" and p["tool"] == "submit_dossier" and p["status"] == "ok":
+                last = p
+            elif e["type"] == "DossierReturned" and p["return_kind"] == "dossier":
+                last = None
+        return last
+
+    def resubmits(self, life: CaseLife, step: dict) -> bool:
+        """I2: the case was challenged and the submit names the same overrides, so it goes in without a new
+        challenge. Otherwise the coordinator sends it to the challenger (I1, I7)."""
+        return (life.status == "investigating" and bool(life.counters["challenged"])
+                and self._overrides(step) == self._overrides_challenged(life))
 
     @staticmethod
     def _overrides(step: dict) -> str:
