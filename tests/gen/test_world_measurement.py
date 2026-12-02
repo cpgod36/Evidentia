@@ -42,23 +42,26 @@ def test_N8_measurement_separates_setup_from_weeks_and_counts_every_event(tmp_pa
 
 def test_T2_measurement_head_matches_fresh_runs_and_sqlite_storage(tmp_path):
     first = run(tmp_path / "first", weeks=1)
-    second = run(tmp_path / "second", weeks=1)
+    second = run(tmp_path / "second", weeks=1, group_appends=True)
     sqlite = run(tmp_path / "sqlite", storage="sqlite", weeks=1)
-    wal = run(tmp_path / "wal", storage="sqlite", sqlite_profile="wal-normal", weeks=1)
-    assert first["final_head"] == second["final_head"] == sqlite["final_head"] == wal["final_head"]
+    grouped = run(tmp_path / "grouped", storage="sqlite", group_appends=True, weeks=1)
+    assert first["final_head"] == second["final_head"] == sqlite["final_head"] == grouped["final_head"]
     assert first["event_counts"] == sqlite["event_counts"]
     assert sqlite["persisted_head_matches"]
     assert sqlite["database_bytes"] == (tmp_path / "sqlite/world.db").stat().st_size > 0
     assert sqlite["file_bytes"]["world.db.keys"] > 0
     assert sqlite["sqlite_settings"]["synchronous"] == 2
-    assert wal["sqlite_settings"] == {"journal_mode": "wal", "synchronous": 1, "secure_delete": 1}
-    assert wal["persisted_head_matches"]
-    assert "world.db-wal" not in wal["file_bytes"]
+    assert grouped["sqlite_settings"] == sqlite["sqlite_settings"]
+    assert grouped["sqlite_settings"]["journal_mode"] == "delete"
+    assert grouped["persisted_head_matches"]
+    assert all(not row["checkpoint_committed"] for row in grouped["checkpoints"])
+    assert all(row["checkpoint_committed"] for row in sqlite["checkpoints"])
+    assert "world.db-journal" not in grouped["file_bytes"]
 
 
-def test_N8_sqlite_profile_rejected_for_memory_before_output(tmp_path):
-    with pytest.raises(ValueError, match="sqlite_profile"):
-        run(tmp_path / "invalid", sqlite_profile="wal-normal", weeks=1)
+def test_N8_invalid_group_flag_rejected_before_output(tmp_path):
+    with pytest.raises(ValueError, match="group_appends"):
+        run(tmp_path / "invalid", group_appends="true", weeks=1)
     assert not (tmp_path / "invalid").exists()
 
 
@@ -80,14 +83,15 @@ def test_N8_invalid_measurement_horizon_rejected_before_output(tmp_path, weeks):
     assert not output.exists()
 
 
-def test_N8_measurement_failure_is_not_reported_as_complete(tmp_path, monkeypatch):
+@pytest.mark.parametrize("group_appends", [False, True])
+def test_N8_measurement_failure_is_not_reported_as_complete(tmp_path, monkeypatch, group_appends):
     def failure(self, until):
         raise RuntimeError("synthetic test failure")
 
     monkeypatch.setattr(BackgroundPopulation, "advance", failure)
     output = tmp_path / "failed"
     with pytest.raises(RuntimeError, match="synthetic test failure"):
-        run(output, weeks=1)
+        run(output, weeks=1, group_appends=group_appends)
     progress = json.loads((output / "progress.json").read_text(encoding="utf-8"))
     assert progress["status"] == "failed"
     assert not (output / "report.json").exists()

@@ -7,6 +7,7 @@ import json
 import sqlite3
 import sys
 from collections import Counter
+from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
 from time import perf_counter
@@ -38,7 +39,7 @@ def source_hashes():
     )}
 
 
-def measure(output, *, seed=31, weeks=None, storage="memory", sqlite_profile="default",
+def measure(output, *, seed=31, weeks=None, storage="memory", group_appends=False,
             policy=None, composition=None, commerce=None):
     """Bộ thu kiểm thử; không phải API dựng thế giới cho giao diện."""
     policy = policy or load_background_policy()
@@ -52,8 +53,8 @@ def measure(output, *, seed=31, weeks=None, storage="memory", sqlite_profile="de
         raise ValueError("weeks must be inside the configured world horizon")
     if storage not in ("memory", "sqlite"):
         raise ValueError("storage must be memory or sqlite")
-    if sqlite_profile not in ("default", "wal-normal") or (storage != "sqlite" and sqlite_profile != "default"):
-        raise ValueError("sqlite_profile requires sqlite storage and must be default or wal-normal")
+    if type(group_appends) is not bool:
+        raise ValueError("group_appends must be boolean")
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
     database = output / "world.db"
@@ -63,18 +64,13 @@ def measure(output, *, seed=31, weeks=None, storage="memory", sqlite_profile="de
     started = perf_counter()
     ledger = Ledger(database if storage == "sqlite" else ":memory:", institution_id="inst:synthetic",
                     ledger_kind="synthetic", clock=clock, seed=str(seed).encode())
-    # Chỉ cấu hình I/O của phép đo tổng hợp; giữ nguyên append và ranh giới giao dịch của Ledger.
-    # NORMAL/WAL không có cùng bảo đảm mất điện như mặc định FULL; luôn công bố profile trong báo cáo.
-    if sqlite_profile == "wal-normal":
-        assert ledger.db.execute("PRAGMA main.journal_mode=WAL").fetchone()[0] == "wal"
-        ledger.db.execute("PRAGMA main.synchronous=NORMAL")
     sqlite_settings = {name: ledger.db.execute("PRAGMA " + name).fetchone()[0]
                        for name in ("journal_mode", "synchronous", "secure_delete")}
     counts, balances, sequences, pending = Counter(), {}, {}, {}
     before, during, debit_before, debit_during = set(), set(), set(), set()
     cursor = written = checked = 0
     last_progress = started
-    generation_seconds = audit_seconds = 0
+    generation_seconds = audit_seconds = group_commit_seconds = 0
     checkpoints = []
     original = ledger.append
 
@@ -91,7 +87,8 @@ def measure(output, *, seed=31, weeks=None, storage="memory", sqlite_profile="de
             now = perf_counter()
             if now - last_progress >= 20:
                 progress = {"status": "generating", "events_written": written,
-                            "elapsed_seconds": now - started, "file_bytes": sizes()}
+                            "elapsed_seconds": now - started, "file_bytes": sizes(),
+                            "group_appends": group_appends, "checkpoint_committed": not group_appends}
                 write_json(output / "progress.json", progress)
                 print(json.dumps(progress), flush=True)
                 last_progress = now
@@ -157,6 +154,7 @@ def measure(output, *, seed=31, weeks=None, storage="memory", sqlite_profile="de
                    "end_exclusive": fmt_time(baseline if week == 0 else baseline + week * WEEK),
                    "events_added": sum(event_counts.values()), "event_counts": event_counts,
                    "events_total": cursor, "head": ledger.head(), "file_bytes": sizes(),
+                   "checkpoint_committed": not group_appends,
                    "customers_active_before": len(before), "customers_active_during": len(during),
                    "customers_debit_before": len(debit_before), "customers_debit_during": len(debit_during)}
             if week in (policy.background_weeks, weeks):
@@ -169,9 +167,14 @@ def measure(output, *, seed=31, weeks=None, storage="memory", sqlite_profile="de
             print(json.dumps(row), flush=True)
 
         # Tách thời gian mở tài khoản/thu nhập ban đầu, không gộp nó vào tuần 1.
-        advance_and_audit(baseline - 1, 0)
-        for week in range(1, weeks + 1):
-            advance_and_audit(baseline + week * WEEK - 1, week)
+        # group() giữ nguyên từng append/recorded_at; chỉ gom commit, theo hướng dẫn Cao ở #42.
+        with ledger.group() if group_appends else nullcontext():
+            advance_and_audit(baseline - 1, 0)
+            for week in range(1, weeks + 1):
+                advance_and_audit(baseline + week * WEEK - 1, week)
+            commit_started = perf_counter()
+        if group_appends:
+            group_commit_seconds = perf_counter() - commit_started
         assert counts["AccountOpened"] == policy.population + 1
         assert counts["MerchantOnboarded"] == composition.shops
         assert counts["BusinessProfileDeclared"] == composition.shops + composition.startups
@@ -189,7 +192,8 @@ def measure(output, *, seed=31, weeks=None, storage="memory", sqlite_profile="de
                   "events_total": cursor, "final_head": ledger.head(), "chain_valid": True,
                   "all_balances_and_sequences_match": True, "customers_never_overdraw": True,
                   "all_events_world": True, "generation_seconds": generation_seconds, "audit_seconds": audit_seconds,
-                  "sqlite_profile": sqlite_profile, "sqlite_settings": sqlite_settings, "files_sha256": captured_hashes,
+                  "group_appends": group_appends, "group_commit_seconds": group_commit_seconds,
+                  "sqlite_settings": sqlite_settings, "files_sha256": captured_hashes,
                   "collector_sha256": collector_hash,
                   "runtime": {"python": sys.version.split()[0], "sqlite": sqlite3.sqlite_version,
                               "cryptography": importlib.metadata.version("cryptography"),
@@ -199,7 +203,7 @@ def measure(output, *, seed=31, weeks=None, storage="memory", sqlite_profile="de
                   "weekly_count_basis": "append counts in half-open simulation weeks; pre-baseline setup separate",
                   "limits": ["No core clustering or model evaluation; no forbidden core algorithms imported",
                              "Tuning seed, not held-out evaluation",
-                             "WAL/NORMAL, when selected, is not a core-default durability/performance benchmark",
+                             "Grouped checkpoints are uncommitted until group exit; final report follows commit and reopen",
                              "No claim of full-scale database/key byte equality; compare head hashes separately"]}
     except BaseException as error:
         write_json(output / "progress.json", {"status": "interrupted" if isinstance(error, KeyboardInterrupt) else "failed",
@@ -233,10 +237,10 @@ def main():
     parser.add_argument("--seed", type=int, default=31)
     parser.add_argument("--weeks", type=int)
     parser.add_argument("--storage", choices=("memory", "sqlite"), default="memory")
-    parser.add_argument("--sqlite-profile", choices=("default", "wal-normal"), default="default")
+    parser.add_argument("--group-appends", action="store_true", help="Gom commit bằng Ledger.group; giữ SQLite mặc định")
     args = parser.parse_args()
     report = measure(args.output, seed=args.seed, weeks=args.weeks, storage=args.storage,
-                     sqlite_profile=args.sqlite_profile)
+                     group_appends=args.group_appends)
     print(json.dumps({"complete": True, "events": report["events_total"], "output": str(args.output)}), flush=True)
 
 

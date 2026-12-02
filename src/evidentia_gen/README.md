@@ -248,17 +248,17 @@ Setup có 69.190 sự kiện; tuần 1 có 188.355, gồm 75.342 bút toán, 37.
 Đây là bằng chứng giống hash ở đủ quy mô, không khẳng định mọi byte tệp SQLite/khóa ở đủ quy mô giống nhau.
 
 ```console
-uv run python -m tests.gen.measure_composed_world --weeks 1 --seed 31 --output luu-tru/repeat-a
-uv run python -m tests.gen.measure_composed_world --weeks 1 --seed 31 --output luu-tru/repeat-b
-uv run python -m tests.gen.measure_composed_world --weeks 32 --seed 31 --storage sqlite --sqlite-profile wal-normal --output luu-tru/world-32w
+uv run python -m tests.gen.measure_composed_world --weeks 1 --seed 31 --group-appends --output luu-tru/repeat-a
+uv run python -m tests.gen.measure_composed_world --weeks 1 --seed 31 --group-appends --output luu-tru/repeat-b
+uv run python -m tests.gen.measure_composed_world --weeks 32 --seed 31 --storage sqlite --group-appends --output luu-tru/world-32w
 ```
 
 `--storage sqlite` ghi trực tiếp vào `world.db` và `world.db.keys`; đóng rồi mở lại để xác nhận hash đã lưu.
-Mặc định giữ cấu hình SQLite của lõi. Profile tùy chọn `wal-normal` chỉ đổi `main.journal_mode=WAL` và
-`main.synchronous=NORMAL` trong bộ thu, không đổi mã lõi, `Ledger.append`, ranh giới giao dịch hay thời gian
-nguồn. WAL/NORMAL không có cùng bảo đảm mất điện như FULL mặc định; số đo profile này không đại diện
-cho hiệu năng của cấu hình mặc định. Báo cáo ghi cấu hình thực tế và cỡ tệp sau khi đóng/checkpoint.
-Kiểm thử nhỏ đối chiếu hash giữa bộ nhớ, tệp mặc định và WAL/NORMAL, đồng thời kiểm việc mở lại.
+Giữ nguyên cấu hình SQLite của lõi, không đổi WAL hay synchronous. `--group-appends` dùng `Ledger.group()`
+đã có ở main qua #42: mỗi append vẫn nguyên tử, giữ recorded_at riêng và được kiểm với các lần trước;
+chỉ gom commit tới lúc nhóm kết thúc. Các mốc trong nhóm chưa bền trên đĩa, được đánh dấu trong báo cáo.
+Kết quả hoàn tất chỉ được ghi sau khi nhóm commit, đóng và mở lại tệp khớp head. Kiểm thử nhỏ đối chiếu
+hash giữa bộ nhớ/tệp, ghi từng lần/theo nhóm và sau mở lại. Không đổi mã lõi hoặc gộp các append thành lô khác.
 
 `progress.json` được thay nguyên tử trong khi chạy; chỉ `report.json` có trạng thái `complete` là kết quả
 hoàn tất. Bộ thu từ chối ghi đè thư mục cũ và phát hiện mã nguồn/bộ thu thay đổi giữa lượt đo. Không hỗ trợ

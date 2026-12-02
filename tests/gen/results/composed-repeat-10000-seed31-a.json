@@ -39,11 +39,12 @@
         "recorded_at": "2025-12-31T23:57:05.658666Z"
       },
       "file_bytes": {},
+      "checkpoint_committed": false,
       "customers_active_before": 0,
       "customers_active_during": 0,
       "customers_debit_before": 0,
       "customers_debit_during": 0,
-      "elapsed_seconds": 20.243520400021225
+      "elapsed_seconds": 21.15582980006002
     },
     {
       "phase": "week",
@@ -73,12 +74,13 @@
         "recorded_at": "2026-01-09T11:47:21.123116Z"
       },
       "file_bytes": {},
+      "checkpoint_committed": false,
       "customers_active_before": 10000,
       "customers_active_during": 0,
       "customers_debit_before": 10000,
       "customers_debit_during": 0,
       "chain_valid": true,
-      "elapsed_seconds": 92.83372880006209
+      "elapsed_seconds": 71.36514710006304
     }
   ],
   "event_counts": {
@@ -106,8 +108,10 @@
   "all_balances_and_sequences_match": true,
   "customers_never_overdraw": true,
   "all_events_world": true,
-  "generation_seconds": 87.64367019990459,
-  "audit_seconds": 5.137221100041643,
+  "generation_seconds": 66.25324500002898,
+  "audit_seconds": 5.055071899900213,
+  "group_appends": true,
+  "group_commit_seconds": 0.016246500192210078,
   "sqlite_settings": {
     "journal_mode": "memory",
     "synchronous": 2,
@@ -120,14 +124,17 @@
     "src/evidentia_gen/commerce.yaml": "f749223d1b8021437d9358b7bf42e748a9110145dbb6d7b9329a289e6fe4a6ce",
     "src/evidentia_gen/population.py": "85e30a2ca69dab2dff84f11c48ebb8a39a16e1370725474d902701b9a0a4a58e",
     "src/evidentia_gen/operations.py": "1119bfca365b200a0be30701f4be7a35601c697dc92a6cb9e28e1fbebc4619b0",
-    "src/evidentia/ledger.py": "3fc0cfec318d36f920e6658cad0d6e506cf762f3cc6003e86761993c6d5f37d9",
+    "src/evidentia_gen/__init__.py": "21b082822addbc7b36a12734c96996313b38485e9272c8f2f5f38980ae9a793f",
+    "src/evidentia_gen/clock.py": "086bb1417ff03cbf9cb59333b32327dbde71015c361da94eb9b64a375dbc77dd",
+    "src/evidentia_gen/seed.py": "688c4d407faec5afc46e4ddf42d281b5ddd74af03206ef0e1132db5c1324701c",
+    "src/evidentia/ledger.py": "6c15a068e44848f8fbc21d2de8d3e6dc2e7599a648911ce1e6595c894cfea99c",
     "src/evidentia/catalog.py": "f45f01112290287f49627ef37f7fe804950ac553254350b3c4e0a7005837e9bc",
-    "src/evidentia/canon.py": "0fd4b12ffa32f3786850a1ed3aa161160e12ca74bf21b4aa844598da5cca78d3",
+    "src/evidentia/canon.py": "d197db2a76cae2cc493c2abc39995a2978fe8bccea9e8f267bd1301ec70219f8",
     "docs/dac-ta/danh-muc-su-kien.yaml": "1631a1317164497151661a44252870dd5788f65df0716dbc9ebca94d0660e5ab",
     "docs/dac-ta/kich-ban.yaml": "3c50722d360391b0d4e14a465be49926837e7e1aef3a8250aa7325465759c2c5",
     "uv.lock": "94d0adfd5c76a91d30742498eee0f8e22429f93353f6d05b56491424d3053148"
   },
-  "collector_sha256": "471c711b607ab393b8766b4d7485a8a09f96133be3d8a7eeb661fe3bdd57a01b",
+  "collector_sha256": "edc091c411f5a00223e0f8d95fb703a1b4c24d8545b5243c3c70a9479be1eb0e",
   "runtime": {
     "python": "3.12.16",
     "sqlite": "3.54.1",
@@ -308,9 +315,10 @@
   "limits": [
     "No core clustering or model evaluation; no forbidden core algorithms imported",
     "Tuning seed, not held-out evaluation",
+    "Grouped checkpoints are uncommitted until group exit; final report follows commit and reopen",
     "No claim of full-scale database/key byte equality; compare head hashes separately"
   ],
   "file_bytes": {},
   "database_bytes": null,
-  "elapsed_seconds": 92.92651000013575
+  "elapsed_seconds": 71.47957149986178
 }
