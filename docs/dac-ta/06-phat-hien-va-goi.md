@@ -37,6 +37,8 @@ Loại `model` (học từ hồ sơ đã kết luận) có trong lược đồ; 
 | `d3_ty_le_co_dinh` | I6 đạt | |
 | `d4_rut_dan` | I8 đạt | |
 
+Điều kiện bật nằm ở `package.detectors` của gói: `expr` nếu có; không có thì mọi chỉ báo trong `indicators` phải đạt (mục 3.2). `indicators` là các chỉ báo mà cảnh báo nêu. Ở gói Ponzi, `d1` và `d2` có `expr` vì điều kiện rộng hơn chỉ báo; `d3`, `d4` không có. Người mới của `d2` là người nạp không liên kết với cụm, có lần trả đầu trong 4 kỳ đã xong gần nhất (`ponzi:new_recent`).
+
 `d1` **không** trừ khoản hốt hụi. Hụi thật vì vậy bật cảnh báo và đi vào điều tra, rồi được loại trừ có căn cứ. Trừ ngay ở tầng phát hiện thì kẻ gian khoác áo hụi qua được mà không ai nhìn.
 
 ### 1.3 Bất thường không phụ thuộc mẫu
@@ -98,6 +100,7 @@ Payload của `TypologyPublished`, đúng các trường của [danh mục sự 
 | `allocation_methods` | Kèm cổng bật |
 | `registry_values`, `edge_kinds`, `event_schemas`, `projection_rules` | Được rỗng |
 | `detector_refs`, `canonical_params`, `dossier_template`, `action_templates`, `labels` | Có |
+| `package.detectors` (khóa đóng gói, không thuộc payload) | Mỗi bộ: `kind`, `indicators`, `reason_code`; `expr` nếu điều kiện bật khác "mọi chỉ báo đạt" |
 
 ### 3.2 Cách đọc một chỉ báo
 
@@ -315,6 +318,7 @@ Những chỗ bản thử buộc phải sửa định nghĩa ban đầu:
 | `ponzi.supplier_min`, `margin_cover_min` | 30%; 1,0 | Đặc tả |
 | `ponzi.group_max`, `ties_min`, `purpose_min` | 30; 50%; 60% | Đặc tả |
 | `ponzi.beneficiary_min`, `linked_out_max` | 70%; 5% | Đặc tả |
+| `ponzi.new_recent_min` | 20 | Đặc tả (mục 1.2) |
 | `scan_burst`, `realert_days`, `triage_sla` | 20; 28 ngày; 2 ngày | Đặc tả |
 | `anomaly_cases_per_day` | 10 | Đặc tả |
 | Phân vị bất thường | 99,5; 99,9 | Đặc tả |

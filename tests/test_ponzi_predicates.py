@@ -161,7 +161,9 @@ def test_I2_a_ring_leg_is_not_new_while_the_gate_is_on():
     legs = {u for u in bk.paid if u.split(":")[-1][0] in "ab"}
     window = m["ponzi:open_share"].n["age"]
     plain = code._open_share(bk, set(), window)
-    assert m["ponzi:open_share"] == code._open_share(bk, legs, window)
+    hand = code._open_share(bk, legs, window)
+    assert (m["ponzi:open_share"].value, m["ponzi:open_share"].n) == (hand.value, hand.n)
+    assert m["ponzi:open_share"].coverage == 1
     assert m["ponzi:open_share"].n["new_units"] == plain.n["new_units"] - len(legs) > 0
     assert m["ponzi:open_share"].value < plain.value
 

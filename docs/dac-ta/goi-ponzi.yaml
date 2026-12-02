@@ -152,6 +152,7 @@ predicates:
   "ponzi:common_purpose_share": {tools: [trace_funds], value: ratio, n_min: 1, direction: both, khuon: T}
   "ponzi:beneficiary_share":   {tools: [trace_funds], value: ratio, n_min: 1, direction: both, khuon: T}
   "ponzi:linked_out_share":    {tools: [trace_funds, find_shared_links], value: ratio, n_min: 1, direction: up_only, khuon: T}
+  "ponzi:new_recent":          {tools: [growth_curve], value: count, n_min: 1, direction: up_only, khuon: Q}
 
 tool_refs: {reconstruct_rosca: 1}
 
@@ -195,7 +196,7 @@ package:
   question: "Ai rút ra nhiều hơn số mình nạp, và phần chênh lấy từ hoạt động sinh lời thật hay từ tiền nạp của người khác?"
   dossier_sections: [net_position_table, period_balance_table, growth_curve, money_inside, collapse_signs]
   detectors:
-    ponzi.d1_tra_nguoi_nap: {kind: rule, indicators: [I1], reason_code: payback_depositors}
-    ponzi.d2_tang_truong:   {kind: rule, indicators: [I5], reason_code: payer_growth}
+    ponzi.d1_tra_nguoi_nap: {kind: rule, indicators: [I1], reason_code: payback_depositors, expr: "ponzi:paid_depositors >= policy.ponzi.min_paid"}
+    ponzi.d2_tang_truong:   {kind: rule, indicators: [I5], reason_code: payer_growth, expr: "all(new_payer_series trend_up policy.ponzi.growth_min, ponzi:new_recent >= policy.ponzi.new_recent_min)"}
     ponzi.d3_ty_le_co_dinh: {kind: rule, indicators: [I6], reason_code: fixed_rate}
     ponzi.d4_rut_dan:       {kind: rule, indicators: [I8], reason_code: drain}

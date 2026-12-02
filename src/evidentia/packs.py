@@ -165,10 +165,14 @@ class LookAlike:
 
 @dataclass(frozen=True)
 class Detector:
+    """A detector of the package (1.2): it fires when `expr` holds, or, without one, when every indicator it
+    names is met. The indicators are also what its alert cites."""
     id: str
     kind: str
     indicators: tuple[str, ...]
     reason_code: str
+    expr: object = None
+    expr_text: str | None = None
 
 
 @dataclass(frozen=True)
@@ -186,6 +190,7 @@ class Pack:
 
     def all_exprs(self) -> list:
         out = [e for x in self.indicators.values() for e in x.exprs()]
+        out += [d.expr for d in self.detectors.values() if d.expr is not None]
         return out + [t.expr for la in self.look_alikes.values() for t in la.tests]
 
     def tools(self) -> set[str]:
@@ -237,7 +242,9 @@ def load_pack(doc: dict) -> Pack:
             raise PackRejected("format", f"predicate {name}: missing {', '.join(lack)}")
     dets: dict[str, Detector] = {}
     for did, d in ((doc.get("package") or {}).get("detectors") or {}).items():
-        dets[did] = Detector(did, d["kind"], tuple(d.get("indicators") or ()), d["reason_code"])
+        text = d.get("expr")
+        dets[did] = Detector(did, d["kind"], tuple(d.get("indicators") or ()), d["reason_code"],
+                             parse_expr(text) if text is not None else None, text)
     if set(doc["detector_refs"] or ()) != set(dets):
         raise PackRejected("format", "detector_refs and package.detectors name different detectors")
     return Pack(tid, int(doc["version"]), doc, inds, las, preds, dets)
@@ -431,7 +438,8 @@ def detector_payloads(pack: Pack, policy_version: str, approved_by: str) -> list
     out = []
     for did, d in sorted(pack.detectors.items()):
         definition = {"indicators": content_hash(list(d.indicators)), "reason_code": d.reason_code,
-                      "pack": f"{pack.typology_id}@{pack.version}"}
+                      "pack": f"{pack.typology_id}@{pack.version}",
+                      "expr": content_hash(d.expr_text) if d.expr_text is not None else "none"}
         out.append({"rule_id": did, "version": pack.version, "definition": definition, "detector_kind": d.kind,
                     "typology_id": pack.typology_id, "thresholds_ref": policy_version,
                     "policy_version": policy_version, "approved_by": approved_by})

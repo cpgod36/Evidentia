@@ -45,7 +45,7 @@ CORE_TOOLS = frozenset(ALL_ROWS) | frozenset(TOOL_ROWS)
 # the policy values of part 6 section 9 and the ring tolerances of part 2 the hui tests name
 POLICY = {
     "ponzi.others_share": "0.6", "ponzi.min_paid": 5, "ponzi.open_share_min": "0.2", "ponzi.imbalance_min": "0.2",
-    "ponzi.productive_max": "0.05", "ponzi.growth_min": "0.1", "ponzi.fixed_share_min": "0.6",
+    "ponzi.productive_max": "0.05", "ponzi.growth_min": "0.1", "ponzi.new_recent_min": "20", "ponzi.fixed_share_min": "0.6",
     "ponzi.personal_min": "0.04", "ponzi.slow_ratio": "0.6", "ponzi.drain_min": "0.4", "ponzi.supplier_min": "0.3",
     "ponzi.margin_cover_min": "1", "ponzi.group_max": 30, "ponzi.ties_min": "0.5", "ponzi.purpose_min": "0.6",
     "ponzi.beneficiary_min": "0.7", "ponzi.linked_out_max": "0.05", "ring_cross_tol": "0.05",
@@ -527,3 +527,26 @@ def test_4_5_a_look_alike_that_covers_no_core_indicator_stands_without_the_90_pe
     thin = {t.id: Fraction(1, 2) for t in hui.tests}
     assert look_alike_state(hui, tests, coverages=thin, covers_core_ind=False,
                             coverage_core_min=Fraction(9, 10)) == MET
+
+
+def test_1_2_a_detector_expr_is_checked_like_any_other_expression():
+    d = doc()
+    d["package"]["detectors"]["ponzi.d1_tra_nguoi_nap"]["expr"] = "ponzi:nobody >= policy.ponzi.unset"
+    assert problems(d) == ["G1: predicate ponzi:nobody is not declared",
+                           "G5: policy.ponzi.unset has no value in the policy version"]
+    d["package"]["detectors"]["ponzi.d1_tra_nguoi_nap"]["expr"] = "not an expression"
+    with pytest.raises(PackRejected):
+        load_pack(d)
+
+
+def test_1_2_the_pinned_definition_covers_the_detector_expr():
+    a = {x["rule_id"]: x["definition"] for x in detector_payloads(load_pack(doc()), "p:1", "u:1")}
+    d = doc()
+    d["package"]["detectors"]["ponzi.d1_tra_nguoi_nap"]["expr"] = "ponzi:paid_depositors >= 6"
+    b = {x["rule_id"]: x["definition"] for x in detector_payloads(load_pack(d), "p:1", "u:1")}
+    assert a["ponzi.d1_tra_nguoi_nap"] != b["ponzi.d1_tra_nguoi_nap"]
+    assert a["ponzi.d3_ty_le_co_dinh"] == b["ponzi.d3_ty_le_co_dinh"]
+    assert a["ponzi.d3_ty_le_co_dinh"]["expr"] == "none"
+    pk = load_pack(doc())
+    assert pk.detectors["ponzi.d3_ty_le_co_dinh"].expr is None
+    assert pk.detectors["ponzi.d1_tra_nguoi_nap"].expr_text == "ponzi:paid_depositors >= policy.ponzi.min_paid"
