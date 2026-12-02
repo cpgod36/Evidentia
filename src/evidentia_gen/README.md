@@ -169,3 +169,15 @@ Báo cáo quy mô trên là bản chụp phiên bản 1 trong PR #13; chưa ch�
 Chưa có K1–K14, nhóm nền chuyên biệt, bộ cài lỗi, xuất đáp án, hồi phục trạng thái nguồn sau khởi động lại
 hay điều khiển từ giao diện. Chưa công bố `build_world` hoặc `inject` dạng giả để tránh bị hiểu là đã thực hiện
 hợp đồng đầy đủ. Các lớp nền ở đây chưa thay ba lối vào của hợp đồng PR #7; các bước sau mới nối chúng.
+
+### Lệch pha thu nhập (phiên bản 4)
+
+Mỗi cá nhân có pha nhận thu nhập riêng suy từ seed trong chu kỳ 1/2/4 tuần. Không còn gom tất cả
+người có chu kỳ bốn tuần vào cùng tuần nhận. Với pha khác không, lịch ghi kỳ thu nhập liền trước
+giai đoạn nền, sau khi tài khoản đã mở, bằng thao tác nạp chung; nguồn có số dư để chi tới kỳ nhận sau.
+Không tự cộng số dư hoặc bỏ qua tầng ghi. Giới hạn chu kỳ bảo đảm kỳ thu nhập này sau ngày mở.
+
+Kiểm thử dùng seed tinh chỉnh 31 chứng minh nhóm chu kỳ bốn tuần có tiền vào trong cả bốn tuần,
+kiểm nhịp từng người, ngày mở trước thu nhập, không âm, chia advance và byte tệp sổ/khóa.
+Cao đã chốt dân số đầy đủ là population trừ số tổ chức: 9.697 cá nhân, 300 shop, 3 startup ở cấu hình
+mặc định; bước này chưa ghép cơ cấu đó hay shop vào nền chung.

@@ -1,5 +1,5 @@
 # Chính sách nền khởi điểm của bộ sinh, chưa phải cấu hình K1–K14.
-version: 3
+version: 4
 population: 10000
 background_weeks: 8
 scenario_weeks: 24

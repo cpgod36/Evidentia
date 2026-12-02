@@ -28,8 +28,15 @@ def test_S3_periodic_income_is_paid_on_schedule_and_keeps_source_identity(period
             if event["type"] == "InboundTransferReceived":
                 by_account[event["payload"]["to_account_id"]].append(event)
         assert set(by_account) == {resident.account for resident in population.residents}
-        for events in by_account.values():
-            assert [(parse_time(e["occurred_at"]) - start) // WEEK for e in events] == list(range(0, 8, period))
+        phases = {r.account: phase for r, phase in zip(population.residents, population._income_phases)}
+        openings = {e["payload"]["account_id"]: parse_time(e["occurred_at"])
+                    for e in ledger.scan(type_="AccountOpened")}
+        for account, events in by_account.items():
+            weeks = [(parse_time(e["occurred_at"]) - start) // WEEK for e in events]
+            assert [week for week in weeks if week >= 0] == [
+                week for week in range(8) if (week + phases[account]) % period == 0
+            ]
+            assert all(parse_time(e["occurred_at"]) > openings[account] for e in events)
             assert len({e["payload"]["amount"] for e in events}) == 1
             assert events[0]["payload"]["amount"] % (policy.income_step * period) == 0
             assert len({e["payload"]["from_external_account"] for e in events}) == 1
@@ -98,7 +105,7 @@ def test_W14_variable_spending_preserves_posting_sequences_and_never_overdraws(s
 
 
 def test_S4_spending_caps_to_balance_and_retries_after_rejection_without_replanning():
-    ledger, population = background()
+    ledger, population = background(policy=replace(small_policy(), income_profiles=(IncomePolicy(1, 1),)))
     try:
         population.advance(parse_time(population.policy.baseline_start) - 1)
         payer, payee = population.residents[:2]
@@ -145,3 +152,27 @@ def test_S8_invalid_lifestyle_policy_is_rejected_before_writing(change):
 def test_S8_income_profile_requires_positive_integer_parameters(weight, period):
     with pytest.raises(ValueError):
         IncomePolicy(weight, period)
+
+
+def test_S3_four_week_income_is_staggered_across_all_four_weeks_on_tuning_seed():
+    policy = replace(small_policy(), population=64, income_profiles=(IncomePolicy(1, 4),),
+                     background_weeks=4, scenario_weeks=4)
+    ledger, population = background(policy=policy, seed=31)
+    try:
+        start = parse_time(policy.baseline_start)
+        population.advance(start + 4 * WEEK - 1)
+        totals = [0, 0, 0, 0]
+        for event in ledger.scan(type_="InboundTransferReceived"):
+            week = (parse_time(event["occurred_at"]) - start) // WEEK
+            if 0 <= week < 4:
+                totals[week] += event["payload"]["amount"]
+        assert all(total > 0 for total in totals)
+        assert set(population._income_phases) == {0, 1, 2, 3}
+        assert ledger.verify_chain()
+    finally:
+        ledger.db.close()
+
+
+def test_S7_income_cannot_be_scheduled_before_account_opening():
+    with pytest.raises(ValueError, match="after account opening"):
+        replace(small_policy(), income_profiles=(IncomePolicy(1, 100),))

@@ -84,7 +84,7 @@ class BackgroundPolicy:
             if field.type is str and (not isinstance(value, str) or not value):
                 raise ValueError(f"{field.name} must be a non-empty string")
         parse_time(self.baseline_start)
-        if self.version != 3 or self.population < 2:
+        if self.version != 4 or self.population < 2:
             raise ValueError("unsupported policy version or population smaller than two")
         if not all((self.background_weeks, self.scenario_weeks, self.onboarding_points,
                     self.external_sources, self.opening_min_days, self.income_step)):
@@ -108,6 +108,8 @@ class BackgroundPolicy:
             isinstance(profile, IncomePolicy) for profile in self.income_profiles
         ):
             raise ValueError("income_profiles must be a non-empty tuple of income policies")
+        if any(profile.period_weeks * WEEK > self.opening_min_days * DAY for profile in self.income_profiles):
+            raise ValueError("income periods must fit after account opening")
         if not 0 < self.spend_min_numerator <= self.spend_max_numerator or not self.spend_denominator:
             raise ValueError("invalid spending range")
         if not 0 < self.payments_min <= self.payments_max or not self.payment_spacing_seconds:
@@ -180,10 +182,20 @@ class BackgroundPopulation:
         self._income_periods = tuple(policy.income_profiles[self._weighted_index(
             "income-profile", i, weights=tuple(profile.weight for profile in policy.income_profiles)
         )].period_weeks for i in range(policy.population))
+        self._income_phases = tuple(self._number("income-phase", i, high=period - 1)
+                                    for i, period in enumerate(self._income_periods))
         for i in range(policy.population):
             age = self._number("age", i, low=policy.opening_min_days * DAY, high=policy.opening_max_days * DAY)
             opening = parse_time(policy.baseline_start) - age
             self.schedule.schedule(opening, self.ids.ref("onboarding", i), lambda i=i: self._onboard(i))
+            phase = self._income_phases[i]
+            if phase:
+                # Kỳ lương trước giai đoạn nền cấp số dư để sống tới kỳ nhận kế tiếp.
+                at = (parse_time(policy.baseline_start) - phase * WEEK
+                      + self._number("funding-time", i, high=policy.inflow_jitter_days * DAY))
+                amount = self._weekly_income(i) * self._income_periods[i]
+                self.schedule.schedule(at, self.ids.ref("fund", i, -phase),
+                                       lambda i=i, phase=phase, amount=amount: self._fund(i, -phase, amount))
         for week in range(policy.background_weeks + policy.scenario_weeks):
             at = parse_time(policy.baseline_start) + week * WEEK
             self.schedule.schedule(at, self.ids.ref("week", week), lambda week=week: self._plan_week(week))
@@ -210,17 +222,21 @@ class BackgroundPopulation:
         device = self.ops.bind_device(key, account, key)
         self.ops.session(f"onboarding/{i}", account, device, key)
 
+    def _weekly_income(self, i: int) -> int:
+        policy = self.policy
+        minimum = (policy.income_min + policy.income_step - 1) // policy.income_step
+        maximum = policy.income_max // policy.income_step
+        return self._number("income", i, low=minimum, high=maximum) * policy.income_step
+
     def _plan_week(self, week: int) -> None:
         policy = self.policy
         start = parse_time(policy.baseline_start) + week * WEEK
-        minimum = (policy.income_min + policy.income_step - 1) // policy.income_step
-        maximum = policy.income_max // policy.income_step
-        for i, resident in enumerate(self.residents):
+        for i in range(len(self.residents)):
             # Mức thu nhập nền ổn định theo người; chu kỳ trả và chi tiêu khác nhau.
-            income = self._number("income", i, low=minimum, high=maximum) * policy.income_step
+            income = self._weekly_income(i)
             period = self._income_periods[i]
             funding = start + self._number("funding-time", i, high=policy.inflow_jitter_days * DAY)
-            if week % period == 0:
+            if (week + self._income_phases[i]) % period == 0:
                 self.schedule.schedule(funding, self.ids.ref("fund", i, week),
                                        lambda i=i, week=week, amount=income * period: self._fund(i, week, amount))
             delay = self._number("spending-delay", i, week, low=policy.spend_min_delay_seconds,

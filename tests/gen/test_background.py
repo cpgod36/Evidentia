@@ -157,7 +157,8 @@ def test_S7_population_stops_at_scenario_zero_and_rejects_past_or_beyond_horizon
 def test_S3_opening_has_session_device_and_ip_before_any_background_payment():
     ledger, population = background()
     try:
-        population.advance(parse_time(population.policy.baseline_start) - 1)
+        last_period = max(profile.period_weeks for profile in population.policy.income_profiles)
+        population.advance(parse_time(population.policy.baseline_start) - last_period * WEEK)
         events = ledger.scan()
         assert not any(e["type"] == "PostingRecorded" for e in events)
         openings = {e["payload"]["account_id"]: e for e in events if e["type"] == "AccountOpened"}
