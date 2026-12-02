@@ -29,7 +29,7 @@ class Thinker:
     def __init__(self, *turns):
         self.turns, self.got, self.sent = list(turns), [], []
 
-    def __call__(self, text, provider, thinking=()):
+    def __call__(self, text, provider, thinking=(), messages=()):
         self.sent.append(text)
         self.got.append(thinking)
         blocks = self.turns.pop(0) if self.turns else ()
@@ -78,7 +78,7 @@ def test_8_E1_echoes_go_in_order_each_turn_once(w):
 
 def test_a_plain_reply_has_no_thinking(w):
     b, tb = w
-    g = AutoGate(b.led, tb, key_of, lambda text, provider, thinking=(): "plain")
+    g = AutoGate(b.led, tb, key_of, lambda text, provider, **_: "plain")
     go(g, SYSTEM)
     assert g.sessions["s"].replies == [Reply("plain")] and g.sessions["s"].marks == [()]
     assert go(g, Echo(0))["text"] == "plain"
@@ -104,6 +104,14 @@ def test_8_T33_one_wrong_byte_in_a_block_is_blocked(w, j):
     assert go(g, SYSTEM, Echo(0)) == {"decision": "denied", "code": "echo_thinking_changed"}
     assert g.alarms == ["echo_thinking_changed"] and g.sessions["s"].inside and len(t.sent) == 1
     assert not g.inside_all
+
+
+def test_8_T33_a_block_moved_to_another_place_is_blocked(w):
+    g, _ = gate(w, [Block("opaque", b"sig", "1:signature")])
+    go(g, SYSTEM)
+    s = g.sessions["s"]
+    s.replies[0] = Reply(s.replies[0].text, (Block("opaque", b"sig", "0:signature"),))
+    assert go(g, Echo(0))["code"] == "echo_thinking_changed"
 
 
 def test_8_T33_a_block_whose_kind_was_changed_is_blocked(w):

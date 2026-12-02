@@ -52,9 +52,9 @@ def test_8_L4_a_sent_turn_leaves_a_step_with_the_line_it_went_on(w):
 
 def test_4_Q1_the_providers_own_token_count_wins_over_the_estimate(w):
     _, tb, g, _ = w
-    g.transport = lambda text, provider, thinking=(): Reply("x" * 40, tokens_in=123, tokens_out=7)
+    g.transport = lambda text, provider, **_: Reply("x" * 40, tokens_in=123, tokens_out=7)
     turn(g, tb, SYSTEM)
-    g.transport = lambda text, provider, thinking=(): Reply("x" * 40)
+    g.transport = lambda text, provider, **_: Reply("x" * 40)
     turn(g, tb, SYSTEM)
     a, c = calls(tb)
     assert (a["tokens_in"], a["tokens_out"]) == (123, 7)
@@ -64,7 +64,7 @@ def test_4_Q1_the_providers_own_token_count_wins_over_the_estimate(w):
 def test_8_L4_a_provider_that_fails_leaves_an_error_step_with_no_tokens_out(w):
     b, tb, g, _ = w
 
-    def down(text, provider, thinking=()):
+    def down(text, provider, **_):
         raise TimeoutError
     g.transport = down
     got = turn(g, tb, SYSTEM)

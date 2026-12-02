@@ -52,6 +52,15 @@ class Block:
     """One piece of a model's thinking: readable text, or opaque (a signature, encrypted text). Bytes as received."""
     kind: str                              # readable | opaque
     data: bytes
+    where: str = ""                        # where the provider put it in its answer; the transport's own locator
+
+
+@dataclass(frozen=True)
+class Message:
+    """One turn of what goes out: the gate's own text (role user), or an echoed answer with its thinking (model)."""
+    role: str                              # user | model
+    text: str
+    thinking: tuple[Block, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -196,7 +205,8 @@ class Gate:
         if seq is None:                                              # 8.G6: no line, no send
             return self._deny(s, case_id, segments, "log_failed", alarm=True, logged=False)
         try:
-            got = self.transport(text, s.provider, thinking=tuple((t, b) for t, _, b in thinking))
+            got = self.transport(text, s.provider, thinking=tuple((t, b) for t, _, b in thinking),
+                                 messages=self.messages(s, segments, parts))
         except Exception:                                             # noqa: BLE001 - the agent sees only infra
             return {"decision": "failed", "code": "provider_error", "error_class": "infra", "gate_seq": seq,
                     "prompt_hmac": mac(self.key_of(case_id), text), "tokens_in": tokens_of(text), "tokens_out": 0,
@@ -212,6 +222,25 @@ class Gate:
                 "tokens_out": tokens_of(reply.text) if reply.tokens_out is None else reply.tokens_out}
 
     # ---------- thinking in assistant_echo (section 2.1) ----------
+
+    def messages(self, s: Session, segments, parts) -> tuple[Message, ...]:
+        """The send as turns: runs of the gate's segments become one user turn (parted by the separator, as in the
+        text), each echo becomes the model turn it was, with its thinking. Nothing here that the text does not hold,
+        except the thinking, which rides beside it (8.E1)."""
+        texts = _seg_texts(parts, len(segments))
+        out: list[Message] = []
+        run: list[str] = []
+        for i, g in enumerate(segments):
+            if isinstance(g, Echo):
+                if run:
+                    out.append(Message("user", SEP.join(run)))
+                    run = []
+                out.append(Message("model", texts[i], s.replies[g.turn].thinking))
+            else:
+                run.append(texts[i])
+        if run:
+            out.append(Message("user", SEP.join(run)))
+        return tuple(out)
 
     def thinking(self, s: Session, segments) -> list[tuple[int, int, Block]]:
         """The thinking blocks that go back with the echoes of this send: (turn, block number, block), turn by turn
@@ -527,4 +556,4 @@ def _seg_texts(parts, n: int) -> list[str]:
 
 
 def _mark(s: Session, b: Block) -> str:
-    return hmac_hex(s.secret, b.kind.encode() + b"\x1f" + b.data)
+    return hmac_hex(s.secret, b.kind.encode() + b"\x1f" + b.where.encode() + b"\x1f" + b.data)
