@@ -58,6 +58,23 @@ Helper hiện giữ ràng buộc bảo thủ cho cả khóa ghép; Cao đã đ�
 hạn mức hoàn, hoàn tất đến muộn khi có giao dịch xen giữa, đọc tại offset trước khi nhận, đính chính
 nhiều lần/cùng nguồn/đầy đủ payload, cùng tính bất biến theo lịch và byte SQLite/tệp khóa.
 
+## Merchant và hồ sơ kinh doanh ở nguồn
+
+`ops.merchant(key, account, mcc=...)` đăng ký một merchant với mã/tên HMAC. Helper yêu cầu tài khoản
+`merchant_settlement` do tổ chức đã tạo ở nguồn đứng tên. Shop nhận tiền khách và chi cho nhà cung cấp
+bằng `ops.transfer` chung; không có số dư hay cách hạch toán riêng dành cho shop.
+
+`ops.business_profile(key, party, activity_kind=..., sales_channel=..., ...)` ghi hồ sơ tự khai,
+trả `event_ref` nội bộ. `ops.verify_business_profile(key, profile_ref, method=..., verifier_key=...,
+fields=[...], result=...)` ghi kết quả xác minh tham chiếu đúng hồ sơ gốc, với assertion do danh mục YAML
+quy định. Nguồn chỉ xác minh các trường đã có trong hồ sơ; tập trường được phép xác minh, phương pháp
+và kết quả hợp lệ vẫn do tầng ghi kiểm từ YAML. `verifier_key` được HMAC trước khi ghi.
+
+Mỗi bước là một lần ghi nguyên tử, giữ tính ghi một lần khi thử lại, kể cả sau khi đồng hồ đã tiến.
+Hồ sơ tự khai và kết quả xác minh là hai sự kiện riêng; helper không tự coi hồ sơ tự khai là đã xác minh.
+Chưa dựng phân bố 300 shop, chưa nối chi tiêu nền vào shop, chưa phục hồi trạng thái nguồn sau khi
+khởi động lại. Các thao tác này không quyết định phân loại hay kết luận điều tra.
+
 ## Cách dùng tối thiểu
 
 ```python

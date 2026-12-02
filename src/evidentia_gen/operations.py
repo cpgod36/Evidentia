@@ -66,6 +66,8 @@ class WorldWriter:
 @dataclass
 class _Account:
     internal: bool
+    holder: str
+    kind: str
     balance: int = 0
     sequence: int = 0
 
@@ -108,6 +110,11 @@ class Operations:
         self._done[self.ids.ref(kind, key)] = (canonical(values), result)
         return result
 
+    def _record_event(self, kind: str, key: str, values: dict, event: tuple[str, dict]) -> str:
+        result = self.writer.append([event])[0]["id"]
+        self._done[self.ids.ref(kind, key)] = (canonical(values), result)
+        return result
+
     def party(self, key: str, *, kind: str = "individual") -> str:
         values = {"kind": kind}
         if old := self._existing("party", key, values):
@@ -139,8 +146,63 @@ class Operations:
             "account_id": ref, "account_type": kind, "holder_party_id": party,
             "currency": self.policy.currency, "opened_channel": "app", "onboarding_point_id": point,
         })], ref)
-        self._accounts[ref] = _Account(internal=kind == "internal")
+        self._accounts[ref] = _Account(internal=kind == "internal", holder=party, kind=kind)
         return ref
+
+    def merchant(self, key: str, account: str, *, mcc: str) -> str:
+        """Đăng ký merchant tổ chức; thanh toán vẫn dùng transfer chung, không có tiền riêng cho shop."""
+        values = {"account": account, "mcc": mcc}
+        if old := self._existing("merchant", key, values):
+            return old
+        state = self._accounts[account]
+        if state.kind != "merchant_settlement" or self._party_kinds.get(state.holder) != "organization":
+            raise ValueError("merchant requires an organization's merchant settlement account")
+        ref = self.ids.ref("merchant", key)
+        return self._record("merchant", key, values, [("MerchantOnboarded", {
+            "merchant_id": ref, "mcc": mcc, "legal_name": self.ids.ref("legal-name", key),
+            "settlement_account_id": account,
+        })], ref)
+
+    def business_profile(self, key: str, party: str, *, activity_kind: str, sales_channel: str,
+                         description: str | None = None, expected_monthly_volume: int | None = None) -> str:
+        """Hồ sơ tự khai ở nguồn; trả event_ref nội bộ để nguồn xác minh sau đó."""
+        values = {"party": party, "activity_kind": activity_kind, "sales_channel": sales_channel,
+                  "description": description, "expected_monthly_volume": expected_monthly_volume}
+        if old := self._existing("business-profile", key, values):
+            return old
+        if party not in self._party_kinds:
+            raise ValueError("business profile requires a registered source party")
+        if expected_monthly_volume is not None and (
+            type(expected_monthly_volume) is not int or expected_monthly_volume < 0
+        ):
+            raise ValueError("expected monthly volume must be a non-negative integer")
+        payload = {"party_id": party, "activity_kind": activity_kind, "sales_channel": sales_channel}
+        if description is not None:
+            payload["description"] = description
+        if expected_monthly_volume is not None:
+            payload["expected_monthly_volume"] = expected_monthly_volume
+        return self._record_event("business-profile", key, values, ("BusinessProfileDeclared", payload))
+
+    def verify_business_profile(self, key: str, profile: str, *, method: str, verifier_key: str,
+                                fields: list[str], result: str = "match") -> str:
+        values = {"profile": profile, "method": method, "verifier_key": verifier_key,
+                  "fields": fields, "result": result}
+        if old := self._existing("business-verification", key, values):
+            return old
+        original = self.writer.ledger.get(profile)
+        if original is None or original.get("locked") or original["type"] != "BusinessProfileDeclared":
+            raise ValueError("verification requires an available original business declaration")
+        party = original["payload"]["party_id"]
+        if party not in self._party_kinds:
+            raise ValueError("verification requires a registered source party")
+        if not isinstance(fields, list) or not fields or any(
+            not isinstance(field, str) or field not in original["payload"] for field in fields
+        ):
+            raise ValueError("verified fields must be present in the declaration")
+        return self._record_event("business-verification", key, values, ("BusinessProfileVerified", {
+            "party_id": party, "profile_ref": profile, "verification_method": method,
+            "verified_by": self.ids.ref("verifier", verifier_key), "verified_fields": list(fields), "result": result,
+        }))
 
     def verify(self, key: str, party: str) -> str:
         values = {"party": party}
