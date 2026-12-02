@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from ..canon import fmt_time
 from ..detect import Detection, PackRun
+from ..triage import triage
 
 if TYPE_CHECKING:
     from .reviewer import Trial
@@ -82,12 +83,13 @@ def catch_up(trial: Trial, now: float, policy: DemoPolicy) -> int:
 
 def core_step(trial: Trial, packs: dict[str, PackRun]) -> Callable[[int], None]:
     """One pass of the core at the end of a simulated day: the detection layer (step 1, clusters, step 2, fresh
-    alerts), then the coordinator on every case not closed. Opening cases from alerts is the triage agent's work
-    (4 section 7) and comes with the agents."""
+    alerts), the triage agent on every alert still waiting (4 section 1), then the coordinator on every case not
+    closed."""
     detection = Detection(trial.led, packs)
 
     def step(now_us: int) -> None:
         detection.run(fmt_time(now_us))
+        triage(trial.led, trial.co)
         for e in trial.led.scan(type_="CaseOpened"):
             p = e.get("payload")
             if p is not None and trial.led.life(p["case_id"]).status != "closed":
