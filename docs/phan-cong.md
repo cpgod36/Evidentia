@@ -170,5 +170,12 @@ Chi tiết giao diện nối sẽ ghi vào đây khi Cao xong phần 8.
 | --- | --- | --- |
 | 1. Sổ sự kiện, ngăn điều tra | Cao | Xong, đã ở `main` |
 | 2. Đồ thị, `FUNDED_BY`, gộp cụm, cổng hụi | Cao | Xong, đã ở `main` |
-| L1–L4 | Long | Chưa bắt đầu |
-| 3–9, 12 | Cao | Chưa bắt đầu |
+| 3. Công cụ, claim, bộ kiểm | Cao | Xong, đã ở `main` (#2) |
+| 4. Vòng đời vụ, tầng điều phối | Cao | Xong, đã ở `main` (#4) |
+| 5. Hàm quyết định | Cao | Xong, đã ở `main` (#6) |
+| 6. Tầng phát hiện, gói Ponzi, hàng đợi, `score_typology`, hai kết luận | Cao | Xong, đã ở `main` (#8, #10–#12, #14–#18); trần dân số để sang phần 7 |
+| 7. Niêm phong, trần dân số, rút người | Cao | Đang làm |
+| 8, 9, 12 | Cao | Chưa bắt đầu |
+| L1. Đo máy | Long | Xong, đã ở `main` (#9) |
+| L2. Bộ sinh | Long | Nền và dân số đã ở `main` (#13); còn kịch bản |
+| L3, L4 | Long | Chưa bắt đầu |
