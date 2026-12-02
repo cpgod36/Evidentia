@@ -11,9 +11,9 @@ from __future__ import annotations
 
 import secrets
 from collections.abc import Callable
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import Cookie, FastAPI, Request
+from fastapi import Cookie, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -145,6 +145,19 @@ def create_app(make_trial: Callable[[], Trial]) -> FastAPI:
         trial, person = sessions.person(sid)
         with trial.lock:
             return rv.review(trial, person, case_id, body.model_dump())
+
+    @app.get("/api/cases/{case_id}/flows")
+    def flows(case_id: str, week: int | None = None, sid: str | None = Cookie(default=None)):
+        trial, person = sessions.person(sid)
+        with trial.lock:
+            return rv.flows(trial, person, case_id, week)
+
+    @app.get("/api/cases/{case_id}/transactions")
+    def transactions(case_id: str, refs: Annotated[list[str] | None, Query()] = None,
+                     sid: str | None = Cookie(default=None)):
+        trial, person = sessions.person(sid)
+        with trial.lock:
+            return rv.transactions(trial, person, case_id, refs or [])
 
     @app.post("/api/cases/{case_id}/what-if")
     def what_if(case_id: str, body: WhatIfBody, sid: str | None = Cookie(default=None)):
