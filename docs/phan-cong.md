@@ -72,12 +72,14 @@ Giao diện là việc của Cao. Bộ sinh nối với nó chỉ qua ba lối d
 2. **Tiến đồng hồ** `advance(until)`:
    - Ghi mọi sự kiện có thời điểm giả lập tới `until`, theo đúng thứ tự thời gian.
    - Giao diện gọi hàm này khi đồng hồ chạy. Bộ sinh không tự chạy theo giờ máy (10.S7).
+   - `until` là số nguyên micro giây giả lập, cùng đơn vị với đồng hồ của sổ (`canon.fmt_time` đổi số này ra chuỗi thời gian của sự kiện).
+   - Giao diện tiến từng ngày giả lập trọn vẹn: `until` bằng thời điểm hiện tại cộng 86 400 000 000. Ghi xong ngày đó thì lõi chạy một lượt trên sổ.
 3. **Gây sự cố** `inject(case, target=None)`:
    - `case` là một mã K8–K14. Sự cố bắt đầu từ thời điểm hiện tại của đồng hồ.
    - `target` là mã một tài khoản giao diện đọc được từ sổ, ví dụ tài khoản của hồ sơ mới nhất.
    - Không có `target` thì bộ sinh chọn một cụm theo seed.
 
-Cả ba lối chỉ ghi qua `Ledger.append` (10.S4). Mỗi lối chỉ trả về một mô tả thế giới: seed, kịch bản, chế độ dữ liệu, độ dài thế giới tính bằng tuần, thời điểm hiện tại, phiên bản bộ sinh. Không lối nào trả về loại ca hay đáp án.
+Cả ba lối chỉ ghi qua `Ledger.append` (10.S4). Mỗi lối chỉ trả về một mô tả thế giới: seed, kịch bản, chế độ dữ liệu, độ dài thế giới tính bằng tuần, thời điểm hiện tại (khóa `now`, micro giây giả lập như `until`), phiên bản bộ sinh. Không lối nào trả về loại ca hay đáp án.
 
 **Bộ sinh ghi gì khi gây sự cố**
 
