@@ -195,10 +195,12 @@ class Operations:
         party = original["payload"]["party_id"]
         if party not in self._party_kinds:
             raise ValueError("verification requires a registered source party")
+        declaration, _ = self.writer.ledger.cat.spec(original["type"])
         if not isinstance(fields, list) or not fields or any(
-            not isinstance(field, str) or field not in original["payload"] for field in fields
+            not isinstance(field, str) or field not in original["payload"] or field in declaration.key
+            for field in fields
         ):
-            raise ValueError("verified fields must be present in the declaration")
+            raise ValueError("verified fields must be present non-key business fields")
         return self._record_event("business-verification", key, values, ("BusinessProfileVerified", {
             "party_id": party, "profile_ref": profile, "verification_method": method,
             "verified_by": self.ids.ref("verifier", verifier_key), "verified_fields": list(fields), "result": result,

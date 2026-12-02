@@ -213,3 +213,21 @@ def test_T2_commerce_database_and_keys_match_byte_for_byte(tmp_path):
     assert commerce_world(first, []) == commerce_world(second, [1, 2, 3, 4, 5])
     assert first.read_bytes() == second.read_bytes()
     assert first.with_suffix(".db.keys").read_bytes() == second.with_suffix(".db.keys").read_bytes()
+
+
+def test_S4_business_verification_rejects_party_identifier_before_append():
+    ledger, _, ops = source()
+    try:
+        party, _ = registered_shop(ops)
+        profile = ops.business_profile("profile", party, activity_kind="retail", sales_channel="store")
+        before = ledger.head()
+        with patch.object(ledger, "append", wraps=ledger.append) as append:
+            for fields in (["party_id"], ["activity_kind", "party_id"]):
+                with pytest.raises(ValueError, match="non-key business"):
+                    ops.verify_business_profile("verified", profile, method="license", verifier_key="staff", fields=fields)
+            append.assert_not_called()
+        assert ledger.head() == before
+        ops.verify_business_profile("verified", profile, method="license", verifier_key="staff", fields=["activity_kind"])
+        assert ledger.verify_chain()
+    finally:
+        ledger.db.close()
