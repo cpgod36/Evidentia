@@ -625,3 +625,37 @@ def measure(view: View, days: int | None = None) -> dict:
         "ponzi:beneficiary_share": benef,
         "ponzi:linked_out_share": linked_out,
     }
+
+
+# ---------- the pack's own dossier sections (part 9, section 1.2, row 6) ----------
+
+def dossier(view: View, days: int | None = None) -> dict[str, list[dict]]:
+    """The rows of `dossier_sections`, on the cluster's own grid up to the last finished period. Each row carries
+    `ref`, the transfers its figures are made of; the core refuses a row without one (9.H2). A section this code
+    does not fill (money_inside, collapse_signs) is shown by the core as empty, with no data as the reason."""
+    days = days or cluster_period(view)
+    bk = book_of(view, days)
+    cutoff = last_done(view, days)[1]
+    money = sorted(view.money(cutoff), key=lambda m: (m.at, m.id))
+    by_unit: dict[str, list[str]] = defaultdict(list)
+    by_period: dict[int, list[str]] = defaultdict(list)
+    joined: dict[int, list[str]] = defaultdict(list)           # the payments of a period's new payers
+    for m in money:
+        k = bk.k(m)
+        by_unit[m.unit].append(m.id)
+        by_period[k].append(m.id)
+        if m.way == "in" and bk.first.get(m.unit) == k:
+            joined[k].append(m.id)
+    pos = view.positions(cutoff)
+    net = [{"unit": u, "paid": x["paid"], "received": x["received"], "net": x["net"], "depositor": x["depositor"],
+            "ref": by_unit[u]} for u, x in sorted(pos.items(), key=lambda kv: (kv[1]["net"], kv[0])) if by_unit.get(u)]
+    out_of = defaultdict(int)
+    for m in bk.out:
+        out_of[bk.k(m)] += m.amount
+    balance = [{"period": k, "new_in": bk.inflow.get(k, 0), "out": out_of.get(k, 0), "ref": by_period[k]}
+               for k in bk.periods() if by_period.get(k)]
+    new = defaultdict(int)
+    for k in bk.first.values():
+        new[k] += 1
+    growth = [{"period": k, "new_payers": new[k], "ref": joined[k]} for k in bk.periods() if joined.get(k)]
+    return {"net_position_table": net, "period_balance_table": balance, "growth_curve": growth}
