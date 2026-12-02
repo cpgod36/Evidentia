@@ -20,7 +20,8 @@ class Bank:
     def __init__(self, hours: float = 1):
         self.clock = SimClock(T0)
         self.led = Ledger(":memory:", institution_id="inst:a", ledger_kind="synthetic", clock=self.clock, catalog=CAT,
-                          registry=registry_for(CAT) | {"purpose_category": {"r1", "mua_hang", "bong_da", "luong"}}, seed=b"t")
+                          registry=registry_for(CAT) | {"purpose_category": {"r1", "mua_hang", "bong_da", "luong"},
+                                                                 "external_event_kind": {"r1", "holiday", "payday", "match"}}, seed=b"t")
         self.hours = hours
         self.bal: dict[str, int] = {}
         self.seq: dict[str, int] = {}

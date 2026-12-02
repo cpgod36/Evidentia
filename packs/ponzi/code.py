@@ -7,7 +7,7 @@ the View it is given (6.G8). Every figure of a ring (cross, imbalance, deficit, 
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from fractions import Fraction
 from itertools import pairwise
@@ -528,6 +528,12 @@ def _charity(bk: Book, pos: dict, cov) -> tuple[Value, Value]:
             Value(Fraction(linked, total), {"payouts": len(seen)}, cov))
 
 
+def _new_recent(bk: Book, pos: dict, cov) -> Value:
+    """1.2, d2: depositors not linked to the cluster whose first payment falls in the last four finished periods."""
+    new = [u for u in bk.paid if bk.first[u] in bk.last(PAYOUT_SPAN) and not pos.get(u, {}).get("linked")]
+    return Value(len(new), {"new": len(new)}, cov)
+
+
 def ring_legs(view: View, drafts: list[RingDraft], on: bool) -> set[str]:
     """Units paying into a ring; they are not new for I2 while the gate is on (6.Q5)."""
     if not on:
@@ -561,9 +567,11 @@ def measure(view: View, days: int | None = None) -> dict:
     pos = view.positions(last_done(view, days)[1])
     dplus = paid_depositors(pos, bk)
     cov = _out_cov(view, bk)
+    in_cov = _cov({u: sum(per.values()) for u, per in bk.paid.items()}, 0)
     legs = ring_legs(view, drafts, gate["on"])
     window = max([4] + [books[d.id]["periods"] for d in drafts])
     vs_peak, drain = _drain(view, bk, cov)
+    vs_peak = replace(vs_peak, coverage=in_cov)
     verified, s_over_c, margin = _business(view, bk, pos, cov)
     ties, late, purpose = _group_fund(view, bk, cov)
     benef, linked_out = _charity(bk, pos, cov)
@@ -573,10 +581,11 @@ def measure(view: View, days: int | None = None) -> dict:
         "paid_depositors": sorted(dplus),
         "ponzi:paid_by_others": _paid_by_others(view, drafts, pos, dplus, cov),
         "ponzi:paid_depositors": Value(len(dplus), {"depositors": len(dplus)}),
-        "ponzi:open_share": _open_share(bk, legs, window),
+        "ponzi:open_share": replace(_open_share(bk, legs, window), coverage=in_cov),
+        "ponzi:new_recent": _new_recent(bk, pos, in_cov),
         "ponzi:productive_share": _productive(view, bk, pos, cov),
-        "ponzi:out_over_new_in": _out_over_new_in(bk),
-        "ponzi:fixed_rate_share": _fixed_rate(bk),
+        "ponzi:out_over_new_in": replace(_out_over_new_in(bk), coverage=in_cov),
+        "ponzi:fixed_rate_share": replace(_fixed_rate(bk), coverage=cov),
         "ponzi:personal_share": _personal(view, bk, pos, cov),
         "ponzi:inflow_vs_peak": vs_peak,
         "ponzi:drain_share": drain,
