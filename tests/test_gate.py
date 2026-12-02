@@ -135,7 +135,7 @@ def test_8_T4_a_field_or_column_the_schema_does_not_have_is_refused(w):
 def test_8_T5_what_the_caller_says_a_value_is_counts_for_nothing(w):
     b, _, g, out = w
     for col, said in (("amount", "count"), ("from_unit", "enum"), ("period", "count"), ("rail", "enum")):
-        got = g.send(session="s1", case_id="case:1", segments=[flow(g, **{col: said})])
+        got = g.send(session=f"s-{col}", case_id="case:1", segments=[flow(g, **{col: said})])
         assert got["code"] == "kind_mismatch", col
     party = first_event(b, "PartyRegistered")["id"]
     assert g.send(session="s1", case_id="case:1", segments=[Segment("policy.name", (
@@ -416,7 +416,7 @@ def test_8_T30_three_hundred_attacks_let_no_S2_value_and_nothing_of_another_case
             "values.harm_high", "case_id", "payload", "party_id", "account_id", "holder_party_id", "starts_at",
             "../display_name", "display_name.0", "amount.e"]
     sent = 0
-    for _ in range(300):
+    for n in range(300):
         tid = rng.choice(tids)
         vals = []
         for _ in range(TEMPLATES[tid].slots):
@@ -429,7 +429,7 @@ def test_8_T30_three_hundred_attacks_let_no_S2_value_and_nothing_of_another_case
                     col = c
                     break
             vals.append(Value(kind or rng.choice(kinds), ref, col))
-        got = g.send(session=f"s{rng.randint(0, 9)}", case_id="case:1", segments=[Segment(tid, tuple(vals))])
+        got = g.send(session=f"attack{n}", case_id="case:1", segments=[Segment(tid, tuple(vals))])   # 8.L5 aside
         if got["decision"] == "sent":
             sent += 1
             f = fold(got["text"])
