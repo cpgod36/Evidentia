@@ -111,6 +111,10 @@ class View:
         return {"kind": p.get("party_kind"), "verified": v is not None,
                 "verified_fields": list(v.get("verified_fields", [])) if v else []}
 
+    def independent_payers(self) -> list[str]:
+        """Counterparty units that pass the independent-payer standard (part 2 section 3.2), one per linked group."""
+        return sorted(self._net.independent_payers(self._net.paid_in))
+
     def cluster_parties(self) -> list[str]:
         return sorted(self._net.broad_parties)
 
