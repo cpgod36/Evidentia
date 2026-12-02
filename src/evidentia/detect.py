@@ -455,7 +455,7 @@ class Detection:
     # ----- step 1 -----
 
     def accounts(self, offset: int) -> tuple[Scanner, dict[str, Measures], dict[tuple, dict[str, list]]]:
-        w = World(self.led, offset, self.drop)
+        w = World.at(self.led, offset, self.drop)
         sc = Scanner(w, self.p, self.s, calendar_days(self.led, offset, self.s.calendar_kinds),
                      latest_drift(self.led, offset, self.s.baseline_weeks))
         ms = {a: sc.account(a) for a in sc.customers()}
@@ -571,7 +571,7 @@ class Detection:
         """Step 1, resolve the clusters, step 2, and write what is fresh."""
         head = self.led.head()["ledger_offset"]
         accs = self.step1(head)
-        w = World(self.led, head)
+        w = World.at(self.led, head)
         groups = [[w.holder(a)] for a in accs if w.holder(a)] + list(seeds or [])
         if groups or recorded_clusters(self.led, head):
             ClusterService(self.led, self.p).run(groups, now)
@@ -627,7 +627,7 @@ def resolution_events(led: Ledger, offset: int) -> dict[str, str]:
 def burst(led: Ledger, offset: int, day: date, p: Params | None = None, s: Settings | None = None) -> set[str]:
     """6.D2: clusters with ≥ scan_burst new unlinked payers on this day get an extra run."""
     p, s = p or Params(), s or Settings()
-    w = World(led, offset)
+    w = World.at(led, offset)
     clusters = recorded_clusters(led, offset)
     out = set()
     for cid, c in clusters.items():

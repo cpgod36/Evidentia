@@ -130,7 +130,7 @@ class Toolbox:
         when = self.led.db.execute("SELECT MAX(recorded_at) FROM events WHERE ledger_offset <= ?", (offset,)).fetchone()[0] or 0
         key = (last, day_of(when))
         if key not in self._worlds:
-            self._worlds[key] = World(self.led, offset)
+            self._worlds[key] = World.at(self.led, offset)
         return self._worlds[key]
 
     def network(self, case: Case, offset: int, period: int | None = None) -> Network:

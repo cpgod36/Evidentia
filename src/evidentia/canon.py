@@ -9,9 +9,12 @@ from __future__ import annotations
 import hashlib
 import hmac as _hmac
 import json
-from datetime import UTC, datetime
+import re
+from datetime import UTC, date, datetime, timedelta
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_EPOCH_DAY = date(1970, 1, 1).toordinal()
+_TIME = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})\.([0-9]{6})Z")
 
 
 def _check(v, path="$"):
@@ -52,12 +55,18 @@ def hmac_hex(key: bytes, data: bytes) -> str:
 
 def fmt_time(us: int) -> str:
     sec, micro = divmod(us, 1_000_000)
-    d = datetime.fromtimestamp(sec, tz=UTC)
-    return d.strftime("%Y-%m-%dT%H:%M:%S") + f".{micro:06d}Z"
+    d = _EPOCH + timedelta(seconds=sec)
+    return f"{d.year:04d}-{d.month:02d}-{d.day:02d}T{d.hour:02d}:{d.minute:02d}:{d.second:02d}.{micro:06d}Z"
 
 
 def parse_time(s: str) -> int:
-    if not isinstance(s, str) or not s.endswith("Z") or len(s) != 27 or s[19] != ".":
+    """Exactly YYYY-MM-DDTHH:MM:SS.ffffffZ in ASCII digits, a real date, hours < 24, minutes and seconds < 60.
+    Integer arithmetic only: a ledger of millions of events parses every time it reads."""
+    m = _TIME.fullmatch(s) if isinstance(s, str) else None
+    if m is None:
         raise ValueError(f"time must look like 2026-01-31T08:00:00.000000Z, got {s!r}")
-    d = datetime.strptime(s[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=UTC)
-    return int((d - _EPOCH).total_seconds()) * 1_000_000 + int(s[20:26])
+    y, mo, d, h, mi, sec, micro = map(int, m.groups())
+    if h > 23 or mi > 59 or sec > 59:
+        raise ValueError(f"no such time of day: {s!r}")
+    day = date(y, mo, d).toordinal() - _EPOCH_DAY                     # ValueError on a date that does not exist
+    return ((day * 86_400 + h * 3_600 + mi * 60 + sec) * 1_000_000) + micro

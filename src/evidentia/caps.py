@@ -26,6 +26,8 @@ WEAK = "weak"                                   # the cap_scope of the weak trig
 ROOT_METER = {"human_request": HUMAN, "victim_report": VICTIM, "inbound_trace": INBOUND}
 WEAK_TRIGGERS = frozenset({"human_request", "victim_report"})
 TWO_PERSON = frozenset({"sealed_escalation"})   # opened by two drawn people: not stopped by a full meter (7.C5)
+REPLAYED = frozenset({"CaseOpened", "CaseStatusChanged", "CaseClosed", "CaseScopeChanged", "EntityResolutionRevised",
+                      "RecordAccessed"})        # the only events the meters move on
 
 
 @dataclass(frozen=True)
@@ -76,7 +78,7 @@ def active_customers(led: Ledger, p: str, offset: int, days: int = 90) -> int:
     """Parties with a completed transfer in the `days` before the period began, fixed at its start (4.3)."""
     from .world import World
     start = period_start(p)
-    w = World(led, _offset_at(led, start, offset))
+    w = World.at(led, _offset_at(led, start, offset))
     since = start - days * 86_400_000_000
     out: set[str] = set()
     for t in w.transfers.values():
@@ -171,14 +173,14 @@ class Meters:
     # -- replay --
     def _replay(self) -> None:
         from .world import World
-        w = World(self.led, self.offset)
+        w = World.at(self.led, self.offset)
         self._accounts = {a: v["holder_party_id"] for a, v in w.accounts.items() if v.get("holder_party_id")}
         known = self._subjects_of(w)
         start = fmt_time(period_start(self.p))
         end = fmt_time(period_start(next_period(self.p)))
         self._opened: dict[str, dict] = {}
         cases: dict[str, _Case] = {}
-        for e in self.led.scan(1, self.offset):
+        for e in self.led.scan(1, self.offset, REPLAYED):
             p = e.get("payload")
             if p is None:
                 continue
@@ -351,8 +353,8 @@ def scope_gate(p: dict, who, led: Ledger) -> list[str]:
     """Section 7: `cumulative_added` counts every account ever added (a removal gives nothing back); past the limit a
     person other than the requester approves; a sealed case does not widen past it."""
     off = led.head()["ledger_offset"]
-    evs = [e for e in led.scan(1, off) if e.get("payload") and e["payload"].get("case_id") == p["case_id"]
-           and e["type"] in ("CaseOpened", "CaseScopeChanged", "CaseStatusChanged")]
+    evs = [e for e in led.scan(1, off, ("CaseOpened", "CaseScopeChanged", "CaseStatusChanged"))
+           if e.get("payload") and e["payload"].get("case_id") == p["case_id"]]
     opened = next((e["payload"] for e in evs if e["type"] == "CaseOpened"), None)
     if opened is None:
         return ["no such case"]

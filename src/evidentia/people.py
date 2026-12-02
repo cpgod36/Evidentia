@@ -151,7 +151,7 @@ def left_out(led: Ledger, case_id: str, offset: int, now_us: int, days: int = 18
             out.add(p["requested_by"])
             trig[p["request_id"]] = set()
     from .world import World
-    w = World(led, offset)
+    w = World.at(led, offset)
     members = {r for r, _, _ in clusters[k].members} if k in clusters else set()
     for e in led.scan(1, offset, "VictimReportReceived"):
         p = e.get("payload")

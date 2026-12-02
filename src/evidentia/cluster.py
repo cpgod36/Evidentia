@@ -321,7 +321,7 @@ class ClusterService:
     def run(self, seeds: list[list[str]], now: str) -> dict[str, Resolved]:
         """Resolve every group of seeds plus every cluster already on record, and write the differences."""
         offset = self.led.head()["ledger_offset"]
-        w = World(self.led, offset)
+        w = World.at(self.led, offset)
         old = recorded_clusters(self.led, offset)
         r = Resolver(w, self.p)
         runs: list[Resolved] = []

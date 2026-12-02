@@ -246,7 +246,7 @@ class Intake:
             k = self.cluster(req)
             cl = recorded_clusters(self.led, off).get(k) or Cluster(k, 0, ())
             staff = next(s for s in self.co.staff if s.id == person)
-            return conflict(World(self.led, off), staff, cl, self.co.now(), self.co.shared_id_max, self.co.draws.link_days)
+            return conflict(World.at(self.led, off), staff, cl, self.co.now(), self.co.shared_id_max, self.co.draws.link_days)
         except Exception:                                                  # noqa: BLE001 - any failure is unknown
             return "unknown", []
 
@@ -313,7 +313,7 @@ class Intake:
     def requester_drop(self, req: dict) -> frozenset[str]:
         """Section 1 step 1 for a request: the requester's declared accounts, their holders and everything linked
         to them. Nothing declared, nothing found: only the requester, who holds nothing here (7.S2)."""
-        w = World(self.led)
+        w = World.at(self.led)
         me = next((s for s in self.co.staff if s.id == req["payload"]["requested_by"]), None)
         accs = set(me.accounts or ()) if me is not None else set()
         parties = {w.holder(a) for a in accs if w.holder(a)}
