@@ -1,0 +1,25 @@
+# Chính sách nền khởi điểm của bộ sinh, chưa phải cấu hình K1–K14.
+version: 1
+population: 10000
+background_weeks: 8
+scenario_weeks: 24
+baseline_start: "2026-01-05T00:00:00.000000Z"
+currency: VND
+fx_source: unit_vnd
+onboarding_points: 32
+external_sources: 16
+opening_min_days: 90
+opening_max_days: 365
+income_min: 200000
+income_max: 2000000
+income_step: 10000
+spend_numerator: 1
+spend_denominator: 3
+cash_chance_numerator: 1
+cash_chance_denominator: 5
+cash_share_numerator: 1
+cash_share_denominator: 5
+inflow_jitter_days: 3
+spend_min_delay_seconds: 900
+spend_max_delay_seconds: 86400
+cash_delay_seconds: 1800
