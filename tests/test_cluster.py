@@ -326,9 +326,26 @@ def test_technical_levels():
     assert run(b2, "a").members["party:c"].levels["technical"] == 3
 
 
+def branch(b, point, kind="branch"):
+    b.ev("OnboardingPointRegistered", {"onboarding_point_id": point, "point_kind": kind})
+
+
+def test_2_2_only_a_branch_agent_or_staff_point_is_an_onboarding_basis():
+    """A digital point, or one not on record, is shared by everyone who opened in the app: never a basis."""
+    for kind, level in (("branch", 3), ("agent", 3), ("staff", 3), ("digital", None), (None, None)):
+        b = Bank()
+        if kind:
+            branch(b, "pt:rare", kind)
+        b.people("a", "c", point="pt:rare")
+        b.people(*[f"z{i}" for i in range(300)], point="pt:big")
+        b.device("dev:1", "a", "c")
+        assert run(b, "a").members["party:c"].levels.get("onboarding") == level, kind
+
+
 def test_a_rare_onboarding_point_is_a_basis_and_a_common_one_is_not():
     for others, level in ((8, None), (30, 1), (80, 2), (300, 3)):
         b = Bank()
+        branch(b, "pt:rare")
         b.people("a", "c", point="pt:rare")
         b.people(*[f"z{i}" for i in range(others)], point="pt:big")
         b.device("dev:1", "a", "c")
@@ -338,6 +355,7 @@ def test_a_rare_onboarding_point_is_a_basis_and_a_common_one_is_not():
 def test_rounds_run_out_before_the_chain_does():
     """a-b and b-c are strong. With one round c meets the core's test too late: extended, not core."""
     b = Bank()
+    branch(b, "pt:rare")
     b.people("a", phone="tok:p", point="pt:rare")
     b.people("b", phone="tok:p", email="tok:e", point="pt:rare")
     b.people("c", phone="tok:q", email="tok:e", point="pt:rare")

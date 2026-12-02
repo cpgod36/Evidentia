@@ -577,6 +577,11 @@ class Ledger:
             d = defines(spec, p)
             if d and d != defines(spec, orig["payload"]):
                 raise WriteRejected("W1", "a correction cannot rename the entity its original defines", i)
+            before = orig.get("payload")
+            ident = [k for k in spec.key if k != "occurred_at"]
+            moved = [k for k in ident if before is not None and p.get(k) != before.get(k)] if len(ident) == 1 else []
+            if moved:   # 1.Q18: one identifying key field stays; a relation (two or more) may move one end
+                raise WriteRejected("W1", f"a correction keeps the key of its original: {', '.join(moved)}", i)
         if spec.name == "RecordAccessed":      # its rule line in the catalogue (1.W11)
             on_queue = p["purpose"] in ("triage", "approve_request")
             if (p.get("case_id") is None) == (p.get("queue_ref") is None) or on_queue != (p.get("queue_ref") is not None):
