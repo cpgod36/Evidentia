@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from .canon import fmt_time, parse_time
 from .coordinator import COORD
-from .intake import NO_PROOF, Intake, cluster_of, dropped_refs, has_signal, linked_parties
+from .intake import NO_PROOF, Intake, cluster_of, dropped_refs, fires_again, has_signal, linked_parties
 from .ledger import Ledger, Submission
 from .network import recorded_clusters
 from .people import CLEAR, order, pick, pool_of
@@ -297,3 +297,51 @@ class Reports:
                         {new: 0, src: self.led.case_head(src)})
         self.co.tick(new)
         return "open"
+
+    # ----- 7.S3: an alert on a cluster under a sealed run -----
+
+    def alert_route(self, alert: dict) -> str:
+        """What an alert on a cluster with an unclosed sealed case leads to:
+        - a deferred case (held by the caps): the alert merges into it (3.4);
+        - a sample case: a new open case, always;
+        - a weak case: a new open case only if the alert fires again without the people behind the weak trigger
+          and their links (7.S3). Otherwise the requester could raise the alert themselves.
+        'open', 'merge' or 'no'."""
+        from .lifecycle import SEALED_KIND
+        k = cluster_of(alert["payload"]["subject_refs"][0])
+        route = "open"
+        for e in self.led.scan(1, None, "CaseOpened"):
+            p = e.get("payload")
+            if p is None or cluster_of(p["subject_cluster_ref"]) != k:
+                continue
+            life = self.led.life(p["case_id"])
+            if life is None or life.closed or life.read_mode != "sealed":     # a released case is open now
+                continue
+            kind = SEALED_KIND.get(p["trigger_kind"], "weak")
+            if kind == "deferred":
+                return "merge"
+            if kind == "weak" and not fires_again(self.led, alert, k, self.trigger_drop(p["case_id"]),
+                                                  self.it.packs, self.it.params, self.it.settings):
+                route = "no"
+        return route
+
+    def alert_gate(self, p: dict, who, led: Ledger) -> list[str]:
+        """The write layer side of 7.S3 for CaseOpened{alert, open}."""
+        if p["trigger_kind"] != "alert" or p["read_mode"] != "open":
+            return []
+        alert = led.get(p["trigger_ref"])
+        if alert is None or alert.get("type") != "AlertRaised" or alert.get("payload") is None:
+            return []
+        route = self.alert_route(alert)
+        if route == "merge":
+            return ["the cluster has a deferred sealed case: the alert merges into it (7 section 3.4)"]
+        if route == "no":
+            return ["without the people behind the weak trigger the alert does not fire (7.S3)"]
+        return []
+
+
+def all_of(*gates):
+    """Several write gates on one event type."""
+    def gate(p, who, led):
+        return [m for g in gates for m in g(p, who, led)]
+    return gate
