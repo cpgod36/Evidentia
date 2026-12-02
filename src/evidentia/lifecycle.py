@@ -444,6 +444,10 @@ class CaseLife:
                     raise LifeError("W12", "monitor_until is at most 90 days away")
                 if self.monitor_used_us + span > MONITOR_TOTAL_DAYS * DAY_US:
                     raise LifeError("W12", "monitoring a case adds up to at most policy.monitor_total (4.Q10)")
+        if etype == "DossierSubmitted":
+            filed = any(s == act.FILED for s in self.states(at_us).values())
+            if ("report_followup" in p["flags"]) != filed:
+                raise LifeError("W11", "report_followup is in flags if and only if a report was filed (9.A6)")
         if etype == "ActionRequested" and self.dossier is None:
             raise LifeError("W12", "an action needs a dossier")
         if etype == "DossierReviewed" and (p["_actor"], "review", (p["dossier_id"], p["version"])) not in self.accessed:

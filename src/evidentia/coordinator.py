@@ -83,14 +83,18 @@ def counting_return(p: dict) -> bool:
 class Coordinator:
     def __init__(self, ledger: Ledger, *, pool: list[str] = (), policy: LifePolicy = LifePolicy(), seed_key: bytes = b"draw",
                  dossier_maker: Callable[[CaseLife, str], dict] | None = None, staff: list[Staff] | None = None,
-                 draws: DrawPolicy | None = None, shared_id_max: int = 5):
+                 draws: DrawPolicy | None = None, shared_id_max: int = 5,
+                 drafter: Callable[[CaseLife, int], list[Submission]] | None = None):
         """`seed_key` is the period's seed, held by the audit role (5.1). `staff` are the people who may be drawn;
-        a plain `pool` of ids is people who declared no account here."""
+        a plain `pool` of ids is people who declared no account here. `drafter` gives the core's own drafts for the
+        latest dossier once the case is under review (9.A2, 9.A3)."""
         self.led, self.policy, self.seed_key = ledger, policy, seed_key
         self.staff = list(staff) if staff is not None else [Staff(u) for u in pool]
         self.pool = sorted(s.id for s in self.staff)
         self.draws, self.shared_id_max = draws or DrawPolicy(), shared_id_max
         self.dossier_maker = dossier_maker
+        self.drafter = drafter
+        self._drafted: set[tuple[str, tuple]] = set()
         self.alarms: list[dict] = []
         self.leases: dict[tuple[str, str], tuple[str, int]] = {}
         self.k = MACHINE.params
@@ -452,6 +456,8 @@ class Coordinator:
         step = self._revisit(life, new, "U2")
         if step:
             return step
+        if self._draft(life):
+            return "draft"
         if self._short_of_signers(life):
             return self._redraw(life, keep=life.assignees)                 # 9.A8, 4.Q14: signers come from the case
         if not life.counters["disposed"]:
@@ -485,6 +491,18 @@ class Coordinator:
         self._write(life.case_id, [*checks, self._status(life, "U6", assignees=sorted(set(keep) | set(people)),
                                                           draw_proof=proof)])
         return "U6"
+
+    def _draft(self, life: CaseLife) -> bool:
+        """9.A2, 9.A3: the core's drafts for the latest dossier, once per version. What they may be is decided from
+        the ledger (9.A6), so running it again after a restart drafts nothing twice."""
+        key = (life.case_id, life.dossier)
+        if self.drafter is None or life.dossier is None or key in self._drafted:
+            return False
+        self._drafted.add(key)
+        subs = self.drafter(life, self.now())
+        if subs:
+            self._write(life.case_id, subs, SYSTEM)
+        return bool(subs)
 
     def _short_of_signers(self, life: CaseLife) -> bool:
         """A pending action that the people on the case can no longer decide: too few of them left who may sign it

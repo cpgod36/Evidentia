@@ -659,3 +659,25 @@ def dossier(view: View, days: int | None = None) -> dict[str, list[dict]]:
         new[k] += 1
     growth = [{"period": k, "new_payers": new[k], "ref": joined[k]} for k in bk.periods() if joined.get(k)]
     return {"net_position_table": net, "period_balance_table": balance, "growth_curve": growth}
+
+
+# ---------- what a public warning needs from this pack (part 9, section 2.4) ----------
+
+WARNING_NEEDS_CORES = True              # item 5: both core indicators met
+FUNDED_BY_WARN = Fraction(6, 10)        # item 5: funded_by_share on every method
+
+
+def warning(view: View, days: int | None = None) -> dict:
+    """Lower bounds for section 2.4: depositors that pass the independent-payer standard and lost money (items 4
+    and 7), and the share of payouts funded by other depositors on every allocation method (item 5). Unnamed money
+    is not counted as other depositors' money, so the share is the low end."""
+    days = days or cluster_period(view)
+    pos = view.positions()
+    indep = set(view.independent_payers())
+    harmed = [u for u, x in pos.items() if x["depositor"] and x["net"] < 0 and u in indep]
+    drafts = reconstruct_rosca(view, days)["readings"][0]
+    bk = book_of(view, days)
+    done = view.positions(last_done(view, days)[1])
+    share = _paid_by_others(view, drafts, done, paid_depositors(done, bk), None).value
+    return {"harmed": len(harmed), "loss": sum(-pos[u]["net"] for u in harmed),
+            "checks": {"funded_by_every_method": share is not None and share[0] >= FUNDED_BY_WARN}}
