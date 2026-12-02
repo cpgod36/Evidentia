@@ -17,6 +17,7 @@ from evidentia.gate import Gate
 from evidentia.ledger import Identity, Ledger, SimClock, Submission, WriteRejected
 from evidentia.world import World
 
+from .bank import SYS as BANK
 from .support import T0, registry_for
 from .test_caps import AGENT, scope
 from .test_detect import S
@@ -240,3 +241,137 @@ def test_the_secrets_read_only_the_events_after_the_last_read():
     b.led.scan = lambda start=1, end=None, type_=None: starts.append((start, type_)) or scan(start, end, type_)
     g.secrets("case:1")
     assert (head + 1, None) in starts and (1, None) not in starts
+
+
+# ---------- the facts under the world, grown with the ledger ----------
+
+TIMES = ["2026-01-05T08:00:00.000000Z", "2026-01-05T09:00:00.000000Z", "2026-01-04T23:00:00.000000Z"]
+
+
+def reference(led, offset):
+    """2.P3 read from the start: originals in ledger order, each replaced by its latest correction, then a stable
+    sort by occurred_at and the key of the payload."""
+    by_id = {}
+    for e in led.scan(1, offset, ("PartyRegistered", "PartyRegisteredCorrected")):
+        p = e["payload"]
+        if e["type"].endswith("Corrected"):
+            t = by_id[p["corrects_id"]]
+            t.update(payload={k: v for k, v in p.items() if k not in ("corrects_id", "correction_reason")},
+                     occurred_at=e["occurred_at"], event=e["id"])
+        else:
+            by_id[e["id"]] = {"payload": p, "occurred_at": e["occurred_at"], "event": e["id"]}
+    key = lambda e: (e["occurred_at"], "|".join(str(e["payload"].get(k)) for k in sorted(e["payload"])))
+    return [(e["payload"], parse_time(e["occurred_at"]), e["event"]) for e in sorted(by_id.values(), key=key)]
+
+
+writes = st.lists(st.one_of(
+    st.tuples(st.just("new"), st.sampled_from("ZAMB"), st.sampled_from(TIMES)),
+    st.tuples(st.just("fix"), st.sampled_from("QXC"), st.sampled_from([*TIMES, None]))), min_size=1, max_size=14)
+
+
+@settings(max_examples=60, deadline=None)
+@given(writes, st.lists(st.integers(0, 30), max_size=4))
+def test_facts_grown_in_steps_are_the_facts_read_from_the_start(ops, cuts):
+    from evidentia.world import Facts
+    led = ledger()
+    led.clock.advance(seconds=86_400)                              # every time in TIMES is past
+    ids, n = [], 0
+    for kind, name, when in ops:
+        if kind == "new" or not ids:
+            n += 1
+            sub = Submission("PartyRegistered", {"party_id": f"party:{n}", "party_kind": "individual",
+                                                 "display_name": name, "phone_token": f"tok:{n}"}, when or TIMES[0],
+                             "observed")
+            ids.append((led.append([sub], SYS)[0]["id"], sub))
+        else:
+            orig, sub = ids[len(name) * 7 % len(ids)]
+            fix = Submission("PartyRegisteredCorrected", dict(sub.payload) | {
+                "display_name": name + str(n), "corrects_id": orig, "correction_reason": "typo"},
+                when or sub.occurred_at, "observed")
+            led.append([fix], SYS)
+            n += 1
+        led.clock.advance(seconds=1)
+    head = led.head()["ledger_offset"]
+    grown = Facts()
+    for c in sorted({min(c, head) for c in cuts}) + [head]:
+        grown.extend(led, c)
+        assert list(grown.each("PartyRegistered")) == reference(led, c) == list(Facts().extend(led, c).each(
+            "PartyRegistered"))
+
+
+def test_same_time_reads_in_key_order_not_arrival_order():
+    from evidentia.world import Facts
+    led = ledger()
+    for i, name in enumerate("ZA"):
+        led.append([Submission("PartyRegistered", {"party_id": f"party:{i}", "party_kind": "individual",
+                                                   "display_name": name, "phone_token": "tok"}, T0, "observed")], SYS)
+    assert [p["display_name"] for p, _, _ in Facts().extend(led, 2).each("PartyRegistered")] == ["A", "Z"]
+
+
+def test_facts_only_grow_and_one_behind_is_read_apart():
+    from evidentia.world import Facts, facts_at
+    b, _ = world()
+    led = b.led
+    head = led.head()["ledger_offset"]
+    shared = facts_at(led, head)
+    with pytest.raises(ValueError):
+        shared.extend(led, head - 1)
+    behind = facts_at(led, head - 40)
+    assert behind is not shared and behind.upto == head - 40 and shared.upto == head
+    assert facts_at(led, head) is shared
+    assert list(behind.each("TransferInitiated")) == list(Facts().extend(led, head - 40).each("TransferInitiated"))
+
+
+def test_the_world_built_from_grown_facts_is_the_world_read_from_the_start():
+    b, _ = world()
+    led = b.led
+    ends = [r[0] for r in led.db.execute("SELECT MAX(ledger_offset) FROM events GROUP BY recorded_at ORDER BY 1")]
+
+    def dump(w):
+        return [(k, sorted(v) if isinstance(v, set) else
+                 [(a, sorted(x) if isinstance(x, set) else x) for a, x in v.items()] if isinstance(v, dict) else v)
+                for k, v in sorted(vars(w).items())]
+
+    for off in ends[::3] + [ends[-1]]:
+        assert dump(World.at(led, off)) == dump(World(led, off))
+
+
+def test_a_correction_changes_the_world_after_it_and_not_before():
+    b, _ = world()
+    led = b.led
+    before = led.head()["ledger_offset"]
+    orig = next(e for e in led.scan(1, None, "PartyRegistered") if e["payload"]["display_name"] == "Nguyễn Văn An")
+    fix = Submission("PartyRegisteredCorrected", dict(orig["payload"]) | {
+        "display_name": "Nguyễn Văn Ân", "corrects_id": orig["id"], "correction_reason": "typo"},
+        orig["occurred_at"], "observed")
+    led.append([fix], BANK)                                        # only the source system corrects (1.W3)
+    pid = orig["payload"]["party_id"]
+    assert World.at(led).parties[pid]["display_name"] == "Nguyễn Văn Ân"
+    assert World.at(led, before).parties[pid]["display_name"] == "Nguyễn Văn An"
+    assert World(led, before).parties[pid]["display_name"] == "Nguyễn Văn An"
+
+
+def test_facts_keep_one_string_per_value():
+    from evidentia.world import Facts
+    b, _ = world()
+    f = Facts().extend(b.led, b.led.head()["ledger_offset"])
+    ps = [p for p, _, _ in f.each("PostingRecorded")]
+    assert len(ps) > 2
+    assert all(next(iter(p)) is next(iter(ps[0])) for p in ps)                   # the field names
+    assert len({id(p["currency"]) for p in ps}) == 1                             # and repeated values
+
+
+def test_the_world_reads_facts_only_at_its_own_offset_and_shares_them():
+    from evidentia import world as wmod
+    b, _ = world()
+    led = b.led
+    head = led.head()["ledger_offset"]
+    ahead = wmod.Facts().extend(led, head)
+    early = led.db.execute("SELECT MAX(o) FROM (SELECT MAX(ledger_offset) o FROM events GROUP BY recorded_at)"
+                           " WHERE o <= ?", (head - 40,)).fetchone()[0]           # a batch end (2.P2)
+    assert World(led, early, facts=ahead).transfers == World(led, early).transfers != World(led, head).transfers
+    World.at(led, head)
+    assert wmod._facts[led].upto == head                             # World.at grew the shared facts
+    b.pay("acc:p1", "acc:boss", S)
+    World.at(led)
+    assert wmod._facts[led].upto == led.head()["ledger_offset"]
