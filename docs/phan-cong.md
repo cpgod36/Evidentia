@@ -147,7 +147,7 @@ Phần so khớp với lõi viết sau, khi lõi đã có công cụ và claim (
 
 ### L5. Đợt 2: sau khi Cao có cổng ra (phần 8)
 
-- Bốn model giả cho nghiệm thu lớp A: luôn im, ngẫu nhiên đúng lược đồ, đối kháng, ghi lại.
+- Bốn model giả của lớp C (luôn im, ngẫu nhiên đúng lược đồ, đối kháng, ghi lại) do Cao giữ trong lõi, ở `src/evidentia/fakes.py` (Cao quyết 03/12). Runtime tác tử cần chúng cho test. Trình chạy nghiệm thu của Long gọi chúng qua runtime, không viết lại.
 - Trình chạy nghiệm thu và báo cáo do chương trình sinh (10.N8).
 - So khớp claim của lõi với cài đặt thứ hai (10.N1).
 
