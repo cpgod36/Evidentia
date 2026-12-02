@@ -61,6 +61,7 @@ Vào `under_review` cần `assignees` và `draw_proof`. Nhóm đủ điều ki�
 - **Kết luận gắn với bản hồ sơ.** `DispositionRecorded` chỉ có hiệu lực nếu ghi **sau** `DossierSubmitted` mới nhất của vụ. Hồ sơ mới làm chữ ký cũ mất hiệu lực.
 - **Đủ chữ ký**: số người khác nhau cùng `outcome` ≥ `approvals_required`. Người thứ hai được rút khi bảng "khi nào cần người thứ hai" đòi (phần 7).
 - **Bất đồng**: hai người khác `outcome` thì rút người thứ ba (U6). Người thứ ba phải chọn **một trong hai** kết luận đã có. Không có người thứ tư.
+- **Thiếu người ký hành động**: hành động đang chờ mà người trên vụ không đủ để quyết (phần 9, 9.A8) thì cũng rút thêm người bằng U6, kể cả khi vụ đã có kết luận. Không có điều này, một hành động cần hai người được đề xuất sau kết luận không có ai ký, và vụ không đóng được (4.Q14).
 - Hết N vòng: giao diện và tầng ghi đều không nhận `more_requested`; người duyệt phải kết luận.
 
 ### 2.3 Điều kiện đóng (U5)
@@ -246,6 +247,7 @@ Hai vòng lặp còn lại đều có nguồn ngoài AI: M1 cần một cớ m�
 | **4.Q11** | Một cụm tối đa một vụ mở và một vụ niêm phong | Hai vụ mở trên một cụm cho hai kết luận trái nhau, và đếm trần hai lần |
 | **4.Q12** | Ngân sách phản biện tách riêng; hết thì nộp `not_run` | Chung ngân sách thì agent điều tra tiêu hết để khỏi bị phản biện |
 | **4.Q13** | Không có nhánh hủy vụ mở nhầm | Mọi vụ `open` đều kết thúc bằng người; thêm nhánh hủy là thêm cách dừng điều tra không ai ký |
+| **4.Q14** | U6 chạy cả khi vụ đã có kết luận (duyệt 02/12) | Hành động cần hai người được đề xuất sau kết luận không có người thứ hai ký, vụ kẹt không đóng được |
 
 ## 11. Test phải đạt
 

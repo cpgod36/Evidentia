@@ -16,6 +16,9 @@ from pathlib import Path
 
 import yaml
 
+from . import actions as act
+from .actions import POLICY as ACT_POLICY
+from .actions import Action
 from .canon import parse_time
 
 MACHINE_PATH = Path(__file__).resolve().parents[2] / "docs" / "dac-ta" / "may-trang-thai.yaml"
@@ -232,28 +235,6 @@ GOVERNED = frozenset().union(*ACCEPTS.values(), ANY_OPEN, ACTION_GROUP, MACHINE_
 SEALED_KIND = {"random_sample": "sample", "victim_report": "weak", "human_request": "weak", "alert": "deferred"}
 
 
-@dataclass
-class Action:
-    kind: str
-    required: int
-    approvals: set[str] = field(default_factory=set)
-    rejections: set[str] = field(default_factory=set)
-    executed: str | None = None          # done | failed
-    revoked: bool = False
-    filed: bool = False
-    dossier: tuple[str, int] | None = None
-
-    def settled(self, latest: tuple[str, int] | None) -> bool:
-        """Effective, revoked, rejected, superseded or filed (part 9 section 4.1). Part 9 owns the full rules."""
-        sar = self.kind == "suspicious_activity_report"
-        if self.revoked or self.filed or self.executed == "done":
-            return True
-        if len(self.rejections) >= (2 if sar else self.required):          # 7.Q2: two people to reject a report
-            return True
-        superseded = latest is not None and self.dossier != latest and len(self.approvals) < self.required
-        return superseded and self.executed is None
-
-
 @dataclass(frozen=True)
 class Sig:
     outcome: str
@@ -277,10 +258,15 @@ class CaseLife:
     granted: dict = field(default_factory=lambda: {"tool_calls": 0, "tokens": 0, "duration_us": 0})
     assignees: set[str] = field(default_factory=set)
     dossier: tuple[str, int] | None = None
-    reviewed: set[str] = field(default_factory=set)
+    reviewed: dict[str, list[str]] = field(default_factory=dict)      # person -> reason_codes on the latest dossier
     signatures: dict[str, Sig] = field(default_factory=dict)          # person -> signature on the latest dossier
     actions: dict[str, Action] = field(default_factory=dict)
     drafts: set[str] = field(default_factory=set)
+    dossier_ids: dict[str, tuple[str, int]] = field(default_factory=dict)       # event id -> (dossier, version)
+    accessed: set[tuple[str, str, tuple[str, int]]] = field(default_factory=set)  # (person, purpose, dossier)
+    verdicts: tuple[str, str] | None = None                           # (c1, agent) top kinds of the latest dossier
+    first_sar_at: int | None = None                                   # 9.R1
+    now: int = 0                                                      # the time of the last event folded
     monitor_used_us: int = 0
     monitor_until: int | None = None
     history: list[dict] = field(default_factory=list)     # one row per CaseStatusChanged
@@ -293,8 +279,35 @@ class CaseLife:
     def read_mode(self) -> str:
         return self.counters["read_mode"]
 
-    def settled(self) -> bool:
-        return all(a.settled(self.dossier) for a in self.actions.values())
+    def action_state(self, action_id: str, now: int | None = None) -> str:
+        a = self.actions[action_id]
+        later = any(b.kind == a.kind and b.target == a.target and b.seq > a.seq
+                    for b in self.actions.values())
+        return a.state(self.now if now is None else now, self.dossier, act.reject_need(a.kind, self.verdicts),
+                       act.revoke_need(a.kind), replaced=later)
+
+    def states(self, now: int | None = None) -> dict[str, str]:
+        return {aid: self.action_state(aid, now) for aid in self.actions}
+
+    def settled(self, now: int | None = None) -> bool:
+        """Section 4.1, condition 2: no action pending, approved and not carried out, or failed."""
+        return all(s in act.SETTLED for s in self.states(now).values())
+
+    def closable(self, outcome: str, now: int | None = None) -> bool:
+        """Section 4.1: every action settled; a report outcome has a filed report; a cleared case has nothing in force."""
+        states = self.states(now)
+        if not all(s in act.SETTLED for s in states.values()):
+            return False
+        if outcome == "suspicious_report":
+            return act.FILED in states.values()
+        if outcome == "not_suspicious":
+            return act.EFFECTIVE not in states.values()
+        return True
+
+    def fence(self, now: int | None = None) -> bool:
+        """9.R4: a report drafted and neither filed nor rejected holds the actions of section 2.6."""
+        return any(self.actions[a].kind == act.SAR and s in (act.PENDING, act.APPROVED)
+                   for a, s in self.states(now).items())
 
     def disposition(self) -> tuple[str, list[str]] | None:
         """The outcome with enough distinct signatures on the latest dossier, and who signed it."""
@@ -338,10 +351,18 @@ class CaseLife:
         if check:
             self._accepts(etype, p)
             self._rules(etype, p, at_us)
+        self.now = max(self.now, at_us)
         if etype == "DossierSubmitted":
             self.dossier = (p["dossier_id"], p["version"])
+            if p.get("_id"):
+                self.dossier_ids[p["_id"]] = self.dossier
             self.drafts = set(p.get("draft_action_ids") or [])
-            self.reviewed, self.signatures = set(), {}                    # 4.Q2: a new dossier voids old signatures
+            self.verdicts = (p["c1_verdict"]["top"]["hypothesis_kind"], p["agent_verdict"]["top"]["hypothesis_kind"])
+            self.reviewed, self.signatures = {}, {}                    # 4.Q2: a new dossier voids old signatures
+        elif etype == "RecordAccessed":
+            for ref in p.get("refs") or []:
+                if ref in self.dossier_ids:
+                    self.accessed.add((p["reader"], p["purpose"], self.dossier_ids[ref]))
         elif etype == "CaseBudgetGranted":
             d = p["budget_delta"]
             self.granted = {"tool_calls": self.granted["tool_calls"] + d["tool_calls"],
@@ -349,28 +370,34 @@ class CaseLife:
                             "duration_us": self.granted["duration_us"] + max(0, parse_time(d["deadline"]) - at_us)}
         elif etype == "DossierReviewed":
             if (p["dossier_id"], p["version"]) == self.dossier:
-                self.reviewed.add(p["_actor"])
+                self.reviewed[p["_actor"]] = list(p.get("reason_codes") or [])
         elif etype == "DispositionRecorded":
             until = parse_time(p["monitor_until"]) if p.get("monitor_until") else None
             self.signatures[p["decided_by"]] = Sig(p["outcome"], int(p["approvals_required"]), until, p["disposition_id"])
         elif etype == "ActionRequested":
-            self.actions[p["action_id"]] = Action(p["action_kind"], int(p["approvals_required"]),
-                                                  dossier=self._dossier_of(p["dossier_id"]))
+            self.actions[p["action_id"]] = Action(
+                p["action_kind"], p["target_ref"], int(p["approvals_required"]), p["produced_by"],
+                p["_actor"] if p["produced_by"] == "human" else None, self._dossier_of(p["dossier_id"]), at_us,
+                seq=len(self.actions))
+            if p["action_kind"] == act.SAR and self.first_sar_at is None:
+                self.first_sar_at = at_us
         elif etype in ACTION_GROUP and p.get("action_id") in self.actions:
             a = self.actions[p["action_id"]]
             if etype == "ActionApproved":
                 a.approvals.add(p["approved_by"])
+                a.escalated = a.escalated or p.get("escalation") is not None
             elif etype == "ActionRejected":
                 a.rejections.add(p["rejected_by"])
             elif etype == "ActionExecuted":
                 a.executed = p["result"]
+                a.expires_at = parse_time(p["expires_at"]) if p.get("expires_at") else None
             elif etype == "ActionRevoked":
-                a.revoked = True
+                a.revokers.add(p["revoked_by"])
             elif etype == "ReportFiled":
                 a.filed = True
         return None
 
-    def _dossier_of(self, dossier_id: str) -> tuple[str, int] | None:
+    def _dossier_of(self, dossier_id: str) -> tuple[str, int]:
         return self.dossier if self.dossier and self.dossier[0] == dossier_id else (dossier_id, -1)
 
     def _accepts(self, etype: str, p: dict) -> None:
@@ -419,11 +446,114 @@ class CaseLife:
                     raise LifeError("W12", "monitoring a case adds up to at most policy.monitor_total (4.Q10)")
         if etype == "ActionRequested" and self.dossier is None:
             raise LifeError("W12", "an action needs a dossier")
+        if etype == "DossierReviewed" and (p["_actor"], "review", (p["dossier_id"], p["version"])) not in self.accessed:
+            raise LifeError("W11", "DossierReviewed needs the reader's RecordAccessed{review} on that version (9.D1)")
+        if (etype == "DispositionRecorded" and self.verdicts and act.differs(p["outcome"], self.verdicts)
+                and not self.reviewed.get(p["decided_by"])):
+            raise LifeError("W11", "a disposition against a verdict needs reason_codes in the review (9.D4)")
+        if etype == "DispositionRecorded" and p["outcome"] == "monitor" and not self.settled(at_us):
+            raise LifeError("W12", "monitoring needs every action of the case decided first (9.Q6)")
+        if etype == "ActionRequested":
+            self._request_rules(p, at_us)
+        elif etype in ACTION_GROUP:
+            self._action_rules(etype, p, at_us)
+
+    def contradiction(self, items: list[tuple[str, dict]]) -> str | None:
+        """9.D3: one person's batch that says two things. `items` are that person's dispositions and votes in the
+        batch, already folded into this case."""
+        outcomes = {p["outcome"] for t, p in items if t == "DispositionRecorded"}
+        sars = {a for a, x in self.actions.items() if x.kind == act.SAR}
+        approved = {p["action_id"] for t, p in items if t == "ActionApproved"} & sars
+        rejected = {p["action_id"] for t, p in items if t == "ActionRejected"} & sars
+        if "not_suspicious" in outcomes and approved:
+            return "not_suspicious with an approval of the report"
+        states = self.states()
+        others = [a for a in sars - rejected if states[a] in (act.PENDING, act.APPROVED, act.FILED)]
+        if "suspicious_report" in outcomes and rejected and not others:
+            return "suspicious_report with the rejection of the only report"
+        return None
+
+    def _request_rules(self, p: dict, at_us: int) -> None:
+        kind, need = p["action_kind"], int(p["approvals_required"])
+        if need < ACT_POLICY.approvals(kind):
+            raise LifeError("W11", f"{kind} needs at least {ACT_POLICY.approvals(kind)} approvals (part 7 section 6)")
+        if p["produced_by"] == "human" and p["_actor"] not in self.assignees:
+            raise LifeError("W11", "a person proposes an action only on a case they are assigned to (9.A4)")
+        if p["action_id"] in self.actions:
+            raise LifeError("W12", "this action already exists")
+        states = self.states(at_us)
+        for aid, a in self.actions.items():
+            if a.kind == kind and a.target == p["target_ref"] and states[aid] in act.LIVE:
+                raise LifeError("W12", f"{kind} on this target is already {states[aid]} as {aid} (9.A6)")
+        if kind == act.SAR and act.FILED in {states[a] for a in states if self.actions[a].kind == act.SAR}:
+            raise LifeError("W12", "a report was filed: a new dossier carries report_followup instead (9.A6)")
+
+    def _action_rules(self, etype: str, p: dict, at_us: int) -> None:
+        aid = p["action_id"]
+        if aid not in self.actions:
+            raise LifeError("W12", f"no action {aid} on this case")
+        a, state = self.actions[aid], self.action_state(aid, at_us)
+        if etype in ("ActionApproved", "ActionRejected"):
+            who = p["approved_by" if etype == "ActionApproved" else "rejected_by"]
+            if who != p["_actor"]:
+                raise LifeError("W11", "a person signs only for themselves")
+            ok = state == act.PENDING or (etype == "ActionRejected" and state == act.FAILED)
+            if not ok:
+                raise LifeError("W12", f"the action is {state}; nothing to sign (9.A7, 9.A9)")
+            if who not in self.assignees:
+                raise LifeError("W11", "only a person assigned to the case signs its actions (9.A8)")
+            if who == a.proposer:
+                raise LifeError("W11", "the person who proposed an action does not sign it (9.A4)")
+            if who in (a.rejections if state == act.FAILED else a.signers):
+                raise LifeError("W12", "this person already signed the action (9.A8)")
+            if not any((who, purpose, a.dossier) in self.accessed for purpose in ("review", "approve_action")):
+                raise LifeError("W11", "the signer has no RecordAccessed on the dossier that holds the action (9.A8)")
+            if p.get("escalation") is not None:
+                if a.kind not in (act.WARNING, act.RESTRICTION) or not self.fence(at_us):
+                    raise LifeError("W11", "escalation is for a warning or a restriction while a report is drafted")
+                if self.first_sar_at is None or at_us < self.first_sar_at + ACT_POLICY.fence_hours * act.HOUR_US:
+                    raise LifeError("W11", "escalation starts 48 hours after the first report of the case (9.R1)")
+            elif etype == "ActionApproved" and a.kind == act.WARNING and self.fence(at_us):
+                raise LifeError("W11", "a warning is approved while a report is drafted only by escalation (9.R2)")
+        elif etype == "ActionExecuted":
+            if a.kind == act.SAR:
+                raise LifeError("W11", "a report has no ActionExecuted: ReportFiled is its execution (9.A12)")
+            if a.kind in act.NOT_SENT:
+                raise LifeError("W11", f"{a.kind} is outside the demo core: the gate does not send it")
+            if state != act.APPROVED:
+                raise LifeError("W12", f"the action is {state}, not approved")
+            if a.kind in act.HELD and self.fence(at_us) and not (a.kind == act.WARNING and a.escalated):
+                raise LifeError("W12", f"{a.kind} is held while a report is drafted (9.R)")
+            longest = ACT_POLICY.expiry_max_us(a.kind)
+            if p["result"] == "done" and longest is not None:
+                ends = parse_time(p["expires_at"]) if p.get("expires_at") else None
+                if ends is None or not parse_time(p["executed_at"]) < ends <= parse_time(p["executed_at"]) + longest:
+                    raise LifeError("W11", f"{a.kind} ends within {longest // act.DAY_US} days of execution")
+        elif etype == "ActionRevoked":
+            if p["revoked_by"] != p["_actor"]:
+                raise LifeError("W11", "a person revokes only for themselves")
+            if state != act.EFFECTIVE:
+                raise LifeError("W12", f"the action is {state}; only an action in force is revoked")
+            if p["revoked_by"] not in self.assignees:
+                raise LifeError("W11", "only a person assigned to the case revokes its actions")
+            if p["revoked_by"] in a.revokers:
+                raise LifeError("W12", "this person already revoked the action")
+        elif etype == "ReportFiled":
+            if a.kind != act.SAR:
+                raise LifeError("W11", "ReportFiled files a suspicious_activity_report")
+            if state != act.APPROVED:
+                raise LifeError("W12", f"the report is {state}; it is filed once it has its approvals (9.A12)")
+            if p["case_id"] != self.case_id:
+                raise LifeError("W11", "the report belongs to the case of its action")
 
     def _move(self, step: Step | None, p: dict, at_us: int, offset: int, check: bool) -> None:
         if check and step is not None:
-            if not MACHINE.holds(step, self.counters, self.settled()):
+            if not MACHINE.holds(step, self.counters, self.settled(at_us)):
                 raise LifeError("W12", f"the guard of {step.id} does not hold")
+            if step.id == "U5":
+                d = self.disposition()
+                if d is None or not self.closable(d[0], at_us):
+                    raise LifeError("W12", "the outcome is not honoured: a filed report, or nothing in force (9 §4.1)")
             if step.id == "Z2" and p.get("read_mode") != "open":
                 raise LifeError("W11", "read_mode is required when sealed_scoring -> investigating")
             if step.id in ("S1", "S2", "S3", "U6") and (not p.get("assignees") or not p.get("draw_proof")):
@@ -470,8 +600,8 @@ def fold(case_id: str, events: list[dict]) -> CaseLife | None:
             life = open_life(p, parse_time(e["occurred_at"]))
             life.opened_offset = e["ledger_offset"]
         elif life is not None:
-            life.apply(e["type"], {**p, "_actor": e.get("actor", "")}, parse_time(e["occurred_at"]), e["ledger_offset"],
-                       check=False)
+            life.apply(e["type"], {**p, "_actor": e.get("actor", ""), "_id": e.get("id")}, parse_time(e["occurred_at"]),
+                       e["ledger_offset"], check=False)
     return life
 
 

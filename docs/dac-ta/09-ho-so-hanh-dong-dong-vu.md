@@ -96,7 +96,7 @@ nháp → chờ → đã duyệt → đang thi hành → hiệu lực → hết 
 | Luật | Nội dung |
 | --- | --- |
 | **9.A7** | Phiếu thuận và phiếu bác đếm riêng, theo người khác nhau. Đủ `approvals_required` phiếu thuận: duyệt. Đủ số phiếu bác (mục 2.5): bác. Một thuận một bác mà chưa bên nào đủ: rút người thứ ba, không có người thứ tư |
-| **9.A8** | Ký duyệt hay bác chỉ nhận khi người ký là người được giao, đã có `RecordAccessed` trên **bản hồ sơ chứa hành động**, và chưa ký hành động đó |
+| **9.A8** | Ký duyệt hay bác chỉ nhận khi người ký là người được giao, đã có `RecordAccessed` trên **bản hồ sơ chứa hành động**, và chưa ký hành động đó. Người trên vụ không đủ để quyết thì tầng điều phối rút thêm người (U6, phần 4), kể cả khi vụ đã có kết luận |
 | **9.A9** | Phiếu cho bản cũ chưa đủ số thì hết hiệu lực khi có bản mới. Hành động đã đủ phiếu thì giữ, và phải qua 9.A10 |
 | **9.A10** | Ngay trước khi thi hành, lõi tính lại mọi claim của `justification`. Đúng: thi hành. **Sai**: không thi hành, về chờ, cần duyệt lại. **Không đánh giá được**: nếu `cause_ref` là giao dịch do chính thành viên cụm khởi tạo thì vẫn thi hành kèm cờ; nguyên nhân khác thì như "sai" |
 | **9.A11** | Thi hành là lặp được an toàn: `release_id` là khóa chống trùng ở hệ thống nhận. Lỗi thì thử lại tối đa `policy.exec_retry` (5) lần; hết thì `ActionExecuted{failed}`, và hành động cần người bác hoặc đề xuất mới |

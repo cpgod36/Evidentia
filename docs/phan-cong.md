@@ -176,8 +176,11 @@ Chi tiết giao diện nối sẽ ghi vào đây khi Cao xong phần 8.
 | 4. Vòng đời vụ, tầng điều phối | Cao | Xong, đã ở `main` (#4) |
 | 5. Hàm quyết định | Cao | Xong, đã ở `main` (#6) |
 | 6. Tầng phát hiện, gói Ponzi, hàng đợi, `score_typology`, hai kết luận | Cao | Xong, đã ở `main` (#8, #10–#12, #14–#18); trần dân số để sang phần 7 |
-| 7. Niêm phong, trần dân số, rút người | Cao | Đang làm |
-| 8, 9, 12 | Cao | Chưa bắt đầu |
+| 7. Niêm phong, trần dân số, rút người | Cao | Xong, đã ở `main` (#20–#25) |
+| 8. Cổng ra | Cao | Xong, đã ở `main` (#26, #31, #34–#36, #39–#41); còn gọi Gemini thật, câu nhắc model trong, thử lại khi 429 |
+| Cỡ sổ phần 10 (ghi theo nhóm, `World` tăng dần) | Cao | Xong, đã ở `main` (#42, #43) |
+| 9. Hồ sơ, hành động, duyệt, đóng vụ | Cao | Đang làm: 9a ký, bác, thu hồi, rào báo cáo, đóng vụ |
+| 12. Giao diện và API | Cao | Đặc tả chờ duyệt |
 | L1. Đo máy | Long | Xong, đã ở `main` (#9) |
-| L2. Bộ sinh | Long | Nền và dân số đã ở `main` (#13); còn kịch bản |
+| L2. Bộ sinh | Long | Nền, dân số đủ 10.000 khách và shop đã ở `main` (#13, #27, #28, #30, #33, #38); còn `profile` (10.S9) và kịch bản |
 | L3, L4 | Long | Chưa bắt đầu |

@@ -155,16 +155,11 @@ def test_T3_alert_investigation_challenge_review_report_close():
     u = min(L.life.assignees)
     L.decide(u, "suspicious_report")
     assert L.tick() == ["U4"]                                         # signed, but the report is not filed yet
-    d, _v = L.life.dossier
-    L.put("ActionRequested", {"action_id": "act:1", "case_id": L.case, "dossier_id": d, "action_kind": "suspicious_activity_report",
-                              "target_ref": "acc:boss", "justification": [], "approvals_required": "1",
-                              "produced_by": "human"}, human("u:9"))
+    L.request("act:1", "suspicious_activity_report", produced_by="rule_fallback", who="core")
     assert L.tick() == []                                             # an action is pending: no closing
-    other = "u:2" if u == "u:1" else "u:1"
-    L.put("ActionApproved", {"action_id": "act:1", "approved_by": other}, human(other))
+    L.sign(u, "act:1")
     assert L.tick() == []
-    L.put("ReportFiled", {"report_id": "rep:1", "case_id": L.case, "action_id": "act:1", "report_type": "str",
-                          "reference_no": "n1"}, human(other))
+    L.file(u, "act:1")
     assert L.tick() == ["U5"]
     assert L.history() == ["O1", "I1", "C1", "S1", "U4", "U5"]
     moves = [e for e in L.b.led.case_events(L.case) if e["type"] == "CaseStatusChanged"]
@@ -472,25 +467,19 @@ def test_two_changes_within_a_day_bring_the_case_back_once():
 def test_T19_an_approved_report_can_still_be_filed_while_the_case_investigates_again():
     L = Life()
     L.to_review()
-    d, _v = L.life.dossier
-    L.put("ActionRequested", {"action_id": "act:1", "case_id": L.case, "dossier_id": d, "action_kind": "suspicious_activity_report",
-                              "target_ref": "acc:boss", "justification": [], "approvals_required": "1",
-                              "produced_by": "human"}, human("u:9"))
-    L.put("ActionApproved", {"action_id": "act:1", "approved_by": "u:8"}, human("u:8"))
+    u = min(L.life.assignees)
+    L.request("act:1", "suspicious_activity_report", produced_by="rule_fallback", who="core")
+    L.sign(u, "act:1")
     L.revalidated()
     L.tick()
     assert L.status == "investigating"
-    L.put("ReportFiled", {"report_id": "rep:1", "case_id": L.case, "action_id": "act:1", "report_type": "str",
-                          "reference_no": "n1"}, human("u:8"))
+    L.file(u, "act:1")
 
 
 def test_T21_no_closing_while_an_account_restriction_is_undecided():
     L = Life()
     L.to_review()
-    d, _v = L.life.dossier
-    L.put("ActionRequested", {"action_id": "act:r", "case_id": L.case, "dossier_id": d, "action_kind": "account_restriction",
-                              "target_ref": "acc:boss", "justification": [], "approvals_required": "1",
-                              "produced_by": "human"}, human("u:9"))
+    L.request("act:r", "account_restriction", produced_by="rule_fallback", who="core")
     u = min(L.life.assignees)
     L.decide(u, "not_suspicious")
     assert L.tick() == ["U4"]
@@ -498,7 +487,7 @@ def test_T21_no_closing_while_an_account_restriction_is_undecided():
         "case_id": L.case, "close_reason": "disposition", "disposition_id": f"disp:{L.n}", "closed_by": "coordinator",
         "sealed": True, "key_ref": f"key:{L.case}", "retention_until": L.now(365)}, L.now(), "observed")], COORD,
         {L.case: L.b.led.case_head(L.case)})
-    L.put("ActionRejected", {"action_id": "act:r", "rejected_by": "u:7", "reason": "no"}, human("u:7"))
+    L.sign(u, "act:r", yes=False)
     assert L.tick() == ["U5"]
 
 
@@ -713,22 +702,20 @@ def test_demo_core_refuses_data_revision_and_inbound_trace():
 
 # ---------- holes found by mutation ----------
 
-def request(L, action_id, kind, need="1"):
-    d, _v = L.life.dossier
-    L.put("ActionRequested", {"action_id": action_id, "case_id": L.case, "dossier_id": d, "action_kind": kind,
-                              "target_ref": "acc:boss", "justification": [], "approvals_required": need,
-                              "produced_by": "human"}, human("u:9"))
+def request(L, action_id, kind, need=None):
+    L.request(action_id, kind, need, who="core", produced_by="rule_fallback")
 
 
 def test_a_report_is_rejected_only_by_two_people():
     L = Life()
     L.to_review()
     request(L, "act:s", "suspicious_activity_report")
-    L.decide(min(L.life.assignees), "not_suspicious")
-    assert L.tick() == ["U4"]
-    L.put("ActionRejected", {"action_id": "act:s", "rejected_by": "u:7", "reason": "no"}, human("u:7"))
+    a = min(L.life.assignees)
+    L.decide(a, "not_suspicious")
+    L.sign(a, "act:s", yes=False)
+    assert L.tick() == ["U6", "U4"]                                   # one rejection of two: a second person
     assert L.tick() == []
-    L.put("ActionRejected", {"action_id": "act:s", "rejected_by": "u:8", "reason": "no"}, human("u:8"))
+    L.sign(min(L.life.assignees - {a}), "act:s", yes=False)
     assert L.tick() == ["U5"]
 
 
@@ -792,12 +779,17 @@ def test_cleared_case_does_not_close_while_an_action_is_in_force():
     L = Life()
     L.to_review()
     request(L, "act:w", "user_warning")
-    L.put("ActionApproved", {"action_id": "act:w", "approved_by": "u:8"}, human("u:8"))
-    L.put("ActionExecuted", {"action_id": "act:w", "executed_at": L.now(), "result": "done", "release_ref": "rel:1"}, SYS)
-    L.decide(min(L.life.assignees), "not_suspicious")
+    assert L.tick() == ["U6"]
+    a, b = sorted(L.life.assignees)
+    L.sign(a, "act:w")
+    L.sign(b, "act:w")
+    L.execute("act:w")
+    L.decide(a, "not_suspicious")
     assert L.tick() == ["U4"]
     assert L.tick() == []
-    L.put("ActionRevoked", {"action_id": "act:w", "revoked_by": "u:8", "reason_code": "cleared"}, human("u:8"))
+    L.revoke(a, "act:w")
+    assert L.tick() == []                                             # the claims still hold: two people (9.Q11)
+    L.revoke(b, "act:w")
     assert L.tick() == ["U5"]
     closed = L.b.led.scan(type_="CaseClosed")[-1]["payload"]
     assert closed["sealed"] is True and closed["retention_until"] == L.now(365)
@@ -873,8 +865,9 @@ def test_W11_close_reason_follows_the_state_the_case_closes_from():
 def test_an_action_short_of_approvals_lapses_with_a_new_dossier():
     L = Life()
     L.to_review()
-    request(L, "act:w", "user_warning", need="2")
-    L.put("ActionApproved", {"action_id": "act:w", "approved_by": "u:8"}, human("u:8"))
+    request(L, "act:w", "user_warning")
+    assert L.tick() == ["U6"]
+    L.sign(min(L.life.assignees), "act:w")
     L.revalidated()
     assert L.tick() == ["U2"]
     L.to_review()

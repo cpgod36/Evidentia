@@ -30,6 +30,7 @@ from .lifecycle import GOVERNED, CaseLife, LifeError, fold, open_life
 from .validate import SchemaError, check_value
 
 BATCH_MAX = 200
+SAYS = frozenset({"DispositionRecorded", "ActionApproved", "ActionRejected"})       # 9.D3
 CLOCK_SKEW_US = 5_000_000
 K_SOURCES, K_SOURCES_LOOSER = 5, 10   # policy.k_sources; moves to the policy set in part 5
 AGENT_OWN_EVENTS = {"AgentStepRecorded", "ActionRequested", "CaseOpened", "CaseScopeChanged"}
@@ -784,6 +785,17 @@ class Ledger:
                         life.apply(name, {**s.payload, "_actor": p["who"].id}, at, 0)
                 except LifeError as e:
                     raise WriteRejected(e.code, e.detail, i) from None
+        said: dict[tuple[str, str], list[tuple[int, str, dict]]] = {}
+        for i in new:
+            p = prepared[i]
+            if p["who"].kind == "human" and p["spec"].name in SAYS and not p["is_corr"]:
+                for c in sorted(p["cases"]):
+                    said.setdefault((c, p["who"].id), []).append((i, p["spec"].name, p["sub"].payload))
+        for (c, _who), items in sorted(said.items()):
+            life = lives.get(c)
+            bad = life.contradiction([(t, pl) for _, t, pl in items]) if life is not None else None
+            if bad:
+                raise WriteRejected("W11", f"{bad} in one batch (9.D3)", items[0][0])
 
     def _check_new_case(self, p: dict, lives: dict, prepared: list[dict]) -> None:
         """4.Q11: one unclosed open case and one unclosed sealed case per cluster; LINKED_CASE goes one step."""

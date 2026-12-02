@@ -27,7 +27,8 @@ class Life:
     def __init__(self, pool=("u:1", "u:2", "u:3", "u:4"), read_mode="open", trigger="alert", cluster="ent:S",
                  case_id="case:1", priority="1", policy=None, bank=None):
         self.b = bank or Bank()
-        self.b.led.registry["action_kind"] = {"suspicious_activity_report", "account_restriction", "user_warning"}
+        self.b.led.registry["action_kind"] = {"suspicious_activity_report", "account_restriction", "user_warning",
+                                              "contact_customer", "reverification", "trace_request"}
         if bank is None:
             self.b.people("boss")
             record_cluster(self.b, ["boss"], cid=cluster)
@@ -36,6 +37,7 @@ class Life:
         self.co = Coordinator(self.b.led, pool=list(pool), policy=policy or LifePolicy(), dossier_maker=self.maker)
         self.root = self.b.led.scan(1, 1)[0]["id"]
         self.made: list[str] = []
+        self.verdicts: tuple[str, str] | None = None
         self.open(case_id, read_mode, trigger, cluster, priority)
 
     # ---------- writing ----------
@@ -100,9 +102,13 @@ class Life:
         return self.step(tool="submit_dossier", override_ids=json.dumps(sorted(overrides)))
 
     def dossier_payload(self, version, challenge_status="run", produced_by="agent", fallback_reason=None, drafts=()):
-        return {"dossier_id": f"dos:{self.case}", "case_id": self.case, "version": version, "top_hypothesis": self.hyps()[-1],
-                "validator_report": self.last_step(), "draft_action_ids": list(drafts), "challenge_status": challenge_status,
-                "produced_by": produced_by, "fallback_reason": fallback_reason}
+        p = {"dossier_id": f"dos:{self.case}", "case_id": self.case, "version": version, "top_hypothesis": self.hyps()[-1],
+             "validator_report": self.last_step(), "draft_action_ids": list(drafts), "challenge_status": challenge_status,
+             "produced_by": produced_by, "fallback_reason": fallback_reason}
+        if self.verdicts:                                   # (c1, agent) kinds of the top hypothesis
+            for name, kind in zip(("c1_verdict", "agent_verdict"), self.verdicts, strict=True):
+                p[name] = {"top": {"hypothesis_kind": kind, "id": f"h:{kind}"}, "ranking": [f"h:{kind}"]}
+        return p
 
     def last_step(self):
         steps = [e for e in self.b.led.case_events(self.case) if e["type"] == "AgentStepRecorded"]
@@ -140,9 +146,61 @@ class Life:
         self.put("DossierReturned", {"case_id": self.case, "return_kind": "dossier", "phase": phase,
                                      "failed_checks": [{"check": c, "at": "x"} for c in checks]}, VALIDATOR)
 
-    def review(self, u, outcome="approved"):
+    def dossier_event(self, version=None):
         d, v = self.life.dossier
-        self.put("DossierReviewed", {"dossier_id": d, "version": v, "outcome": outcome, "reason_codes": []}, human(u))
+        v = v if version is None else version
+        return next(e["id"] for e in reversed(self.b.led.case_events(self.case)) if e["type"] == "DossierSubmitted"
+                    and e["payload"]["dossier_id"] == d and e["payload"]["version"] == v)
+
+    def access(self, u, purpose="review", version=None):
+        """What the ledger writes when a person opens the dossier (9.H6)."""
+        self.put("RecordAccessed", {"case_id": self.case, "reader": u, "refs": [self.dossier_event(version)],
+                                    "purpose": purpose, "queue_ref": None}, SYS)
+
+    def review(self, u, outcome="approved", reasons=("r:read",), access=True):
+        d, v = self.life.dossier
+        if access:
+            self.access(u)
+        self.put("DossierReviewed", {"dossier_id": d, "version": v, "outcome": outcome, "reason_codes": list(reasons)},
+                 human(u))
+
+    def request(self, action_id, kind, need=None, who=None, target="acc:boss", produced_by=None):
+        """An action on the latest dossier, by an assigned person unless `who` says otherwise."""
+        d, _v = self.life.dossier
+        need = need or ("2" if kind in ("user_warning", "account_restriction") else "1")
+        who = who or max(self.life.assignees)
+        self.put("ActionRequested", {"action_id": action_id, "case_id": self.case, "dossier_id": d, "action_kind": kind,
+                                     "target_ref": target, "justification": [], "approvals_required": need,
+                                     "produced_by": produced_by or ("human" if who.startswith("u:") else "rule_fallback")},
+                 human(who) if who.startswith("u:") else SYS)
+
+    def sign(self, u, action_id, yes=True, access=True, **extra):
+        if access:
+            version = self.life.actions[action_id].dossier[1]
+            self.access(u, "approve_action", version)
+        if yes:
+            self.put("ActionApproved", {"action_id": action_id, "approved_by": u, **extra}, human(u))
+        else:
+            self.put("ActionRejected", {"action_id": action_id, "rejected_by": u, "reason": "no", **extra}, human(u))
+
+    def execute(self, action_id, result="done", days=None):
+        kind = self.life.actions[action_id].kind
+        days = days if days is not None else {"user_warning": 30, "account_restriction": 7}.get(kind)
+        self.put("ActionExecuted", {"action_id": action_id, "executed_at": self.now(), "result": result,
+                                    "release_ref": f"rel:{action_id}",
+                                    "expires_at": self.now(days) if days and result == "done" else None}, SYS)
+
+    def revoke(self, u, action_id):
+        self.put("ActionRevoked", {"action_id": action_id, "revoked_by": u, "reason_code": "cleared"}, human(u))
+
+    def file(self, u, action_id, report_id="rep:1"):
+        self.put("ReportFiled", {"report_id": report_id, "case_id": self.case, "action_id": action_id,
+                                 "report_type": "str", "reference_no": "n1"}, human(u))
+
+    def add_people(self, *people):
+        """Put more people on the case, as a draw would."""
+        self.co.move(self.life, "U6", assignees=sorted(self.life.assignees | set(people)),
+                     draw_proof={"pool_hash": "0" * 64, "seed_commitment": "0" * 64, "index": 0, "excluded": []})
 
     def decide(self, u, outcome, need="1", until_days=None, review=True):
         if review:

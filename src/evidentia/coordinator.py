@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from fractions import Fraction
 
+from . import actions as act
 from .canon import fmt_time, parse_time
 from .ledger import Identity, Ledger, Submission
 from .lifecycle import DAY_US, MACHINE, CaseLife, business_days_after
@@ -451,12 +452,14 @@ class Coordinator:
         step = self._revisit(life, new, "U2")
         if step:
             return step
+        if self._short_of_signers(life):
+            return self._redraw(life, keep=life.assignees)                 # 9.A8, 4.Q14: signers come from the case
         if not life.counters["disposed"]:
             d = life.disposition()
             if d is not None:
                 if d[0] != "monitor":
                     return self.move(life, "U4")
-                if life.settled():
+                if life.settled(self.now()):
                     return self.move(life, "U3")
                 self.alarms.append({"kind": "actions_open_before_monitoring", "case_id": life.case_id})
                 return None
@@ -483,16 +486,25 @@ class Coordinator:
                                                           draw_proof=proof)])
         return "U6"
 
+    def _short_of_signers(self, life: CaseLife) -> bool:
+        """A pending action that the people on the case can no longer decide: too few of them left who may sign it
+        (not its proposer, not who signed already), and fewer than three signers so far."""
+        for aid, state in life.states(self.now()).items():
+            a = life.actions[aid]
+            if state != act.PENDING or len(a.signers) >= 3:
+                continue
+            free = life.assignees - a.signers - {a.proposer}
+            missing = min(a.required - len(a.approvals), act.reject_need(a.kind, life.verdicts) - len(a.rejections))
+            if len(free) < missing:
+                return True
+        return False
+
     def _close(self, life: CaseLife) -> str | None:
-        """U5 when every action is settled and the outcome is honoured (section 2.3)."""
+        """U5 when every action is settled and the outcome is honoured (part 9 section 4.1)."""
         d = life.disposition()
-        if d is None or not life.settled():
+        if d is None or not life.closable(d[0], self.now()):
             return None
         outcome, people = d
-        if outcome == "suspicious_report" and not any(a.filed for a in life.actions.values()):
-            return None
-        if outcome == "not_suspicious" and any(a.executed == "done" and not a.revoked for a in life.actions.values()):
-            return None
         sig = life.signatures[people[0]]
         self._write(life.case_id, [self._closed(life, "disposition", outcome == "not_suspicious", sig.disposition_id)])
         return "U5"

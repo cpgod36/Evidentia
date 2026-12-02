@@ -58,7 +58,7 @@ transitions:
   - {id: U3, from: under_review, to: monitoring, by: human, event: DispositionRecorded, guard: "not disposed and actions_settled", set: "disposed=True", reason: monitor}
   - {id: U4, from: under_review, to: under_review, by: human, event: DispositionRecorded, guard: "not disposed", set: "disposed=True", reason: disposed, self: true}
   - {id: U5, from: under_review, to: closed, by: coordinator, event: CaseClosed, guard: "disposed and actions_settled", reason: disposition}
-  - {id: U6, from: under_review, to: under_review, by: coordinator, event: CaseStatusChanged, guard: "not disposed", reason: reviewer_added, self: true}
+  - {id: U6, from: under_review, to: under_review, by: coordinator, event: CaseStatusChanged, guard: "True", reason: reviewer_added, self: true}
 
   # Theo dõi
   - {id: M1, from: monitoring, to: investigating, by: world, event: CaseStatusChanged, set: "round=0; revised=False; challenged=False; returns=0; disposed=False", reason: new_trigger, when: "cảnh báo mới, báo cáo mới đã khớp, vụ liên kết có cớ riêng"}
