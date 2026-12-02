@@ -1,7 +1,7 @@
 """same_ring_period: rings, their gate, and which payout goes with which contributions (part 2, section 7).
 
 A finding only says how transfers pair up. Every number here is worked out again from the flows.
-Building the rings themselves (reconstruct_rosca) belongs to part 6.
+Building the rings themselves is the job of a pack tool (part 6).
 """
 
 from __future__ import annotations

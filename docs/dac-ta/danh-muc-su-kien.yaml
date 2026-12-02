@@ -1046,6 +1046,7 @@ events:
       allocation_methods: "map<id,id> S0"
       labels: "map<id,id> S0"
       policy_version: "ref<PolicyVersion> S0"
+      approved_by: "list<id> S2"            # 6 mục 3.4: nới cần hai người
   TypologyRetired:
     group: hoc
     demo: false
