@@ -283,3 +283,24 @@ bản đo lịch sử. Mã nguồn và bộ thu không thay đổi giữa lượ
 [Báo cáo đủ từng loại, từng tuần, hash và cấu hình](../../tests/gen/results/composed-sqlite-32w-10000-seed31.json).
 Tệp SQLite lớn được giữ ngoài kho mã, không nằm trong commit. Không dùng kết quả này để khẳng định
 chất lượng phát hiện hay mức bảo đảm mất điện của cấu hình mặc định.
+
+## Thao tác quỹ nhóm dùng chung
+
+`GroupOperations` trong `groups.py` giữ nhiều quỹ trên các tài khoản đã tồn tại. `create` chọn người giữ
+và danh sách người góp; không mở thêm khách. `contribute` và `pay` dùng `Operations.transfer`, ghi qua
+`Ledger.append`; không có sự kiện riêng gắn nhãn loại nhóm. Người nhận có thể là thành viên hoặc người ngoài.
+Caller chịu trách nhiệm mở phiên và tiến đồng hồ trước thao tác, như các thao tác nguồn chung khác.
+
+Mỗi quỹ chỉ chi số đã nhận của chính nó, dù người giữ còn tiền riêng hoặc đang giữ quỹ khác. `available`
+trả tiền chưa được dành cho các quỹ; bộ dựng nhóm phải dùng số này khi tính ngân sách sinh hoạt của người giữ.
+Nếu caller chi trực tiếp vào phần đã dành cho quỹ, thao tác nhóm tiếp theo từ chối thay vì dùng tiền chéo quỹ.
+Tiền dành cho quỹ vẫn là tiền đã chuyển trong sổ, không phải tiền mới. Trạng thái chỉ cập nhật sau ghi thành công.
+Thử lại cùng khóa/đầu vào không cộng hoặc chi lần hai; cùng khóa với đầu vào khác bị từ chối.
+
+Đây là thư viện thao tác, chưa tự dựng các dây hụi/quỹ/từ thiện hay lịch góp, bỏ thăm, trả phí và chia lãi.
+Người giữ không đồng thời là người góp trong cùng quỹ; không hỗ trợ chi cho chính người giữ. Mỗi Operations
+dùng một GroupOperations. Chưa tự khôi phục trạng thái sau khởi động lại hoặc sau refund/correction từ ngoài
+lớp này. Trạng thái/thành viên quỹ là nội bộ, không trả qua API người xem và không phải kết luận hợp pháp.
+
+`tests/gen/test_groups.py` kiểm bảo toàn tiền, nhiều quỹ chung người giữ, chi cho người ngoài, chặn chi chéo,
+thử lại sau lỗi append, khóa xung đột, đầu vào sai và giống byte SQLite/khóa khi chạy lại cùng seed.
