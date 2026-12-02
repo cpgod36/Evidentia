@@ -437,8 +437,10 @@ class Detection:
     """One run of the detection layer over a ledger at an offset."""
 
     def __init__(self, led: Ledger, packs: dict[str, PackRun] | None = None, params: Params | None = None,
-                 settings: Settings | None = None):
+                 settings: Settings | None = None, drop: frozenset[str] = frozenset()):
+        """`drop`: accounts and ends left out of the money flow (part 7 section 1)."""
         self.led = led
+        self.drop = frozenset(drop)
         self.packs = packs or {}
         self.p = params or Params()
         self.s = settings or Settings()
@@ -447,7 +449,7 @@ class Detection:
     # ----- step 1 -----
 
     def accounts(self, offset: int) -> tuple[Scanner, dict[str, Measures], dict[tuple, dict[str, list]]]:
-        w = World(self.led, offset)
+        w = World(self.led, offset, self.drop)
         sc = Scanner(w, self.p, self.s, calendar_days(self.led, offset, self.s.calendar_kinds),
                      latest_drift(self.led, offset, self.s.baseline_weeks))
         ms = {a: sc.account(a) for a in sc.customers()}
