@@ -746,7 +746,9 @@ class Ledger:
                 raise LifeError("W12", f"cluster {cluster} already has an unclosed {p['read_mode']} case {other}")
         if p["trigger_kind"] != "linked_case":
             return
-        trig = self._event_in_batch_or_ledger(p["trigger_ref"], prepared)
+        if p["read_mode"] != "open":
+            raise LifeError("W11", "linked_case opens no sealed case (part 7 section 2.3)")
+        trig =self._event_in_batch_or_ledger(p["trigger_ref"], prepared)
         if trig is None or trig["type"] != "CasesLinked":
             raise LifeError("W11", "a linked_case trigger is a CasesLinked event")
         for side in ("case_a", "case_b"):
