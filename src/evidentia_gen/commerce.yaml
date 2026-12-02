@@ -1,0 +1,21 @@
+# Phân bố khởi điểm, không hiệu chỉnh theo kết quả bộ phát hiện.
+version: 1
+shop_mcc: "5411"
+shop_activity: retail
+startup_activity: software_services
+shop_channel: store
+startup_channel: other
+volume_min: 10000000
+volume_max: 100000000
+volume_step: 1000000
+revenue_period_weeks: 4
+shopping_numerator: 3
+shopping_denominator: 5
+supplier_numerator: 1
+supplier_denominator: 2
+payroll_numerator: 1
+payroll_denominator: 4
+payout_delay_seconds: 3600
+verifier_count: 4
+external_client_count: 16
+supplier_count: 32

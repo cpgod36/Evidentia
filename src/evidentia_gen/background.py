@@ -10,7 +10,9 @@ from evidentia.canon import fmt_time, parse_time
 from evidentia.ledger import Identity, Ledger
 
 from .clock import EventSchedule, SimulatedClock
+from .commerce import CommercePolicy
 from .operations import Operations, SourcePolicy, WorldWriter
+from .population import PopulationComposition, PopulationLayout
 from .seed import SeededIds
 
 SECOND = 1_000_000
@@ -84,7 +86,7 @@ class BackgroundPolicy:
             if field.type is str and (not isinstance(value, str) or not value):
                 raise ValueError(f"{field.name} must be a non-empty string")
         parse_time(self.baseline_start)
-        if self.version != 4 or self.population < 2:
+        if self.version != 5 or self.population < 2:
             raise ValueError("unsupported policy version or population smaller than two")
         if not all((self.background_weeks, self.scenario_weeks, self.onboarding_points,
                     self.external_sources, self.opening_min_days, self.income_step)):
@@ -156,13 +158,29 @@ class Resident:
 class BackgroundPopulation:
     """Thành phần nội bộ L2. Chưa phải build_world hay bộ kịch bản đầy đủ của hợp đồng #7."""
 
-    def __init__(self, seed: int, ledger: Ledger, policy: BackgroundPolicy):
+    def __init__(self, seed: int, ledger: Ledger, policy: BackgroundPolicy, *,
+                 composition: PopulationComposition | None = None, commerce: CommercePolicy | None = None):
+        if (composition is None) != (commerce is None):
+            raise ValueError("composition and commerce policies must be supplied together")
+        if composition is not None:
+            if composition.population != policy.population or composition.individuals < 2:
+                raise ValueError("composition must match population and contain at least two individuals")
+            if policy.inflow_jitter_days * DAY + 2 * commerce.payout_delay_seconds * SECOND >= WEEK:
+                raise ValueError("business revenue and payouts must fit inside the week")
         if not isinstance(ledger.clock, SimulatedClock) or ledger.clock.now_us() != policy.setup_start:
             raise ValueError("ledger must start with the simulated clock at policy.setup_start")
         if ledger.seed is None:
             raise ValueError("repeatable population requires a seeded synthetic ledger")
         self._seed, self.policy = seed, policy
         self.ids = SeededIds(seed)
+        self.commerce = commerce
+        self.layout = PopulationLayout(composition, self.ids) if composition is not None else None
+        self._people = self.layout.individuals if self.layout else tuple(range(policy.population))
+        self._shops = self.layout.shops if self.layout else ()
+        self._startups = self.layout.startups if self.layout else ()
+        self._businesses = self._shops + self._startups
+        self._person_positions = {index: position for position, index in enumerate(self._people)}
+        self._shop_set, self._business_set = set(self._shops), set(self._businesses)
         self.ops = Operations(WorldWriter(ledger, Identity("system", "source", "source")), self.ids,
                               SourcePolicy(policy.currency, policy.fx_source))
         self.schedule = EventSchedule(ledger.clock)
@@ -189,7 +207,7 @@ class BackgroundPopulation:
             opening = parse_time(policy.baseline_start) - age
             self.schedule.schedule(opening, self.ids.ref("onboarding", i), lambda i=i: self._onboard(i))
             phase = self._income_phases[i]
-            if phase:
+            if phase and i in self._person_positions:
                 # Kỳ lương trước giai đoạn nền cấp số dư để sống tới kỳ nhận kế tiếp.
                 at = (parse_time(policy.baseline_start) - phase * WEEK
                       + self._number("funding-time", i, high=policy.inflow_jitter_days * DAY))
@@ -216,11 +234,26 @@ class BackgroundPopulation:
         key = f"resident/{i}"
         index = self._weighted_index("point-choice", i, weights=tuple(p.weight for p in self.policy.onboarding_points))
         point = self.policy.onboarding_points[index]
-        party = self.ops.party(key)
-        account = self.ops.account(key, party, self._points[index], channel=point.channel)
+        business = i in self._business_set
+        party = self.ops.party(key, kind="organization" if business else "individual")
+        kind = "merchant_settlement" if i in self._shop_set else ("current" if business else "wallet")
+        account = self.ops.account(key, party, self._points[index], channel=point.channel, kind=kind)
         self.ops.verify(key, party)
         device = self.ops.bind_device(key, account, key)
         self.ops.session(f"onboarding/{i}", account, device, key)
+        if business:
+            commerce = self.commerce
+            shop = i in self._shop_set
+            if shop:
+                self.ops.merchant(key, account, mcc=commerce.shop_mcc)
+            profile = self.ops.business_profile(
+                key, party, activity_kind=commerce.shop_activity if shop else commerce.startup_activity,
+                sales_channel=commerce.shop_channel if shop else commerce.startup_channel,
+                expected_monthly_volume=self._business_volume(i))
+            spec, _ = self.ops.writer.ledger.cat.spec("BusinessProfileVerified")
+            self.ops.verify_business_profile(
+                key, profile, method="site_visit", verifier_key=f"business/{i % commerce.verifier_count}",
+                fields=list(spec.fields["verified_fields"].type.args[0].args))
 
     def _weekly_income(self, i: int) -> int:
         policy = self.policy
@@ -231,7 +264,7 @@ class BackgroundPopulation:
     def _plan_week(self, week: int) -> None:
         policy = self.policy
         start = parse_time(policy.baseline_start) + week * WEEK
-        for i in range(len(self.residents)):
+        for i in self._people:
             # Mức thu nhập nền ổn định theo người; chu kỳ trả và chi tiêu khác nhau.
             income = self._weekly_income(i)
             period = self._income_periods[i]
@@ -244,12 +277,9 @@ class BackgroundPopulation:
             share = self._number("spending-share", i, week, low=policy.spend_min_numerator,
                                  high=policy.spend_max_numerator)
             budget = max(1, int(income * Fraction(share, policy.spend_denominator)))
-            count = min(policy.population - 1, self._number(
+            count = min(len(self._people) - 1 + len(self._shops), self._number(
                 "payment-count", i, week, low=policy.payments_min, high=policy.payments_max))
-            first_peer = self._number("peer", i, week, high=policy.population - 2)
-            for part in range(count):
-                slot = (first_peer + part) % (policy.population - 1)
-                peer = slot if slot < i else slot + 1
+            for part, peer in enumerate(self._payment_targets(i, week, count)):
                 amount = budget // count + (part < budget % count)
                 at = funding + delay + part * policy.payment_spacing_seconds * SECOND
                 self.schedule.schedule(at, self.ids.ref("pay", i, week, part),
@@ -262,13 +292,81 @@ class BackgroundPopulation:
                     self.ids.ref("cash", i, week),
                     lambda i=i, week=week, cash=cash: self._spend(
                         f"cash/{i}/{week}", i, self._clearing, cash, rail="cash"))
+        if self.commerce:
+            self._plan_business_week(week)
+
+    def _payment_targets(self, i: int, week: int, count: int) -> tuple[int, ...]:
+        first_peer = self._number("peer", i, week, high=len(self._people) - 2)
+        position = self._person_positions[i]
+        shop_start = self._number("favorite-shop", i, high=len(self._shops) - 1) if self._shops else 0
+        chosen, peers, shops = [], 0, 0
+        for part in range(count):
+            shopping = bool(self._shops) and self._number(
+                "shopping", i, week, part, high=self.commerce.shopping_denominator - 1
+            ) < self.commerce.shopping_numerator
+            if peers == len(self._people) - 1:
+                shopping = True
+            if shops == len(self._shops):
+                shopping = False
+            if shopping:
+                chosen.append(self._shops[(shop_start + shops) % len(self._shops)])
+                shops += 1
+            else:
+                slot = (first_peer + peers) % (len(self._people) - 1)
+                chosen.append(self._people[slot if slot < position else slot + 1])
+                peers += 1
+        return tuple(chosen)
+
+    def _business_volume(self, i: int) -> int:
+        policy = self.commerce
+        return self._number("business-volume", i,
+                            low=(policy.volume_min + policy.volume_step - 1) // policy.volume_step,
+                            high=policy.volume_max // policy.volume_step) * policy.volume_step
+
+    def _plan_business_week(self, week: int) -> None:
+        policy = self.commerce
+        start = parse_time(self.policy.baseline_start) + week * WEEK
+        for i in self._businesses:
+            at = start + self._number("business-time", i, week, high=self.policy.inflow_jitter_days * DAY)
+            amount = max(1, self._business_volume(i) // policy.revenue_period_weeks)
+            client = self._number("business-client", i, week, high=policy.external_client_count - 1)
+            self.schedule.schedule(at, self.ids.ref("business-revenue", i, week), lambda i=i, week=week,
+                                   amount=amount, client=client: self._business_revenue(i, week, amount, client))
+            employee = self._people[self._number("employee", i, high=len(self._people) - 1)]
+            payroll = int(amount * Fraction(policy.payroll_numerator, policy.payroll_denominator))
+            self.schedule.schedule(at + policy.payout_delay_seconds * SECOND, self.ids.ref("payroll", i, week),
+                                   lambda i=i, week=week, employee=employee, payroll=payroll: self._spend(
+                                       f"payroll/{i}/{week}", i, self.residents[employee].account, payroll))
+            supplier = self._number("supplier", i, high=policy.supplier_count - 1)
+            cost = int(amount * Fraction(policy.supplier_numerator, policy.supplier_denominator))
+            self.schedule.schedule(at + 2 * policy.payout_delay_seconds * SECOND, self.ids.ref("supplier", i, week),
+                                   lambda i=i, week=week, supplier=supplier, cost=cost: self._pay_supplier(
+                                       f"supplier/{i}/{week}", i, supplier, cost))
+
+    def _business_revenue(self, i: int, week: int, amount: int, client: int) -> None:
+        key = f"business/{i}/{week}"
+        resident = self.residents[i]
+        self.ops.session(key, resident.account, resident.device, f"resident/{i}")
+        self.ops.deposit(key, resident.account, amount, clearing=self._clearing,
+                         external_key=f"business/{i}/client/{client}")
+
+    def _pay_supplier(self, key: str, i: int, supplier: int, desired: int) -> None:
+        resident = self.residents[i]
+        amount = self._expense_amount(key, i, desired)
+        if amount:
+            self.ops.session(key, resident.account, resident.device, f"resident/{i}")
+            self.ops.pay_external(key, resident.account, amount, clearing=self._clearing,
+                                  external_key=f"supplier/{supplier}")
+
+    def _expense_amount(self, key: str, i: int, desired: int) -> int:
+        if key not in self._expense_amounts:
+            self._expense_amounts[key] = min(desired, self.ops.balance(self.residents[i].account))
+        return self._expense_amounts[key]
 
     def _spend(self, key: str, i: int, target: str, desired: int, *, rail: str = "internal") -> None:
         resident = self.residents[i]
         # Chốt số tiền ở lần thử đầu; lỗi ghi rồi thử lại không tính lại theo số dư mới.
-        if key not in self._expense_amounts:
-            self._expense_amounts[key] = min(desired, self.ops.balance(resident.account))
-        amount = self._expense_amounts[key]
+        amount = self._expense_amount(key, i, desired)
         if amount:
             self.ops.session(key, resident.account, resident.device, f"resident/{i}")
             self.ops.transfer(key, resident.account, target, amount, rail=rail)
@@ -294,7 +392,7 @@ class BackgroundPopulation:
 
     def select_members(self, count: int, namespace: str) -> tuple[Resident, ...]:
         """Lựa chọn nội bộ cho bộ dựng ca; không xuất tập thành viên hay namespace ra mô tả giao diện."""
-        if type(count) is not int or not 0 <= count <= len(self.residents):
+        if type(count) is not int or not 0 <= count <= len(self._people):
             raise ValueError("member count exceeds the population")
-        ranked = sorted(enumerate(self.residents), key=lambda item: self.ids.ref("selection", namespace, item[0]))
-        return tuple(resident for _, resident in ranked[:count])
+        ranked = sorted(self._people, key=lambda i: self.ids.ref("selection", namespace, i))
+        return tuple(self.residents[i] for i in ranked[:count])
