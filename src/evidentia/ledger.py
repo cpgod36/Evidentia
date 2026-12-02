@@ -4,10 +4,11 @@ Implemented here: envelope, batches, recorded_at (1.W2), schema (1.W1), writer k
 provenance (1.W4), no up-classing (1.W5), confidence source (1.W6), labels (1.W7), compartments
 (1.W8), releases out of a compartment (1.W9), destroyed keys (1.W10), one start per transfer
 (1.W15), idempotent writes, stale_case, as_of, hash chain with ledger_kind in the genesis (8.D1),
-encryption per compartment and reader filtering.
+encryption per compartment and reader filtering, case states (1.W12, with the state machine of part 4)
+and the rule lines of the case lifecycle events (1.W11).
 
-Not yet: registry as-of lookups, the per-event `rules` (1.W11), case states (1.W12), policy
-pinning (1.W13), posting checks (1.W14), existence of world entities named by other families.
+Not yet: registry as-of lookups, the other per-event `rules` (1.W11), policy pinning (1.W13),
+posting checks (1.W14), existence of world entities named by other families.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from .canon import canonical, content_hash, fmt_time, hmac_hex, parse_time, sha2
 from .catalog import Catalog, EventSpec, FieldSpec, T, load_catalog
 from .compart import SAMPLE_EVENT, as_objects, case_of, defines, gates, own_comp, walk_refs
 from .keys import KEY_LEN, NONCE_LEN, KeyGone, KeyStore, seal, unseal
+from .lifecycle import GOVERNED, CaseLife, LifeError, fold, open_life
 from .validate import SchemaError, check_value
 
 BATCH_MAX = 200
@@ -291,27 +293,40 @@ class Ledger:
 
     # ---------- reads by people and agents (section 5.2) ----------
 
-    def case_state(self, case_id: str) -> dict | None:
-        """read_mode, assignees and closed, from CaseOpened and CaseStatusChanged. Never cached."""
-        st = None
+    def life(self, case_id: str) -> CaseLife | None:
+        """The case as folded from its own events (part 4). Never cached."""
+        q = ",".join("?" * len(GOVERNED))
+        events = []
         for h, c in self.db.execute(
                 "SELECT e.header, e.content FROM events e JOIN ev_case k ON k.ledger_offset = e.ledger_offset"
-                " WHERE k.case_id=? AND e.type IN ('CaseOpened','CaseStatusChanged') ORDER BY e.ledger_offset", (case_id,)).fetchall():
+                f" WHERE k.case_id=? AND e.type IN ({q}) ORDER BY e.ledger_offset", (case_id, *sorted(GOVERNED))).fetchall():
             ev, _ = self._open(h, c, lambda comp: True)
-            if ev.get("locked"):
-                continue
-            p = ev["payload"]
-            if p["case_id"] != case_id:
-                continue
-            if ev["type"] == "CaseOpened":
-                st = {"read_mode": p["read_mode"], "assignees": set(), "closed": False}
-            elif st is not None:
-                if p.get("read_mode"):
-                    st["read_mode"] = p["read_mode"]
-                if p.get("assignees") is not None:
-                    st["assignees"] = set(p["assignees"])
-                st["closed"] = p["to_status"] == "closed"
-        return st
+            if not ev.get("locked"):
+                events.append({**ev, "actor": ev["actor"].get("id", "")})
+        return fold(case_id, events)
+
+    def case_head(self, case_id: str) -> int:
+        """The offset a writer to this case must name as expected (stale_case); RecordAccessed does not count (1.Q16)."""
+        return self.db.execute("SELECT MAX(k.ledger_offset) FROM ev_case k JOIN events e ON e.ledger_offset=k.ledger_offset"
+                               " WHERE k.case_id=? AND e.type != 'RecordAccessed'", (case_id,)).fetchone()[0] or 0
+
+    def case_events(self, case_id: str, start: int = 1) -> list[dict]:
+        """Every event of a case from `start`, opened, for the core (coordinator, validator). Locked ones are left out."""
+        out = []
+        for h, c in self.db.execute(
+                "SELECT e.header, e.content FROM events e JOIN ev_case k ON k.ledger_offset = e.ledger_offset"
+                " WHERE k.case_id=? AND e.ledger_offset >= ? ORDER BY e.ledger_offset", (case_id, start)).fetchall():
+            ev, _ = self._open(h, c, lambda comp: True)
+            if not ev.get("locked"):
+                out.append(ev)
+        return out
+
+    def case_state(self, case_id: str) -> dict | None:
+        """status, read_mode, assignees and closed of a case."""
+        life = self.life(case_id)
+        if life is None:
+            return None
+        return {"status": life.status, "read_mode": life.read_mode, "assignees": set(life.assignees), "closed": life.closed}
 
     def _case_open_to(self, reader: Reader, case_id: str, purpose: str) -> bool:
         if reader.kind == "coordinator" or reader.kind == "validator":
@@ -325,7 +340,9 @@ class Ledger:
             return False
         if st["closed"]:
             return purpose == "audit" and "audit" in reader.roles
-        return "investigator" in reader.roles and reader.id in st["assignees"]
+        # a person reads a case only while it waits for people (part 4 section 2.6)
+        return ("investigator" in reader.roles and reader.id in st["assignees"]
+                and st["status"] in ("under_review", "monitoring"))
 
     def read(self, reader: Reader, start: int = 1, end: int | None = None, purpose: str = "review") -> list[dict]:
         """Events in [start, end] as this reader may see them. For a person, RecordAccessed is written
@@ -483,6 +500,7 @@ class Ledger:
         if new:
             self._check_transfer_starts(prepared, new)
             self._compartments(prepared, new, results)
+            self._check_life(prepared, new)
             if not internal:
                 self._check_stale(prepared, new, expected)
             self._write(prepared, new, results)
@@ -560,6 +578,11 @@ class Ledger:
             on_queue = p["purpose"] in ("triage", "approve_request")
             if (p.get("case_id") is None) == (p.get("queue_ref") is None) or on_queue != (p.get("queue_ref") is not None):
                 raise WriteRejected("W11", "RecordAccessed names a case, or a queue item when triaging or approving a request", i)
+        if spec.name == "CaseOpened" and not is_corr:
+            if p["trigger_kind"] in ("data_revision", "inbound_trace"):
+                raise WriteRejected("W11", f"the demo core does not open cases from {p['trigger_kind']}", i)
+            if who.kind == "agent" and p["trigger_kind"] != "alert":
+                raise WriteRejected("W11", "an agent opens cases from alerts only", i)
         # 1.W6 confidence source
         conf = self._confidence(spec, s, i)
         # correlation_id = case_id when the event has one
@@ -658,12 +681,75 @@ class Ledger:
                  if prepared[i]["spec"].family in ("control", "derived", "audit") and prepared[i]["spec"].name != "RecordAccessed"
                  for c in prepared[i]["cases"]}
         for c in sorted(cases):
-            last = self.db.execute("SELECT MAX(k.ledger_offset) FROM ev_case k JOIN events e ON e.ledger_offset=k.ledger_offset"
-                                   " WHERE k.case_id=? AND e.type != 'RecordAccessed'", (c,)).fetchone()[0] or 0  # 1.Q16
+            last = self.case_head(c)
             if c not in expected:
                 raise WriteRejected("stale_case", f"expected offset for case {c} is required")
             if last > expected[c]:
                 raise WriteRejected("stale_case", f"case {c} has events after offset {expected[c]}")
+
+    # ---------- case states (1.W12, part 4) ----------
+
+    def _check_life(self, prepared: list[dict], new: list[int]) -> None:
+        lives: dict[str, CaseLife | None] = {}
+        for i in new:
+            p = prepared[i]
+            s, name = p["sub"], p["spec"].name
+            if p["is_corr"] or name not in GOVERNED:
+                continue
+            at = parse_time(s.occurred_at)
+            for c in sorted(p["cases"]):
+                if name != "CaseOpened" and not self.keys.alive(f"case:{c}"):
+                    continue                                   # 1.W10 refuses it in _write
+                if c not in lives:
+                    lives[c] = self.life(c)
+                life = lives[c]
+                try:
+                    if name == "CaseOpened":
+                        if life is not None:
+                            raise LifeError("W12", f"case {c} is already open")
+                        self._check_new_case(s.payload, lives, prepared)
+                        lives[c] = open_life(s.payload, at)
+                    elif life is None:
+                        raise LifeError("W12", f"case {c} is not open")
+                    else:
+                        life.apply(name, {**s.payload, "_actor": p["who"].id}, at, 0)
+                except LifeError as e:
+                    raise WriteRejected(e.code, e.detail, i) from None
+
+    def _check_new_case(self, p: dict, lives: dict, prepared: list[dict]) -> None:
+        """4.Q11: one unclosed open case and one unclosed sealed case per cluster; LINKED_CASE goes one step."""
+        cluster = p["subject_cluster_ref"].split("@", 1)[0]
+        for h, c in self.db.execute("SELECT header, content FROM events WHERE type='CaseOpened'").fetchall():
+            ev, _ = self._open(h, c, lambda comp: True)
+            if ev.get("locked"):
+                continue
+            other = ev["payload"]["case_id"]
+            if other not in lives:
+                lives[other] = self.life(other)
+            life = lives[other]
+            if life is not None and not life.closed and life.cluster == cluster and life.read_mode == p["read_mode"]:
+                raise LifeError("W12", f"cluster {cluster} already has an unclosed {p['read_mode']} case {other}")
+        if p["trigger_kind"] != "linked_case":
+            return
+        trig = self._event_in_batch_or_ledger(p["trigger_ref"], prepared)
+        if trig is None or trig["type"] != "CasesLinked":
+            raise LifeError("W11", "a linked_case trigger is a CasesLinked event")
+        for side in ("case_a", "case_b"):
+            src = trig["payload"][side]
+            if src not in lives:
+                lives[src] = self.life(src)
+            if lives[src] is not None and lives[src].trigger_kind == "linked_case":
+                raise LifeError("W12", f"{src} was itself opened by linked_case; LINKED_CASE goes one step only")
+
+    def _event_in_batch_or_ledger(self, ref: str, prepared: list[dict]) -> dict | None:
+        if ref.startswith(LOCAL_REF_PREFIX):
+            s = prepared[int(ref[1:])]["sub"]
+            return {"type": s.type, "payload": s.payload}
+        r = self.db.execute("SELECT header, content FROM events WHERE id=?", (ref,)).fetchone()
+        if r is None:
+            return None
+        ev, _ = self._open(r[0], r[1], lambda comp: True)
+        return None if ev.get("locked") else ev
 
     # ---------- compartments (section 5.1) ----------
 

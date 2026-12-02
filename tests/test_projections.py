@@ -5,14 +5,16 @@ import pytest
 from evidentia.canon import fmt_time
 from evidentia.funded_by import funded_by
 from evidentia.ledger import Identity, Reader, Submission
+from evidentia.lifecycle import MACHINE
 from evidentia.params import Params
 from evidentia.projections import ProjectionStore, edge_label, edges_of
 from evidentia.rings import Plan
 
 from .bank import CAT, Bank
-from .support import minimal_payload
+from .support import minimal_payload, minimal_value
 
 COORD = Identity("coordinator", "coord", "core")
+DRAW = minimal_value(CAT.events["CaseStatusChanged"].fields["draw_proof"].type)
 CORE = Reader("coordinator", "c", s_max=3)
 
 
@@ -36,9 +38,12 @@ def case(b, name, *people, days=90):
                         "retention_until": keep}, Identity("system", "core", "core"))
     alert = b.led.scan()[-1]["id"]
     put("CaseOpened", {"case_id": f"case:{name}", "trigger_kind": "alert", "trigger_ref": alert, "key_ref": f"key:case:{name}",
-                       "subject_cluster_ref": "ent:S@1", "read_mode": "open"}, COORD)
-    put("CaseStatusChanged", {"case_id": f"case:{name}", "from_status": "submitted", "to_status": "under_review", "reason_code": "r",
-                              "assignees": list(people), "read_mode": None}, COORD)
+                       "subject_cluster_ref": f"ent:{name}@1", "read_mode": "open"}, COORD)
+    for sid in ("O1", "I1", "C1", "S1"):                     # part 4: investigated, challenged, drawn
+        t = MACHINE.by_id[sid]
+        drawn = {"assignees": list(people), "draw_proof": DRAW} if sid == "S1" else {}
+        put("CaseStatusChanged", {"case_id": f"case:{name}", "from_status": t.src, "to_status": t.dst, "reason_code": t.reason,
+                                  **drawn}, COORD)
 
 
 def human(i):

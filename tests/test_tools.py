@@ -200,8 +200,9 @@ def test_cash_is_blind_money_in_the_coverage_of_a_trace(world):
 
 def test_round_amounts_are_counted_by_the_round_unit():
     b, tb, _ = ponzi(weeks=2)
-    from .casekit import open_case
+    from .casekit import open_case, record_cluster
     b.pay("acc:p0", "acc:boss", 123_456)
-    open_case(b, "case:2", ["acc:boss"], b.led.scan(type_="CaseOpened")[0]["payload"]["scope"]["window"]["from"], b.now())
+    record_cluster(b, ["boss"], cid="ent:T")
+    open_case(b, "case:2", ["acc:boss"], b.led.scan(type_="CaseOpened")[0]["payload"]["scope"]["window"]["from"], b.now(), cid="ent:T")
     rows = {r["unit"]: r for r in call(tb, "counterparty_profile", case_id="case:2")["rows"]}
     assert rows["party:p0"]["count"] - rows["party:p0"]["round_count"] == 1

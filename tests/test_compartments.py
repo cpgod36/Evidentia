@@ -9,12 +9,14 @@ from hypothesis import strategies as st
 from evidentia.canon import fmt_time
 from evidentia.catalog import load_catalog
 from evidentia.ledger import Identity, Ledger, Reader, SimClock, Submission, WriteRejected
+from evidentia.lifecycle import MACHINE
 
-from .support import T0, minimal_payload, registry_for
+from .support import T0, minimal_payload, minimal_value, registry_for
 
 CAT = load_catalog()
 SYS, COORD, AGENT = Identity("system", "core", "core"), Identity("coordinator", "coord", "core"), Identity("agent", "ag", "core")
 DAY = 86_400
+DRAW = minimal_value(CAT.events["CaseStatusChanged"].fields["draw_proof"].type)
 MARK = "ZQMARK"                        # appears only inside payloads under test
 
 
@@ -50,24 +52,52 @@ class World:
         return self.put("VictimReportReceived", {"report_id": f"rep:{i}", "key_ref": f"key:rep:{i}",
                                                  "reporter_account_ref": f"acc:{MARK}", "retention_until": self.now(keep)}, SYS)
 
-    def case(self, c, trigger, kind="alert", mode="open", people=()):
+    def case(self, c, trigger, kind="alert", mode="open", people=(), cluster=None):
         r = self.put("CaseOpened", {"case_id": f"case:{c}", "trigger_kind": kind, "trigger_ref": trigger, "key_ref": f"key:case:{c}",
-                                    "subject_cluster_ref": "ent:1@1", "read_mode": mode}, COORD)
-        if people:
+                                    "subject_cluster_ref": f"{cluster or 'ent:' + c}@1", "read_mode": mode}, COORD)
+        self.move(c, "O1" if mode == "open" else "O2")
+        if people and mode == "open":                # a sealed case never reaches people (part 4 section 3)
             self.assign(c, people)
         return r
 
-    def assign(self, c, people, to="under_review", mode=None):
-        self.put("CaseStatusChanged", {"case_id": f"case:{c}", "from_status": "submitted", "to_status": to, "reason_code": "r",
-                                       "assignees": list(people), "read_mode": mode}, COORD)
+    def move(self, c, step_id, **extra):
+        t = MACHINE.by_id[step_id]
+        self.put("CaseStatusChanged", {"case_id": f"case:{c}", "from_status": t.src, "to_status": t.dst, "reason_code": t.reason,
+                                       **extra}, COORD)
+
+    def assign(self, c, people):
+        """Investigate, pass the challenge with a dossier, and draw `people` (part 4: O1, I1, C1, S1)."""
+        self.put("HypothesisProposed", {"hypothesis_id": f"hyp:{c}", "case_id": f"case:{c}"}, AGENT)
+        self.put("AgentStepRecorded", {"step_id": f"step:dossier:{c}", "case_id": f"case:{c}", "tool": "submit_dossier"}, AGENT)
+        self.move(c, "I1")
+        self.put("DossierSubmitted", {"dossier_id": f"dos:{c}", "case_id": f"case:{c}", "draft_action_ids": [],
+                                      "top_hypothesis": f"hyp:{c}", "validator_report": f"step:dossier:{c}"}, AGENT)
+        self.move(c, "C1")
+        self.move(c, "S1", assignees=list(people), draw_proof=DRAW)
+
+    def redraw(self, c, people):
+        self.move(c, "U6", assignees=list(people), draw_proof=DRAW)
 
     def step(self, c, i, **over):
         return self.put("AgentStepRecorded", {"step_id": f"step:{i}", "case_id": f"case:{c}", "tool": "flow",
                                               "input": {"account": f"acc:{MARK}"}, **over}, AGENT)
 
     def close(self, c, keep):
-        self.put("CaseClosed", {"case_id": f"case:{c}", "key_ref": f"key:case:{c}", "close_reason": "scored_unread",
-                                "retention_until": self.now(keep)}, COORD)
+        life = self.led.life(f"case:{c}")
+        if life.status == "sealed_scoring":
+            self.put("CaseClosed", {"case_id": f"case:{c}", "key_ref": f"key:case:{c}", "close_reason": "scored_unread",
+                                    "retention_until": self.now(keep)}, COORD)
+            return
+        if not life.assignees:
+            self.assign(c, ["u:close"])
+            life = self.led.life(f"case:{c}")
+        who = Identity("human", min(life.assignees), "ui")
+        self.put("DossierReviewed", {"dossier_id": f"dos:{c}", "version": 0}, who, "attested")
+        self.put("DispositionRecorded", {"disposition_id": f"disp:{c}", "case_id": f"case:{c}", "decided_by": who.id,
+                                         "approvals_required": "1"}, who, "attested")
+        self.move(c, "U4")
+        self.put("CaseClosed", {"case_id": f"case:{c}", "key_ref": f"key:case:{c}", "close_reason": "disposition",
+                                "disposition_id": f"disp:{c}", "retention_until": self.now(keep)}, COORD)
 
     def pass_days(self, n):
         self.clock.advance(seconds=n * DAY)
@@ -211,9 +241,11 @@ def test_compartments_are_not_transitive_across_cases():
     w = World()
     w.case("A", w.alert(1))
     w.case("B", w.alert(2))
-    w.put("CaseOpened", {"case_id": "case:C", "trigger_kind": "linked_case", "trigger_ref": w.root, "key_ref": "key:case:C",
-                         "supersedes_case_id": "case:B"}, COORD)
-    last = w.led.scan()[-1]
+    link = Submission("CasesLinked", {"case_a": "case:B", "case_b": "case:C", "shared_refs": ["acc:1"], "confidence": "0.9",
+                                      "proposed_by": "agent:inv"}, w.now(), "inferred", confidence="0.9", derived_from=[w.root])
+    w.put("CaseOpened", {"case_id": "case:C", "trigger_kind": "linked_case", "trigger_ref": "@1", "key_ref": "key:case:C",
+                         "subject_cluster_ref": "ent:C@1", "supersedes_case_id": "case:B"}, COORD, batch_with=[link])
+    last = w.led.scan()[-2]
     assert comps(last) == {"case:case:C", "case:case:B"}          # not alert:2
 
 
@@ -222,8 +254,11 @@ def test_events_without_case_id_fall_into_the_case_of_their_entity():
     w.case("A", w.alert(1))
     w.put("HypothesisProposed", {"hypothesis_id": "hyp:1", "case_id": "case:A"}, AGENT)
     w.step("A", 1)
+    w.move("A", "I1")
     w.put("DossierSubmitted", {"dossier_id": "dos:1", "case_id": "case:A", "draft_action_ids": [], "top_hypothesis": "hyp:1",
                                "validator_report": "step:1"}, SYS if "system" in CAT.events["DossierSubmitted"].by else AGENT)
+    w.move("A", "C1")
+    w.move("A", "S1", assignees=["u:1"], draw_proof=DRAW)
     w.put("DossierReviewed", {"dossier_id": "dos:1", "version": 1}, Identity("human", "u:1", "ui"))
     assert comps(w.led.scan()[-1]) == {"case:case:A"}
 
@@ -253,6 +288,7 @@ def test_T13_dossier_and_its_drafts_point_at_each_other_in_one_batch():
     w.step("A", 1)
     drafts = [Submission("ActionRequested", minimal_payload(CAT.events["ActionRequested"]) | {
         "action_id": f"act:{i}", "case_id": "case:A", "dossier_id": "dos:1"}, w.now(), "observed") for i in (1, 2)]
+    w.move("A", "I1")
     w.put("DossierSubmitted", {"dossier_id": "dos:1", "case_id": "case:A", "draft_action_ids": ["act:1", "act:2"],
                                "top_hypothesis": "hyp:1", "validator_report": "step:1"}, AGENT, batch_with=drafts)
     assert [comps(e) for e in w.led.scan()[-3:]] == [{"case:case:A"}] * 3
@@ -399,7 +435,9 @@ def test_sealed_case_is_closed_to_people_and_open_to_its_agent():
     w = World()
     w.case("S", w.alert(1), mode="sealed")
     s = w.step("S", 1)
-    w.assign("S", ["u:1"], to="sealed_scoring")    # even a wrong assignment does not open it
+    with pytest.raises(WriteRejected) as e:        # a sealed case cannot be handed to people at all
+        w.move("S", "S1", assignees=["u:1"], draw_proof=DRAW)
+    assert e.value.code == "W12"
     assert not opened(w.led.read(person(1)), s)
     assert not opened(w.led.read(person(1, ("audit",)), purpose="audit"), s)
     assert opened(w.led.read(Reader("agent", "ag", s_max=3, case_id="case:S", sealed=True)), s)
@@ -411,7 +449,7 @@ def test_closed_case_is_for_audit_only():
     w = World()
     w.case("A", w.alert(1), people=["u:1"])
     s = w.step("A", 1)
-    w.assign("A", ["u:1"], to="closed")
+    w.close("A", keep=100)
     assert not opened(w.led.read(person(1)), s)
     assert not opened(w.led.read(person(2, ("audit",))), s)
     assert opened(w.led.read(person(2, ("audit",)), purpose="audit"), s)
@@ -421,7 +459,7 @@ def test_removed_assignee_loses_access():
     w = World()
     w.case("A", w.alert(1), people=["u:1"])
     s = w.step("A", 1)
-    w.assign("A", ["u:2"])
+    w.redraw("A", ["u:2"])
     assert not opened(w.led.read(person(1)), s)
     assert opened(w.led.read(person(2)), s)
 
@@ -473,7 +511,7 @@ def test_sample_element_opens_only_to_the_case_drawn_from_it():
     w = World()
     draw = w.put("RandomSampleDrawn", {"sample_id": "smp:1", "selected_refs": [
         {"ref": "ent:1", "key_ref": "k:1"}, {"ref": "ent:2", "key_ref": "k:2"}], "retention_until": w.now(5)}, SYS)
-    w.case("A", draw, kind="random_sample", people=["u:1"])
+    w.case("A", draw, kind="random_sample", people=["u:1"], cluster="ent:1")
     p = seen(w.led.read(person(1)), draw)["payload"]
     assert p["selected_refs"] == [{"ref": "ent:1", "key_ref": "k:1"}, {"hidden": True}]
     assert w.pass_days(6) == ["sample:smp:1/k:2"]   # the element nobody drew a case from
@@ -509,12 +547,8 @@ def test_T12_unassigned_people_get_headers_only(data):
 # ---------- releases ----------
 
 def submit_action(w, need="2"):
-    w.case("A", w.alert(1), people=["u:1"])
-    w.put("HypothesisProposed", {"hypothesis_id": "hyp:1", "case_id": "case:A"}, AGENT)
-    w.step("A", 1)
-    w.put("DossierSubmitted", {"dossier_id": "dos:1", "case_id": "case:A", "draft_action_ids": [], "top_hypothesis": "hyp:1",
-                               "validator_report": "step:1"}, AGENT)
-    w.put("ActionRequested", {"action_id": "act:1", "case_id": "case:A", "dossier_id": "dos:1", "approvals_required": need}, SYS)
+    w.case("A", w.alert(1), people=["u:1"])           # under review, with dossier dos:A
+    w.put("ActionRequested", {"action_id": "act:1", "case_id": "case:A", "dossier_id": "dos:A", "approvals_required": need}, SYS)
 
 
 def test_W9_action_needs_approvals_from_different_people():

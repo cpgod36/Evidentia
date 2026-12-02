@@ -28,7 +28,10 @@ def open_case(b: Bank, case_id, accounts, start, end, cid="ent:S", read_mode="op
          "scope": {"accounts": list(accounts), "institutions": ["inst:a"], "window": {"from": start, "to": end}},
          "budget": {"tool_calls": 100, "tokens": 100000, "deadline": end}, "priority": "1", "read_mode": read_mode,
          "policy_version": "policy:1", "key_ref": f"key:{case_id}"}
-    b.led.append([Submission("CaseOpened", p, b.now(), "observed")], COORD, {case_id: 0})
+    start = {"case_id": case_id, "from_status": "opened", "reason_code": "started" if read_mode == "open" else "sealed_start",
+             "to_status": "investigating" if read_mode == "open" else "sealed_scoring"}
+    b.led.append([Submission("CaseOpened", p, b.now(), "observed"), Submission("CaseStatusChanged", start, b.now(), "observed")],
+                 COORD, {case_id: 0})
 
 
 def ponzi(weeks=8, payers=12, view_rows=200, cash=0, supplier=0):

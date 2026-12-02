@@ -5,6 +5,7 @@ from __future__ import annotations
 from evidentia.catalog import Catalog, EventSpec, T
 from evidentia.compart import DEFINES, defines, walk_refs
 from evidentia.ledger import EVENT_REF, Identity, Ledger, SimClock, Submission
+from evidentia.lifecycle import ACCEPTS, ACTION_GROUP, ANY_OPEN, COUNTERS, MACHINE, LifeError
 
 T0 = "2026-01-05T08:00:00.000000Z"
 
@@ -110,6 +111,7 @@ def minimal_submission(led: Ledger, spec: EventSpec, over: dict | None = None) -
     if spec.name == "ActionExecuted":
         sub, w = minimal_submission(led, led.cat.events["ActionApproved"])
         led.append([sub], w, BIG)
+    ready_case(led, spec, p, who)
     sub = Submission(spec.name, p, T0, a)
     if a == "inferred":
         sub.derived_from = [seed_event(led)]
@@ -120,3 +122,91 @@ def minimal_submission(led: Ledger, spec: EventSpec, over: dict | None = None) -
 
 def expected_for(sub: Submission) -> dict[str, int]:
     return dict(BIG)
+
+
+# ---------- a case in a state that accepts the event (1.W12, part 4) ----------
+
+COORD = Identity("coordinator", "coordinator:1", "sys-coordinator")
+PREFER = ("investigating", "challenging", "under_review", "submitted", "monitoring")
+ON_DOSSIER = ACTION_GROUP | {"ActionRequested", "DispositionRecorded", "DossierReviewed", "DossierQuestionAnswered",
+                             "CaseBudgetGranted", "RecordAccessed"}
+
+
+def step_payload(led: Ledger, case_id: str, step) -> dict:
+    p = {"case_id": case_id, "from_status": step.src, "to_status": step.dst, "reason_code": step.reason}
+    if step.id in ("S1", "S2", "S3", "U6"):
+        p["assignees"] = ["human:1", "human:2"]
+        p["draw_proof"] = minimal_value(led.cat.events["CaseStatusChanged"].fields["draw_proof"].type)
+    if step.id == "Z2":
+        p["read_mode"] = "open"
+    if step.src == "monitoring" and step.dst == "investigating":
+        p["trigger_ref"] = seed_event(led)
+    return p
+
+
+def walk(led: Ledger, case_id: str, target: str) -> None:
+    """Write the coordinator steps that take the case from where it is to `target` (never through closed)."""
+    life = led.life(case_id)
+    start = (life.status, tuple(life.counters[k] for k in COUNTERS))
+    prev, queue = {start: None}, [start]
+    while queue and queue[0][0] != target:
+        cfg = queue.pop(0)
+        c = dict(zip(COUNTERS, cfg[1]))
+        for t in MACHINE.steps:
+            if t.src == cfg[0] and t.event != "CaseClosed" and MACHINE.holds(t, c):
+                nxt = (t.dst, tuple(MACHINE.apply(t, c)[k] for k in COUNTERS))
+                if nxt not in prev:
+                    prev[nxt] = (cfg, t)
+                    queue.append(nxt)
+    assert queue, f"{target} cannot be reached from {life.status}"
+    path, cfg = [], queue[0]
+    while prev[cfg] is not None:
+        cfg, t = prev[cfg]
+        path.append(t)
+    for t in reversed(path):
+        led.append([Submission("CaseStatusChanged", step_payload(led, case_id, t), T0, "observed")], COORD, BIG)
+
+
+def ready_case(led: Ledger, spec: EventSpec, p: dict, who: Identity) -> None:
+    case_id = p.get("case_id") or "case:1"
+    name = spec.name
+    if name == "CaseOpened" or led.life(case_id) is None:
+        return
+    if name in ON_DOSSIER and led.life(case_id).dossier is None:
+        walk(led, case_id, "challenging")
+        sub, w = minimal_submission(led, led.cat.events["DossierSubmitted"], {"dossier_id": "dossier:1", "case_id": case_id})
+        led.append([sub], w, BIG)
+    life = led.life(case_id)
+    if name == "CaseStatusChanged":
+        t = next(t for t in MACHINE.steps if t.src == life.status and t.event != "CaseClosed" and MACHINE.holds(t, life.counters))
+        p.update(step_payload(led, case_id, t))
+        return
+    if name == "CaseClosed":
+        sub, w = minimal_submission(led, led.cat.events["DispositionRecorded"], {"disposition_id": "disposition:1"})
+        led.append([sub], w, BIG)
+        led.append([Submission("CaseStatusChanged", step_payload(led, case_id, MACHINE.by_id["U4"]), T0, "observed")], COORD, BIG)
+        p.update({"close_reason": "disposition", "disposition_id": "disposition:1"})
+        return
+    if name == "AlertTriaged" and p.get("triage_outcome") == "open_case" and life.status == "opened":
+        return
+    if name in ON_DOSSIER:
+        target = "under_review"
+    elif name == "DossierSubmitted":
+        target = "challenging"
+    else:
+        target = next((st for st in PREFER if name in ACCEPTS[st] or name in ANY_OPEN), None)
+    try:
+        life._accepts(name, p)                        # already somewhere that takes it
+    except LifeError:
+        if target is not None:
+            walk(led, case_id, target)
+    life = led.life(case_id)
+    if name == "DispositionRecorded":
+        p["decided_by"] = who.id
+        rv = {"dossier_id": life.dossier[0], "version": life.dossier[1], "outcome": "approved", "reason_codes": [],
+              "review_seconds": 1}
+        led.append([Submission("DossierReviewed", rv, T0, "attested")], who, BIG)
+    if name == "DossierReviewed":
+        p["dossier_id"], p["version"] = life.dossier
+    if name == "CaseBudgetGranted":
+        p["round"] = life.counters["more"] + 1
