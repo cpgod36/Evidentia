@@ -59,6 +59,8 @@ class Reply:
     """What the transport hands back: the answer and the thinking that came with it (8.E1)."""
     text: str
     thinking: tuple[Block, ...] = ()
+    tokens_in: int | None = None           # as the provider counted them; None: the gate's estimate stands
+    tokens_out: int | None = None
 
 
 @dataclass(frozen=True)
@@ -196,13 +198,18 @@ class Gate:
         try:
             got = self.transport(text, s.provider, thinking=tuple((t, b) for t, _, b in thinking))
         except Exception:                                             # noqa: BLE001 - the agent sees only infra
-            return {"decision": "failed", "code": "provider_error", "error_class": "infra", "gate_seq": seq}
+            return {"decision": "failed", "code": "provider_error", "error_class": "infra", "gate_seq": seq,
+                    "prompt_hmac": mac(self.key_of(case_id), text), "tokens_in": tokens_of(text), "tokens_out": 0,
+                    "provider": s.provider.name, "model": s.provider.model}
         reply = got if isinstance(got, Reply) else Reply(str(got))
         s.replies.append(reply)
         s.marks.append(tuple(_mark(s, b) for b in reply.thinking))
+        key = self.key_of(case_id)
         return {"decision": "sent", "text": text, "reply": reply.text, "gate_seq": seq,      # 8.E6: no thinking
-                "prompt_hmac": mac(self.key_of(case_id), text), "provider": s.provider.name,
-                "model": s.provider.model}
+                "prompt_hmac": mac(key, text), "reply_hmac": mac(key, reply.text), "provider": s.provider.name,
+                "model": s.provider.model,
+                "tokens_in": tokens_of(text) if reply.tokens_in is None else reply.tokens_in,
+                "tokens_out": tokens_of(reply.text) if reply.tokens_out is None else reply.tokens_out}
 
     # ---------- thinking in assistant_echo (section 2.1) ----------
 

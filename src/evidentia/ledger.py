@@ -110,6 +110,23 @@ class Submission:
     release_sources: list[str] = field(default_factory=list)  # source cases of an aggregate or history_count release
 
 
+MODEL_CALL_FIELDS = ("tokens_in", "tokens_out", "prompt_hmac")
+
+
+def model_call_problem(p: dict) -> str:
+    """The rule lines of AgentStepRecorded (part 4, 8.L4): a model_call carries its tokens and the HMAC of its prompt,
+    and no other step does; gate_seq only on a model_call; a failed call produced nothing."""
+    if p["tool"] == "model_call":
+        missing = [f for f in MODEL_CALL_FIELDS if p.get(f) is None]
+        if missing:
+            return f"a model_call carries {', '.join(missing)}"
+        if p["status"] == "error" and p["tokens_out"] != 0:
+            return "a failed model_call has tokens_out = 0"
+        return ""
+    extra = [f for f in (*MODEL_CALL_FIELDS, "gate_seq") if p.get(f) is not None]
+    return f"only a model_call carries {', '.join(extra)}" if extra else ""
+
+
 def _ulid(ms: int, rand: bytes) -> str:
     n = (ms << 80) | int.from_bytes(rand[:10], "big")
     return "".join(_B32[(n >> (5 * i)) & 31] for i in range(25, -1, -1))
@@ -593,6 +610,10 @@ class Ledger:
                 raise WriteRejected("W11", "an agent opens cases from alerts only", i)
         if spec.name == "AlertTriaged" and who.kind == "agent" and p["triage_outcome"] == "dismiss":
             raise WriteRejected("W11", "an agent may not dismiss an alert (6.Q14)", i)
+        if spec.name == "AgentStepRecorded":
+            bad = model_call_problem(p)
+            if bad:
+                raise WriteRejected("W11", bad, i)
         gate = None if is_corr else self.gates.get(spec.name)
         if gate is not None:
             bad = gate(p, who, self)

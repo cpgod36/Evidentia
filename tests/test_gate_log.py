@@ -191,7 +191,9 @@ def test_8_G6_a_provider_that_fails_after_the_line_was_written_is_an_infra_error
         raise ConnectionError("reset")
     g.transport = down
     got = g.send(session="s1", case_id="case:1", segments=[SYSTEM])
-    assert got == {"decision": "failed", "code": "provider_error", "error_class": "infra", "gate_seq": 1}
+    assert {k: got[k] for k in ("decision", "code", "error_class", "gate_seq", "tokens_out")} == {
+        "decision": "failed", "code": "provider_error", "error_class": "infra", "gate_seq": 1, "tokens_out": 0}
+    assert got["prompt_hmac"] == lines(g)[0]["content_hmac"] and "text" not in got and "reply" not in got
     [ln] = lines(g)
     assert ln["decision"] == "sent" and ln["bytes"] == len(TEMPLATES["system.investigate"].text)
     assert g.sessions["s1"].replies == [] and g.sessions["s1"].denials == 0
