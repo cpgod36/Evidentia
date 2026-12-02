@@ -156,7 +156,8 @@ class Ledger:
         self.gates = dict(gates or {})
         self.on_destroy: list[Callable[[str], None]] = []  # projections purge their decrypted copies here
         self._lives: dict[str, tuple[int, str, CaseLife]] = {}  # case -> last offset folded, its id, the life
-        self.db = sqlite3.connect(str(path), isolation_level=None)
+        # one writer at a time is the caller's job (the API holds a lock per ledger); the thread may change
+        self.db = sqlite3.connect(str(path), isolation_level=None, check_same_thread=False)
         self._grouped = False
         self.db.execute("PRAGMA secure_delete=ON")
         if key_path is None:

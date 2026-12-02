@@ -1,0 +1,233 @@
+"""Part 12 sections 2 and 5: what the reviewer screens read and write, as plain functions over one trial world.
+
+    dashboard(t, person)                 ->  the rows of 2.1, nearest deadline first; writes nothing
+    open_case(t, person, case, version)  ->  RecordAccessed first, then the dossier (12.A1, 9.H6)
+    review(t, person, case, body)        ->  one person's batch, all or nothing (12.A2), on the latest version (12.A4)
+
+The screens compute nothing (12.G1): every number goes out as `{value, unit, ref}` and every label as a key the
+screen turns into its short name. An error is `{code, message_key}` and never carries data of a case (12.A5). The
+second person reads on their own (12.H3): nothing here returns the conclusion, reasons, votes or questions of
+another person, and the order of the three conclusions is shuffled per person (12.H2, 9.D5).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import sqlite3
+import threading
+from dataclasses import dataclass, field
+
+from .. import approvals
+from .. import dossier as ds
+from ..canon import fmt_time
+from ..coordinator import Coordinator
+from ..ledger import Identity, Ledger, Submission, WriteRejected
+from ..tools import Toolbox
+
+OUTCOMES = ("suspicious_report", "monitor", "not_suspicious")
+LEGIT = frozenset({"look_alike", "novel_legit"})
+FALLBACK = "rule_fallback"
+HOUR_US = 3_600_000_000
+DAY_US = 24 * HOUR_US
+ROLES = ("reviewer_1", "reviewer_2", "reviewer_3", "auditor")          # 12.O8
+
+
+class ApiError(Exception):
+    """An answer without data: an HTTP status and a code the screen turns into a sentence (12.A5)."""
+
+    def __init__(self, status: int, code: str):
+        super().__init__(code)
+        self.status, self.code = status, code
+
+    def body(self) -> dict:
+        return {"code": self.code, "message_key": f"error.{self.code}"}
+
+
+@dataclass
+class Trial:
+    """One viewer's world (12.O1): its ledger, the core's tools and coordinator, and who each trial role is."""
+    led: Ledger
+    tb: Toolbox
+    co: Coordinator
+    people: dict[str, str]                 # trial role -> person id on this ledger
+    seed: bytes                            # shuffles the conclusions per person (12.H2)
+    lock: threading.Lock = field(default_factory=threading.Lock, repr=False)   # one call at a time on this world
+
+
+def num(value: int, unit: str, ref: str) -> dict:
+    return {"value": value, "unit": unit, "ref": ref}
+
+
+def _latest_dossier(led: Ledger, case_id: str) -> dict | None:
+    got = [e for e in led.case_events(case_id) if e["type"] == "DossierSubmitted" and e.get("payload")]
+    return got[-1] if got else None
+
+
+def cases(led: Ledger) -> list[str]:
+    return sorted({e["payload"]["case_id"] for e in led.scan(type_="CaseOpened") if e.get("payload")})
+
+
+def _life(t: Trial, case_id: str):
+    life = t.led.life(case_id)
+    if life is None:
+        raise ApiError(404, "not_found")
+    return life
+
+
+def _assigned(life, person: str) -> None:
+    if person not in life.assignees:
+        raise ApiError(403, "not_assigned")
+
+
+# ---------- dashboard (2.1) ----------
+
+def labels(life, d: dict) -> list[str]:
+    """The status labels of 2.1, as keys. Each one is read from the ledger, none is chosen by hand. A sealed case
+    is graded blind (12.H4): nothing that says who made the dossier or what it concluded."""
+    p = d["payload"]
+    blind = life.read_mode == "sealed"
+    agent = p["agent_verdict"]["top"]["hypothesis_kind"]
+    out = []
+    if not life.signatures and not life.reviewed:
+        out.append("new")
+    if p["produced_by"] == FALLBACK and not blind:
+        out.append("ai_interrupted")
+    if life.counters["revisit"]:
+        out.append("data_changed")
+    if agent in LEGIT and not blind:
+        out.append("legit_explanation")
+    if agent == "unclassified" and not blind:
+        out.append("never_seen")
+    if life.counters["sealed_kind"] == "sample":
+        out.append("random_sample_sealed")
+    if life.disagree():
+        out.append("needs_tiebreak")
+    return out
+
+
+def row(t: Trial, life, d: dict) -> dict:
+    p = d["payload"]
+    top = None if life.read_mode == "sealed" else p["agent_verdict"]["top"]
+    start = life.history[-1]
+    started = t.led.scan(start["offset"], start["offset"])[0]["id"]
+    due = t.co.review_due(life)
+    now = t.led.clock.now_us()
+    left = None if due is None else max(0, due - now) // HOUR_US
+    return {"case_id": life.case_id,
+            "verdict": top["hypothesis_kind"] if top else None,
+            "typology": top["id"] if top and top["hypothesis_kind"] == "typology" else None,
+            "labels": labels(life, d),
+            "data_changed": num(life.counters["revisit"], "count", d["id"]) if life.counters["revisit"] else None,
+            "signatures": {"have": num(len(life.signatures), "count", d["id"]),
+                           "need": num(len(life.assignees), "count", started)},
+            "remaining": None if left is None else num(left, "hours", started),
+            "overdue": due is not None and now >= due}
+
+
+def dashboard(t: Trial, person: str) -> dict:
+    """Cases under review that this person is on, nearest deadline first, then the case opened first; never by a
+    score (2.1). Writes nothing: a row says what kind of case it is, not what is in it."""
+    rows = []
+    for c in cases(t.led):
+        life = t.led.life(c)
+        if life is None or life.status != "under_review" or person not in life.assignees:
+            continue
+        d = _latest_dossier(t.led, c)
+        if d is None:
+            continue
+        due = t.co.review_due(life)
+        rows.append(((due if due is not None else float("inf"), life.opened_offset, c), row(t, life, d)))
+    head = t.led.head()
+    return {"pending": num(len(rows), "count", f"ledger@{head['ledger_offset']}"),
+            "as_of": head["recorded_at"],
+            "rows": [r for _, r in sorted(rows, key=lambda x: x[0])]}
+
+
+# ---------- the dossier (2.2) ----------
+
+def conclusions(t: Trial, person: str, life) -> list[str]:
+    """12.H2: the three conclusions in an order of this person on this case; a third person, called in for a
+    disagreement, sees only the two outcomes in dispute and not who chose which (9 section 3.3)."""
+    pool = OUTCOMES
+    if life.disagree() and person not in life.signatures:
+        pool = tuple(sorted({s.outcome for s in life.signatures.values()}))
+    return sorted(pool, key=lambda o: hmac.new(t.seed, f"{person}|{life.case_id}|{o}".encode(),
+                                                   hashlib.sha256).digest())
+
+
+def open_case(t: Trial, person: str, case_id: str, version: int | None = None) -> dict:
+    life = _life(t, case_id)
+    _assigned(life, person)
+    try:
+        d = ds.open_dossier(t.tb, case_id, person, version, blind=life.read_mode == "sealed")
+    except ds.BuildError:
+        raise ApiError(404, "no_dossier") from None
+    except (WriteRejected, sqlite3.Error):
+        raise ApiError(503, "write_failed") from None                   # no record, no data (12.A1)
+    others = (set(life.signatures) | set(life.reviewed)) - {person}
+    return {"dossier": d,
+            "latest_version": life.dossier[1],
+            "case_head": t.led.case_head(case_id),
+            "conclusions": conclusions(t, person, life),
+            "independent": person not in life.signatures and bool(others),
+            "signed": person in life.signatures}
+
+
+# ---------- one person's batch (12.A2) ----------
+
+def _batch(t: Trial, person: str, life, body: dict) -> list[Submission]:
+    now = t.led.clock.now_us()
+    at = fmt_time(now)
+    dossier_id, version = life.dossier
+    subs = []
+    r = body.get("reviewed")
+    if r is not None:
+        p = {"dossier_id": dossier_id, "version": version, "outcome": r["outcome"],
+             "reason_codes": list(r["reason_codes"]), "review_seconds": int(body["review_seconds"])}
+        if r.get("questions"):
+            p["questions"] = list(r["questions"])
+        subs.append(Submission("DossierReviewed", p, at, "attested"))
+    for v in body.get("votes") or []:
+        extra = {"escalation": v["escalation"]} if v.get("escalation") else {}
+        if v["approve"]:
+            subs.append(Submission("ActionApproved", {"action_id": v["action_id"], "approved_by": person, **extra},
+                                   at, "attested"))
+        else:
+            subs.append(Submission("ActionRejected", {"action_id": v["action_id"], "rejected_by": person,
+                                                      "reason": v["reason"], **extra}, at, "attested"))
+    disp = body.get("disposition")
+    if disp is not None:
+        latest, ambiguous = approvals.case_state(t.led, life.case_id)
+        need = approvals.required(disp["outcome"], approvals.risky_clear(latest, ambiguous))
+        p = {"disposition_id": f"disp:{life.case_id}:{version}:{person}", "case_id": life.case_id,
+             "outcome": disp["outcome"], "decided_by": person, "approvals_required": str(need),
+             "rationale": disp["rationale"]}
+        if disp["outcome"] == "monitor":
+            p["monitor_until"] = fmt_time(now + int(disp["monitor_days"]) * DAY_US)
+        subs.append(Submission("DispositionRecorded", p, at, "attested"))
+    return subs
+
+
+def review(t: Trial, person: str, case_id: str, body: dict) -> dict:
+    """One write for the whole batch; the core checks 9.D1-9.D4 and who signs what (part 7) when it is written,
+    and a refusal writes nothing. Only the latest version takes a review (12.A4)."""
+    life = _life(t, case_id)
+    _assigned(life, person)
+    if life.dossier is None or body["version"] != life.dossier[1]:
+        raise ApiError(409, "stale_version")
+    subs = _batch(t, person, life, body)
+    if not subs:
+        raise ApiError(422, "empty_batch")
+    try:
+        got = t.led.append(subs, Identity("human", person, "ui"), {case_id: int(body["case_head"])})
+    except WriteRejected as e:
+        raise ApiError(422, e.code) from None
+    except sqlite3.Error:
+        raise ApiError(503, "write_failed") from None
+    t.co.tick(case_id)
+    return {"written": len(got)}
+
+
+__all__ = ["OUTCOMES", "ROLES", "ApiError", "Trial", "cases", "conclusions", "dashboard", "labels", "open_case",
+           "review"]
