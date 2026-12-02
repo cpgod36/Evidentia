@@ -16,6 +16,12 @@ def one(name, periods=4, **params):
     return build_cluster(RefType("X", "legit", ((name, params),)), 0, periods)
 
 
+def funded(name, periods=4, **params):
+    """The part after one investor who paid 100 in and is paid nothing back: the operator has money to spend."""
+    seed = ("investors", {"joins": 1, "until": 1, "deposit": 100, "rate": 0})
+    return build_cluster(RefType("X", "legit", (seed, (name, params))), 0, periods)
+
+
 def transfers(c):
     return [(e["payload"]["from_ref"], e["payload"]["to_ref"], e["payload"]["amount"])
             for e in c.led.scan(type_="TransferInitiated")]
@@ -197,8 +203,9 @@ def test_a_bidding_ring_lets_the_legs_that_have_not_won_pay_less():
 
 
 def test_a_fake_ring_pays_a_premium_over_what_was_paid_in():
-    c = one("ring", periods=1, legs=3, level=10, premium=10)
-    assert paid(c, "acc:op", "acc:r00_0") == [33 * UNIT]
+    c = funded("ring", periods=1, legs=3, level=10, premium=10)
+    assert paid(c, "acc:op", "acc:r10_0") == [33 * UNIT]
+    assert paid(one("ring", periods=1, legs=3, level=10, premium=10), "acc:op", "acc:r00_0") == [30 * UNIT]
 
 
 def test_a_ring_whose_operator_holds_the_first_leg():
@@ -244,15 +251,15 @@ def test_a_charity_pays_its_beneficiaries_a_share():
     assert paid(c, "acc:op", "acc:c0ben0") == [10 * UNIT] and paid(c, "acc:op", "acc:c0ben1") == [10 * UNIT]
 
 
-def test_a_drain_moves_a_share_of_the_balance_out_from_a_period():
-    c = one("skim", periods=3, share=10, **{"from": 1})
-    assert paid(c, "acc:op", "acc:s0out") == [100 * UNIT, 90 * UNIT]
+def test_a_skim_moves_a_share_of_the_balance_out_from_a_period():
+    c = funded("skim", periods=3, share=10, **{"from": 1})
+    assert paid(c, "acc:op", "acc:s1out") == [10 * UNIT, 9 * UNIT]
 
 
 def test_an_account_pays_at_most_its_balance():
     c = one("investors", periods=3, joins=1, until=1, deposit=100, rate=2000, lag=1)
     out = paid(c, "acc:op", "acc:i00")
-    assert out == [1_100 * UNIT]                                       # all it had; then nothing is left to pay
+    assert out == [100 * UNIT]                                         # all it had; then nothing is left to pay
 
 
 def test_the_inflow_counts_payments_into_the_operator_from_the_cluster_only():

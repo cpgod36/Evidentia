@@ -366,14 +366,21 @@ class RefCluster:
         return self.ends[age] if 0 <= age < len(self.ends) else None
 
 
-def build_cluster(rt: RefType, seed: int, periods: int, period_days: int = 7, verified_op: bool = False) -> RefCluster:
+def build_cluster(rt: RefType, seed: int, periods: int, period_days: int = 7, verified_op: bool = False,
+                  setup=None) -> RefCluster:
+    """`setup` (run_core.Setup): the policy and packs to install first, so the packs' indicators can be read on the
+    cluster (6.3: "only clusters where j is met")."""
     rng = random.Random(f"{rt.id}|{seed}")
     w = Writer(f"{rt.id}|{seed}")
+    policy = "policy:ref"
+    if setup is not None:
+        from .run_core import POLICY_VERSION, install
+        install(w.led, setup)
+        policy = POLICY_VERSION
     op = w.party("op", verified=verified_op or any(name == "shop" and p.get("verified") for name, p in rt.parts))
-    w.pay("ext:own", op, 1_000 * UNIT)
     w.watch = op
     parts = [KINDS[name](w, rng, f"{name[0]}{i}", params) for i, (name, params) in enumerate(rt.parts)]
-    _case(w, op, w.clock.now_us() + (periods * period_days + 1) * DAY_S * 1_000_000)
+    _case(w, op, w.clock.now_us() + (periods * period_days + 1) * DAY_S * 1_000_000, policy)
     ends, inflow = [], []
     for k in range(periods):
         w.got = 0
@@ -385,7 +392,7 @@ def build_cluster(rt: RefType, seed: int, periods: int, period_days: int = 7, ve
     return RefCluster(rt.id, seed, w.led, ends, inflow, [dict(p.p) for p in parts])
 
 
-def _case(w: Writer, op: str, end_us: int) -> None:
+def _case(w: Writer, op: str, end_us: int, policy: str) -> None:
     """The cluster as the tools see it: the operator is its core, and a case looks at its account from the start
     to `end_us`, so a measure may read it at any age."""
     start, end = w.now(), fmt_time(end_us)
@@ -397,7 +404,7 @@ def _case(w: Writer, op: str, end_us: int) -> None:
     p = {"case_id": CASE, "trigger_kind": "alert", "trigger_ref": first, "subject_cluster_ref": f"{CLUSTER}@1",
          "scope": {"accounts": [op], "institutions": ["inst:ref"], "window": {"from": start, "to": end}},
          "budget": {"tool_calls": 10 ** 6, "tokens": 10 ** 9, "deadline": end}, "priority": "1",
-         "read_mode": "open", "policy_version": "policy:ref", "key_ref": "key:ref"}
+         "read_mode": "open", "policy_version": policy, "key_ref": "key:ref"}
     st = {"case_id": CASE, "from_status": "opened", "reason_code": "started", "to_status": "investigating"}
     w.led.append([Submission("CaseOpened", p, w.now(), "observed"),
                   Submission("CaseStatusChanged", st, w.now(), "observed")], COORD, {CASE: 0})
@@ -408,16 +415,19 @@ def _case(w: Writer, op: str, end_us: int) -> None:
 class ReferenceSet:
     """`per_type` clusters of each type, seeds 0.., each `periods` periods long, built when first asked for."""
 
-    def __init__(self, types: list[RefType], per_type: int, periods: int, period_days: int = 7):
+    def __init__(self, types: list[RefType], per_type: int, periods: int, period_days: int = 7, setup=None):
         self.types = {t.id: t for t in types}
         self.per_type, self.periods, self.period_days = per_type, periods, period_days
+        self.setup = setup
         self._built: dict[str, list[RefCluster]] = {}
 
     @property
     def version(self) -> str:
         recipe = {t.id: {"side": t.side, "parts": [[n, p] for n, p in t.parts]} for t in self.types.values()}
+        packs = sorted(self.setup.runs) if self.setup is not None else []
+        values = dict(self.setup.values) if self.setup is not None else {}
         return "refset:" + content_hash([BUILDER_VERSION, recipe, self.per_type, self.periods,
-                                         self.period_days])[:16]
+                                         self.period_days, packs, values])[:16]
 
     def side(self, side: str) -> list[str]:
         return sorted(t for t, rt in self.types.items() if rt.side == side)
@@ -425,7 +435,8 @@ class ReferenceSet:
     def clusters(self, type_id: str) -> list[RefCluster]:
         if type_id not in self._built:
             rt = self.types[type_id]
-            self._built[type_id] = [build_cluster(rt, s, self.periods, self.period_days) for s in range(self.per_type)]
+            self._built[type_id] = [build_cluster(rt, s, self.periods, self.period_days, setup=self.setup)
+                                    for s in range(self.per_type)]
         return self._built[type_id]
 
 
