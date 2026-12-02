@@ -10,13 +10,16 @@
 2. Long và agent của Long **không bao giờ** merge, approve hay bấm "Merge" PR nào, kể cả khi GitHub cho phép.
 3. Không ai push thẳng lên `main`. Mọi thay đổi vào `main` đi qua PR.
 4. Không force-push lên nhánh của người khác. Không xóa nhánh của người khác.
-5. Agent không tự commit, push hay mở PR khi người dùng chưa bảo. Agent không merge, trong mọi trường hợp.
+5. Agent không tự commit, push hay mở PR khi người dùng chưa bảo.
+6. Agent không merge, với một ngoại lệ: agent của Cao được merge PR của chính Cao khi Cao đã cho phép, toàn bộ test đạt, `ruff check .` sạch, PR đủ bốn mục ở mục 8, và không còn chỗ đặc tả nào chờ Cao quyết. Agent của Long không merge, trong mọi trường hợp.
 
 ## 2. Chia việc
 
 1. **Long không làm frontend.** Long và agent của Long không tạo hay sửa giao diện: React, HTML, CSS, TypeScript, thư mục `web/`, hay mã trong `mo-phong/`. Giao diện là việc của Cao.
 2. Mỗi người chỉ sửa thư mục mình giữ, theo bảng ở [docs/phan-cong.md](docs/phan-cong.md). Cần sửa chỗ của người kia thì hỏi trước, hoặc ghi rõ lý do trong PR.
 3. Long không sửa lõi `src/evidentia/`. Cần lõi thêm hay đổi gì thì báo Cao.
+4. Bản thiết kế giao diện không vào kho. Không commit thư mục `mo-phong/`, liên kết tới bản thiết kế hay ảnh chụp màn thiết kế. Giao diện chỉ được tả bằng lời ở phần 12 của đặc tả. Tệp `.html`, `.css`, `.tsx`, `.jsx` và tệp ảnh chỉ được nằm trong `web/`. `tests/test_repo_rules.py` kiểm các điều này.
+5. Bộ sinh nối với giao diện chỉ qua hợp đồng ở [docs/phan-cong.md](docs/phan-cong.md), mục L2 "Nối với giao diện". Bộ sinh không làm theo con số trên màn hình mẫu.
 
 ## 3. Đặc tả là nguồn sự thật
 
