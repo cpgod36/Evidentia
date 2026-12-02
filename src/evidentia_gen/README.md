@@ -226,7 +226,8 @@ nhỏ về tính giống byte và không phải bằng chứng chất lượng p
 hai giai đoạn; số dư/thứ tự bút toán khớp tính lại từ sự kiện, không âm ví khách, chuỗi hash hợp lệ ở
 cả hai mốc. [Báo cáo cùng hash nguồn](../../tests/gen/results/composed-10000-seed31.json).
 
-Lượt này dùng sổ trong bộ nhớ, chưa đo ghi tệp lớn, cụm của lõi hay toàn bộ 32 tuần. Thời gian chạy có
+Lượt 8+1 tuần trên là bản chụp trong bộ nhớ trước đây; lượt 32 tuần ghi tệp được báo riêng bên dưới.
+Chưa đo cụm lõi. Thời gian chạy có
 kiểm thử khác chạy đồng thời, không dùng để so hiệu năng. Bằng chứng giống byte vẫn ở kiểm thử nhỏ.
 Chạy lại bộ thu bằng `uv run python -m tests.gen.measure_composed_world --output luu-tru/world-v5-seed31`.
 Thư mục đầu ra phải mới; có thể truyền `--seed` để kiểm tra seed tinh chỉnh khác. Bộ thu không gọi model,
@@ -263,3 +264,22 @@ hash giữa bộ nhớ/tệp, ghi từng lần/theo nhóm và sau mở lại. Kh
 `progress.json` được thay nguyên tử trong khi chạy; chỉ `report.json` có trạng thái `complete` là kết quả
 hoàn tất. Bộ thu từ chối ghi đè thư mục cũ và phát hiện mã nguồn/bộ thu thay đổi giữa lượt đo. Không hỗ trợ
 tiếp tục trạng thái nguồn sau khi tiến trình dừng; lượt lỗi được giữ riêng, không báo thành công.
+
+### Kết quả đủ 32 tuần trên tệp SQLite
+
+Ngày 02/12/2026, seed tinh chỉnh 31, đủ 10.000 khách: **6,149,290 sự kiện** trong 32 tuần,
+tệp sổ **10,176,012,288 byte (10.176 GB)** sau khi đóng; tệp khóa
+**32,768 byte**. Tổng thời gian thực **30.55 phút**
+(1832.72s), trong đó sinh 1671.95s, kiểm lại
+159.83s và commit nhóm 0.02s. Đầu lượt có bộ kiểm thử
+khác chạy đồng thời; đây là thời gian thực đo, không phải phép so hiệu năng có cô lập.
+Giữ cấu hình SQLite **DELETE/FULL**, dùng **Ledger.group()** từ main #42.
+
+Chuỗi hash hợp lệ ở cuối tuần 8 và 32. Số dư và posting_seq khớp tính lại từ sự kiện, không ví khách âm;
+toàn bộ 10.000 khách có giao dịch và bút toán chi trước lẫn trong giai đoạn kịch bản. Đóng rồi mở lại tệp
+cho cùng head cuối. Prefix tuần 1 khớp cả hai lượt trong bộ nhớ đủ dân số; các mốc 8+1 tuần cũng khớp
+bản đo lịch sử. Mã nguồn và bộ thu không thay đổi giữa lượt, giống từng byte với bản đã rebase.
+
+[Báo cáo đủ từng loại, từng tuần, hash và cấu hình](../../tests/gen/results/composed-sqlite-32w-10000-seed31.json).
+Tệp SQLite lớn được giữ ngoài kho mã, không nằm trong commit. Không dùng kết quả này để khẳng định
+chất lượng phát hiện hay mức bảo đảm mất điện của cấu hình mặc định.
