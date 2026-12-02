@@ -660,9 +660,23 @@ def case_policy(tb: Toolbox, case_id: str, offset: int) -> dict:
     return {}
 
 
+@dataclass(frozen=True)
+class Measured:
+    """A core predicate's value with the coverage of the tool call it was computed on (part 3, 4.2)."""
+    value: object
+    coverage: Fraction | None
+
+
+def _call_coverage(meta: dict) -> Fraction | None:
+    from .claims import coverage
+    c = meta.get("coverage")
+    return coverage(c["visible"], c["blind"]) if isinstance(c, dict) else c
+
+
 def _core_values(tb: Toolbox, case: Case, offset: int, period: int) -> dict:
     """The core predicates a pack's expressions may name, computed by the same predicates the checker runs, on the
-    rows of the case's own tools at the pack's period. A predicate short of its n_min is left out: not evaluable."""
+    rows of the case's own tools at the pack's period, with that call's coverage. A predicate short of its n_min is
+    left out: not evaluable."""
     from .predicates import COMPUTE, NotEvaluable
     netpos, netpos_meta, _ = tb._t_counterparty_net_position(case, {"period": period}, offset)
     curve, curve_meta, _ = tb._t_growth_curve(case, {"period": period}, offset)
@@ -672,7 +686,7 @@ def _core_values(tb: Toolbox, case: Case, offset: int, period: int) -> dict:
                                    ("new_payer_series", curve, curve_meta, {}),
                                    ("period_balance", curve, curve_meta, {})):
         try:
-            out[name] = COMPUTE[name](rows, args, meta)
+            out[name] = Measured(COMPUTE[name](rows, args, meta), _call_coverage(meta))
         except NotEvaluable:
             pass
     return out
