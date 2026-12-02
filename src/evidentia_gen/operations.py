@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from evidentia.canon import canonical, fmt_time
+from evidentia.canon import canonical, fmt_time, parse_time
 from evidentia.ledger import Identity, Ledger, Submission
 
 from .seed import SeededIds
@@ -20,10 +20,16 @@ class WorldWriter:
             raise ValueError("generator requires a synthetic ledger")
         self.ledger, self.sender = ledger, sender
 
-    def append(self, events: list[tuple[str, dict]]) -> list[dict]:
+    def append(self, events: list[tuple[str, dict]], *, occurred_at: str | int | None = None) -> list[dict]:
         # Danh mục của sổ được nạp từ YAML; không có bản sao danh sách sự kiện trong bộ sinh.
         batch = []
-        now = fmt_time(self.ledger.clock.now_us())
+        if occurred_at is None:
+            occurred_at = self.ledger.clock.now_us()
+        if isinstance(occurred_at, str):
+            occurred_at = parse_time(occurred_at)
+        if type(occurred_at) is not int:
+            raise TypeError("occurred_at must be a UTC string or integer microseconds")
+        now = fmt_time(occurred_at)
         for name, payload in events:
             spec, _ = self.ledger.cat.spec(name)
             if spec.family != "world":
@@ -32,12 +38,50 @@ class WorldWriter:
             batch.append(Submission(name, payload, now, assertion, schema_version=self.ledger.cat.version))
         return self.ledger.append(batch, self.sender)
 
+    def correct(self, event_ref: str, payload: dict, *, reason_code: str,
+                occurred_at: str | int | None = None) -> dict:
+        """Ghi toàn bộ payload đúng; không tự sửa trạng thái tiền trong Operations."""
+        original = self.ledger.get(event_ref)
+        if original is None or original.get("locked"):
+            raise ValueError("original event is unavailable")
+        spec, correction = self.ledger.cat.spec(original["type"])
+        if spec.family != "world":
+            raise ValueError("generator may only correct world events")
+        if correction:
+            original = self.ledger.get(original["payload"]["corrects_id"])
+            if original is None or original.get("locked"):
+                raise ValueError("original event is unavailable")
+        if not isinstance(payload, dict) or {"corrects_id", "correction_reason"} & payload.keys():
+            raise ValueError("supply the complete base payload without correction metadata")
+        for name in spec.key:
+            if name in spec.fields and name in payload and payload[name] != original["payload"].get(name):
+                raise ValueError("correction cannot change a natural-key payload field")
+        if not isinstance(reason_code, str) or not reason_code:
+            raise ValueError("correction requires a reason code")
+        return self.append([(spec.name + "Corrected", {
+            **payload, "corrects_id": original["id"], "correction_reason": reason_code,
+        })], occurred_at=original["occurred_at"] if occurred_at is None else occurred_at)[0]
+
 
 @dataclass
 class _Account:
     internal: bool
     balance: int = 0
     sequence: int = 0
+
+
+@dataclass
+class _Movement:
+    source: str
+    target: str
+    amount: int
+    occurred_at: str
+    from_ref: str
+    to_ref: str
+    rail: str
+    completed: bool
+    is_refund: bool = False
+    refunded: int = 0
 
 
 class Operations:
@@ -49,6 +93,7 @@ class Operations:
         self.writer, self.ids, self.policy = writer, ids, policy
         self._accounts: dict[str, _Account] = {}
         self._party_kinds: dict[str, str] = {}
+        self._movements: dict[str, _Movement] = {}
         self._done: dict[str, tuple[bytes, str]] = {}
 
     def _existing(self, kind: str, key: str, values: dict) -> str | None:
@@ -145,36 +190,89 @@ class Operations:
             (source, payer, "debit", -1), (target, payee, "credit", 1),
         )]
 
-    def _move(self, key: str, values: dict, source: str, target: str, amount: int, start: tuple[str, dict]) -> str:
+    def _move(self, key: str, values: dict, source: str, target: str, amount: int, start: tuple[str, dict], *,
+              complete: bool = True, reversal_of: str | None = None, reason_code: str | None = None) -> str:
+        if type(complete) is not bool:
+            raise TypeError("complete must be a boolean")
         if old := self._existing("movement", key, values):
             return old
         ref = self.ids.ref("transfer", key)
         postings = self._postings(ref, source, target, amount)
-        self._record("movement", key, values, [start, ("TransferCompleted", {
-            "transfer_id": ref, "completed_at": fmt_time(self.writer.ledger.clock.now_us()),
-        }), *postings], ref)
+        occurred_at = fmt_time(self.writer.ledger.clock.now_us())
+        events = [start]
+        if complete:
+            events.append(("TransferCompleted", {"transfer_id": ref, "completed_at": occurred_at}))
+        events.extend(postings)
+        if reversal_of is not None:
+            events.append(("TransferReversed", {
+                "transfer_id": reversal_of, "reversal_transfer_id": ref, "reason_code": reason_code,
+            }))
+        self._record("movement", key, values, events, ref)
         self._accounts[source].balance -= amount
         self._accounts[target].balance += amount
         self._accounts[source].sequence += 1
         self._accounts[target].sequence += 1
+        p = start[1]
+        self._movements[ref] = _Movement(
+            source, target, amount, occurred_at,
+            p["from_ref"] if start[0] == "TransferInitiated" else p["from_external_account"],
+            p["to_ref"] if start[0] == "TransferInitiated" else p["to_account_id"],
+            p.get("rail", "interbank_fast"), complete, is_refund=reversal_of is not None,
+        )
         return ref
 
-    def transfer(self, key: str, source: str, target: str, amount: int, *, rail: str = "internal") -> str:
-        values = {"source": source, "target": target, "amount": amount, "rail": rail}
+    def transfer(self, key: str, source: str, target: str, amount: int, *, rail: str = "internal",
+                 complete: bool = True) -> str:
+        values = {"source": source, "target": target, "amount": amount, "rail": rail, "complete": complete}
         ref = self.ids.ref("transfer", key)
         return self._move(key, values, source, target, amount, ("TransferInitiated", {
             "transfer_id": ref, "end_to_end_id": self.ids.ref("end_to_end", key),
             "rail": rail, "from_ref": source, "to_ref": target, "amount": amount, "currency": self.policy.currency,
-        }))
+        }), complete=complete)
 
-    def deposit(self, key: str, account: str, amount: int, *, clearing: str, external_key: str) -> str:
+    def deposit(self, key: str, account: str, amount: int, *, clearing: str, external_key: str,
+                complete: bool = True) -> str:
         if not self._accounts[clearing].internal:
             raise ValueError("deposit requires an internal clearing account")
-        values = {"account": account, "amount": amount, "clearing": clearing, "external_key": external_key}
+        values = {"account": account, "amount": amount, "clearing": clearing,
+                  "external_key": external_key, "complete": complete}
         ref = self.ids.ref("transfer", key)
         return self._move(key, values, clearing, account, amount, ("InboundTransferReceived", {
             "transfer_id": ref, "end_to_end_id": self.ids.ref("end_to_end", key), "to_account_id": account,
             "amount": amount, "currency": self.policy.currency,
             "from_external_account": self.ids.ref("external", external_key),
             "from_institution": self.ids.ref("institution", external_key),
-        }))
+        }), complete=complete)
+
+    def complete(self, transfer: str) -> str:
+        """Phát sự kiện hoàn tất đã xảy ra tại nguồn, có thể nhận muộn sau nhiều bút toán khác."""
+        movement = self._movements[transfer]
+        if not movement.completed:
+            self.writer.append([("TransferCompleted", {
+                "transfer_id": transfer, "completed_at": movement.occurred_at,
+            })], occurred_at=movement.occurred_at)
+            movement.completed = True
+        return transfer
+
+    def refund(self, key: str, transfer: str, amount: int | None = None, *, reason_code: str) -> str:
+        """Hoàn một phần hoặc toàn bộ số còn lại; giao dịch đảo và liên kết cùng một lô."""
+        values = {"original": transfer, "amount": amount, "reason_code": reason_code}
+        if old := self._existing("movement", key, values):
+            return old
+        original = self._movements[transfer]
+        if not original.completed or original.is_refund:
+            raise ValueError("refund requires a completed original movement, not another refund")
+        if not isinstance(reason_code, str) or not reason_code:
+            raise ValueError("refund requires a reason code")
+        remaining = original.amount - original.refunded
+        resolved = remaining if amount is None else amount
+        if type(resolved) is not int or not 0 < resolved <= remaining:
+            raise ValueError("refund amount must be positive and within the remaining original amount")
+        ref = self.ids.ref("transfer", key)
+        self._move(key, values, original.target, original.source, resolved, ("TransferInitiated", {
+            "transfer_id": ref, "end_to_end_id": self.ids.ref("end_to_end", key), "rail": original.rail,
+            "from_ref": original.to_ref, "to_ref": original.from_ref, "amount": resolved,
+            "currency": self.policy.currency,
+        }), reversal_of=transfer, reason_code=reason_code)
+        original.refunded += resolved
+        return ref

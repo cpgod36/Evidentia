@@ -27,6 +27,37 @@ Một lần nạp/chuyển ghi sự kiện khởi đầu, hoàn tất và hai b�
 chỉ cập nhật sau khi lô được chấp nhận. Dùng lại khóa thao tác với cùng tham số trả kết quả cũ,
 không chi lần hai; đổi tham số trên cùng khóa là lỗi. Các khóa thao tác là nội bộ và không ra giao diện.
 
+## Thao tác cho dữ liệu thay đổi
+
+Đây là các thành phần chuẩn bị cho K9, chưa phải bộ cài lỗi K9 tự động:
+
+- `ops.refund(key, transfer, amount=None, reason_code=...)`: hoàn một phần hoặc toàn bộ phần còn lại
+  của giao dịch đã phát hoàn tất. Ghi giao dịch đảo, hai bút toán và `TransferReversed` trong cùng lô
+  5 sự kiện. Tổng các lần hoàn không vượt gốc, không chi quá tiền hiện còn ở ví nhận; gọi lại cùng
+  khóa không hoàn hai lần, kể cả khi `amount=None`. Hoàn khoản nạp ngoài trả về đúng đối tác ngoài
+  trong sự kiện, với bút toán đối ứng qua tài khoản `internal`. Chưa hỗ trợ hoàn một giao dịch đảo.
+- `ops.transfer(..., complete=False)` hoặc `ops.deposit(..., complete=False)`: ghi khởi đầu và hai
+  bút toán đúng lúc nguồn hạch toán, giữ thứ tự `posting_seq` và số dư ngay cả khi có giao dịch khác.
+  Sau đó lịch gọi `ops.complete(transfer)` tại thời điểm giao nhận muộn. `occurred_at` và `completed_at`
+  giữ thời điểm thật ở nguồn, `recorded_at` lấy thời điểm giao nhận. Phát hoàn tất không ghi lại bút toán.
+  Đây là mô phỏng sự kiện hoàn tất đến muộn, không tự tạo lỗ `posting_seq` hay trì hoãn toàn bộ lô tiền.
+- `writer.append(events, occurred_at=...)`: lớp ghi nguồn có thể cung cấp thời điểm xảy ra khác thời
+  điểm nhận; thời gian vẫn được tầng ghi kiểm. Không tua ngược đồng hồ để giả lập dữ liệu đến muộn.
+- `writer.correct(event_ref, full_payload, reason_code=..., occurred_at=...)`: ghi sự kiện `Corrected`
+  với **toàn bộ** payload đúng. Tham chiếu một bản đính chính cũ vẫn được đưa về bản gốc. Mặc định giữ
+  thời điểm xảy ra gốc; có thể sửa thời điểm bằng tham số. Không ghi đè sự kiện cũ. Helper giữ nguyên
+  các trường payload thuộc khóa tự nhiên trong YAML và không nhận metadata đính chính do bên gọi tự điền.
+
+`correct` là lớp ghi sự kiện thô, không sửa lại bộ nhớ số dư, lịch sử hoàn tiền hay khóa idempotency
+trong `Operations`. Dùng nó cho thông tin mô tả không đổi bút toán. Đính chính tiền, tài khoản hoặc
+chuỗi hạch toán khi nguồn vẫn đang chạy cần cơ chế đồng bộ riêng, chưa có trong bước này.
+Từ PR #15, lõi chặn đổi khóa đơn theo 1.Q18; `DeviceBound` có khóa ghép vẫn được đổi một đầu.
+Helper hiện giữ ràng buộc bảo thủ cho cả khóa ghép; Cao đã đồng ý có thể giữ giới hạn này.
+
+`tests/gen/test_fault_operations.py` kiểm hoàn nhiều phần, hoàn khoản nạp ngoài, lỗi ghi không tiêu mất
+hạn mức hoàn, hoàn tất đến muộn khi có giao dịch xen giữa, đọc tại offset trước khi nhận, đính chính
+nhiều lần/cùng nguồn/đầy đủ payload, cùng tính bất biến theo lịch và byte SQLite/tệp khóa.
+
 ## Cách dùng tối thiểu
 
 ```python
@@ -64,7 +95,9 @@ sự kiện từ YAML, tính nguyên tử khi bị từ chối và tính ghi m�
 `background.py` bổ sung `BackgroundPopulation` và `load_background_policy()`. Chính sách khởi điểm
 trong `background.yaml` có phiên bản: mặc định 10.000 khách, 8 tuần nền và tiếp tục sinh hoạt trong
 24 tuần dành cho kịch bản. Đây là nền chung; chưa dựng các nhóm hụi/shop/quỹ của bảng `background`
-trong `kich-ban.yaml`. Cách hiểu số nhóm và nơi đặt tham số K1–K4 đang được trao đổi ở issue #3.
+trong `kich-ban.yaml`. Cao đã chốt ở issue #3: hụi/quỹ là số nhóm/dây, shop/startup là tổ chức;
+thành viên rút từ 9.000 người và được tham gia nhiều nhóm. Tham số riêng đặt trong gói bộ sinh,
+có phiên bản; số nào đã có trong `kich-ban.yaml` phải đọc từ đó, không sửa đặc tả.
 
 Mỗi khách có ngày mở được xáo theo seed trước giai đoạn nền, chủ thể, tài khoản, KYC và thiết bị riêng.
 Theo tuần, khách mở phiên, nạp từ một nguồn ngoài, chi cho một khách khác và có thể rút tiền mặt.
@@ -98,6 +131,7 @@ chuỗi hash hợp lệ ở cả hai mốc, không phát sự kiện ngoài họ
 [Báo cáo quy mô và hash mã/chính sách](../../tests/gen/results/background-10000-seed31.json).
 Lượt này dùng `Ledger(":memory:")`; lượt ghi tệp đã dừng vì I/O chậm. Chưa xác nhận hiệu năng ghi
 tệp ở quy mô này. Bằng chứng so byte SQLite và tệp khóa là các test quy mô nhỏ, được ghi riêng.
+Báo cáo này là bản chụp phần nền trong PR #13; không phải lượt chạy lại 10.000 khách với các thao tác mới.
 
 Chưa có K1–K14, nhóm nền chuyên biệt, bộ cài lỗi, xuất đáp án, hồi phục trạng thái nguồn sau khởi động lại
 hay điều khiển từ giao diện. Chưa công bố `build_world` hoặc `inject` dạng giả để tránh bị hiểu là đã thực hiện
