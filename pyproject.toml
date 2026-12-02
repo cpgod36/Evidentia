@@ -19,7 +19,7 @@ build-backend = "hatchling.build"
 packages = ["src/evidentia", "src/evidentia_gen"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "do-model"]
 addopts = "-q"
 
 [tool.ruff]

@@ -20,6 +20,7 @@
 | `docs/dac-ta/`, `docs/thiet-ke.md` | Cao; Long đề xuất sửa qua PR |
 | `src/evidentia_gen/`, `tests/gen/` (bộ sinh) | Long |
 | `src/evidentia_ref/`, `tests/ref/` (cài đặt thứ hai) | Long |
+| `do-model/` (bộ đo model và kết quả đo) | Chung |
 | Kho `evidentia-dap-an` (đáp án, riêng tư) | Long tạo, mời Cao |
 | `README.md`, `SETUP.md`, `AGENTS.md`, `pyproject.toml`, `uv.lock` | Chung; sửa qua PR, ghi lý do |
 

@@ -48,6 +48,18 @@ def summary(text):
     return result
 
 
+def _stop_process(proc):
+    """Dừng tiến trình đo; thu hồi cả tiến trình không đáp lại terminate."""
+    if proc.poll() is not None:
+        return
+    proc.terminate()
+    try:
+        proc.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("model")
@@ -89,9 +101,7 @@ def main():
                     samples.flush()
                     time.sleep(2)
         finally:
-            if proc.poll() is None:
-                proc.terminate()
-                proc.wait(timeout=15)
+            _stop_process(proc)
     metadata["exit_code"] = proc.returncode
     metadata["finished_at"] = datetime.now(UTC).isoformat()
     metadata["wall_seconds"] = round(time.monotonic() - started, 3)

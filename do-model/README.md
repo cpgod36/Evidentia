@@ -67,3 +67,13 @@ Lượt đo lỗi vẫn giữ log và không được trình bày như kết qu�
 ## Số trên CPU (01/12, máy Cao)
 
 Xem bảng ở [docs/cong-cu-demo.md](../docs/cong-cu-demo.md) mục 7. Mẫu nhỏ, chỉ đủ để loại model kém, không đủ để công bố.
+
+## Kiểm tra bộ thu GPU
+
+`uv run pytest` cũng chạy các kiểm thử dọn tiến trình trong `do-model/test_measure_gpu.py`.
+Chạy riêng: `uv run pytest -o addopts="" -q do-model/test_measure_gpu.py`.
+
+Các kiểm thử này không gọi Ollama, GPU hay model. Chúng mô phỏng tiến trình đo thoát bình thường,
+đáp lại terminate, kẹt quá hạn 15 giây và bị ngắt khi đo. Nếu terminate quá hạn, bộ thu kill rồi wait
+để thu hồi tiến trình; lỗi quá hạn không che mất ngắt bàn phím ban đầu. Đây là kiểm thử đường dọn
+tiến trình, không phải lượt đo model mới.
