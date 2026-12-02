@@ -4,6 +4,8 @@
     open_case(t, person, case, version)  ->  RecordAccessed first, then the dossier (12.A1, 9.H6)
     review(t, person, case, body)        ->  one person's batch, all or nothing (12.A2), on the latest version (12.A4)
     what_if(t, person, case, account)    ->  leave one core account out and read the indicators again (12.B1-B8)
+    flows(t, person, case, week)         ->  the money map of the dossier up to a week (2.3)
+    transactions(t, person, case, refs)  ->  the transfers behind an indicator, an edge or a step
 
 The screens compute nothing (12.G1): every number goes out as `{value, unit, ref}` and every label as a key the
 screen turns into its short name. An error is `{code, message_key}` and never carries data of a case (12.A5). The
@@ -19,7 +21,7 @@ import sqlite3
 import threading
 from dataclasses import dataclass, field
 
-from .. import approvals
+from .. import approvals, flowmap
 from .. import dossier as ds
 from ..canon import fmt_time
 from ..coordinator import Coordinator
@@ -193,6 +195,31 @@ def what_if(t: Trial, person: str, case_id: str, account: str) -> dict:
         raise ApiError(REFUSED[e.code], e.code) from None
     except (WriteRejected, sqlite3.Error):
         raise ApiError(503, "write_failed") from None
+
+
+# ---------- the money map and its transfers (2.3, 5.2) ----------
+
+MAP_REFUSED = {"no_dossier": 404, "bad_week": 422, "too_many_refs": 422, "not_in_case": 422}
+
+
+def _read_map(t: Trial, person: str, case_id: str, read):
+    """A person on the case; a refusal writes nothing; RecordAccessed first or no data (12.A1)."""
+    life = _life(t, case_id)
+    _assigned(life, person)
+    try:
+        return read(life.read_mode == "sealed")
+    except flowmap.MapRefused as e:
+        raise ApiError(MAP_REFUSED[e.code], e.code) from None
+    except (WriteRejected, sqlite3.Error):
+        raise ApiError(503, "write_failed") from None
+
+
+def flows(t: Trial, person: str, case_id: str, week: int | None = None) -> dict:
+    return _read_map(t, person, case_id, lambda blind: flowmap.flows(t.tb, case_id, person, week, blind))
+
+
+def transactions(t: Trial, person: str, case_id: str, refs: list[str]) -> dict:
+    return _read_map(t, person, case_id, lambda blind: flowmap.transactions(t.tb, case_id, person, refs, blind))
 
 
 # ---------- one person's batch (12.A2) ----------
