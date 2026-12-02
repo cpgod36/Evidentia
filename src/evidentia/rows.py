@@ -49,9 +49,11 @@ ROW_TYPES = {t.name: t for t in (
     _t("R_member", ["ref:S2", "tier", "tier_noflow", "c", "families"], ("ref",)),
     _t("R_event", ["offset", "type", "id", "payload:S2"], ("offset",)),
     _t("R_attr", ["field", "value:S2"], ("field",)),
+    _t("R_indicator", ["indicator_id", "state", "value", "threshold", "coverage", "is_core"], ("indicator_id",)),
+    _t("R_lookalike", ["look_alike_id", "test_id", "state", "explains"], ("look_alike_id", "test_id")),
 )}
 
-READ_ONLY_ROWS = {"R_event", "R_attr"}         # no predicate runs on them
+READ_ONLY_ROWS = {"R_event", "R_attr", "R_indicator", "R_lookalike"}   # no predicate runs on them
 
 
 def jsonable(v):
