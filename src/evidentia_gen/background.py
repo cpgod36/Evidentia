@@ -197,6 +197,7 @@ class BackgroundPopulation:
                                         self.ids.ref("party", f"resident/{i}"),
                                         self.ids.ref("device", f"resident/{i}")) for i in range(policy.population))
         self._expense_amounts: dict[str, int] = {}
+        self.available_balance = self.ops.balance
         self._income_periods = tuple(policy.income_profiles[self._weighted_index(
             "income-profile", i, weights=tuple(profile.weight for profile in policy.income_profiles)
         )].period_weeks for i in range(policy.population))
@@ -360,7 +361,7 @@ class BackgroundPopulation:
 
     def _expense_amount(self, key: str, i: int, desired: int) -> int:
         if key not in self._expense_amounts:
-            self._expense_amounts[key] = min(desired, self.ops.balance(self.residents[i].account))
+            self._expense_amounts[key] = min(desired, self.available_balance(self.residents[i].account))
         return self._expense_amounts[key]
 
     def _spend(self, key: str, i: int, target: str, desired: int, *, rail: str = "internal") -> None:

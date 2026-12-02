@@ -1,0 +1,9 @@
+# Tham số khởi điểm quỹ chung; số nhóm đọc từ cơ cấu nền theo profile.
+version: 1
+count_key: L7_quy_nhom
+members_min: 3
+members_max: 6
+contribution: 10000
+collect_day: 5
+pay_day: 6
+pay_period_weeks: 2

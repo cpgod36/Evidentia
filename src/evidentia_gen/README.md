@@ -405,3 +405,34 @@ hay tạo kho riêng `evidentia-dap-an`. Khi nối ở bước sau, bộ sinh c�
 `ledger` đã dựng cùng `protected_roots` khi chạy dưới dạng wheel, gắn đúng `profile`,
 `ledger_head_hash = ledger.head()["hash"]`, `started_at` theo đồng hồ giả lập và `entity_ids` là mã
 `id:<64 ký tự hex thường>` lấy trực tiếp từ `PartyRegistered.party_id` / `AccountOpened.account_id` của sổ đó.
+
+## Lịch quỹ nhóm cùng đời sống nền
+
+`FundBackground(world, load_fund_policy())` gắn vào nguồn ghép trước lần `advance` đầu tiên. Số quỹ đọc
+từ `composition.groups`, theo khóa chính sách `L7_quy_nhom`; khi cơ cấu đã co cho demo thì số quỹ cũng co.
+Không thêm khách. Mỗi nhóm chọn ổn định theo seed 3–6 người góp, một người giữ và một người thụ hưởng
+riêng từ pool cá nhân. Các nhóm có thể trùng người; thành viên mỗi nhóm cố định qua các tuần.
+
+Tham số có phiên bản ở `funds.yaml`: góp tối đa 10.000 vào ngày thứ 5, chi vào ngày thứ 6 mỗi hai tuần.
+Khoản góp giới hạn bởi tiền khả dụng thực tế; hết tiền thì không góp, không tự nạp bù. Đây là lựa chọn
+khởi điểm cho quỹ chung mục đích, chưa hiệu chỉnh theo bộ phát hiện hoặc dữ liệu thực.
+Mỗi thao tác có phiên nguồn, dùng chung thao tác chuyển tiền; không ghi nhãn nhóm hay kết luận hợp pháp.
+
+Tiền đang giữ được trừ khỏi ngân sách sinh hoạt qua `world.available_balance`. Khi tính khoản chi cá nhân
+hoặc thương mại, nguồn dùng tiền chưa dành cho quỹ. Mỗi kỳ chi chỉ lấy tổng đã nhận của quỹ đó và trả tới
+người thụ hưởng ngoài danh sách người góp/người giữ. Số tiền đã chọn được giữ khi thử lại sau lỗi ghi.
+Lịch dùng cùng EventSchedule và đồng hồ của nền; chia advance không đổi sổ.
+
+```python
+from evidentia_gen.funds import FundBackground, load_fund_policy
+
+# world là BackgroundPopulation ghép cơ cấu, còn ở setup_start.
+funds = FundBackground(world, load_fund_policy())
+with ledger.group():
+    world.advance(world.policy.end)
+```
+
+Việc gắn là tùy chọn rõ ràng; chưa bật mặc định trong bộ dựng profile hoặc bộ đo cũ. Không dựng hộ
+hụi/bỏ thăm/từ thiện và chưa kết luận rằng lõi nhận đúng các nhóm này. Nhóm được biểu diễn bằng dòng
+tiền lặp; chưa giả lập thêm điện thoại/điểm mở chung để tạo quan hệ quen biết. Chưa có phục hồi trạng thái
+sau khởi động lại hoặc restate sau đính chính/hoàn tiền từ ngoài lớp thao tác quỹ.
