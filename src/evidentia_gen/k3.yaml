@@ -1,0 +1,6 @@
+# Tham số riêng cho K3 do đặc tả chưa định lượng tiền góp, mức bỏ thăm và ngày thu.
+# Số chân 10–15 đọc trực tiếp từ chuỗi ops của K3 trong docs/dac-ta/kich-ban.yaml.
+version: 1
+stake: 20000
+bid_max: 4000
+due_day: 5

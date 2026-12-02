@@ -435,3 +435,22 @@ Kiểm thử có phép tính tay bỏ giá 10 trên mệnh giá 50, tiền lĩnh
 thử lại sau góp/lĩnh đã nhận; nhiều dây chung chân giữ tổng 40.000 cùng tiền quỹ khác; cân bút toán,
 không âm, không thêm tài khoản, chạy liên tục/chia mốc cho cùng byte SQLite và khóa. Chưa bật trong
 factory, chưa đo full/demo có các loại mới hoặc tuyên bố chất lượng phát hiện.
+
+## Kịch bản K3: một dây hụi thật bỏ thăm
+
+`K3Scenario` và `load_k3_policy()` trong `k3.py` dùng lại `RotatingGroup(bid_max)` (phụ thuộc nền hụi
+ở PR #50) trên dân số nền `BackgroundPopulation`, dùng chung `EventSchedule`, đồng hồ, `Operations` và
+`GroupOperations` (nhận `groups` từ caller hoặc tái sử dụng `GroupOperations` nền nếu đã có).
+Gắn trước `advance`; chọn một người giữ đứng ngoài các chân và 10–15 chân từ cá nhân nền theo HMAC,
+không tạo tài khoản mới và không nạp bù. `available` hook giữ tiền góp tối đa một chu kỳ thu nhập dài
+nhất và từ chối cấu hình không đủ thu nhập trước khi đổi hook hay lịch.
+
+- **Đọc đặc tả và tham số tự chọn:** khoảng `10–15` chân đọc nghiêm ngặt từ `scenarios.K3.ops` trong
+  `docs/dac-ta/kich-ban.yaml`. Do đặc tả chưa định lượng tiền góp và mức bỏ thăm, `k3.yaml` tự chọn
+  `version: 1`, `stake: 20000`, `bid_max: 4000`, `due_day: 5` (giữ được trong `income_min: 200000`
+  qua 4 tuần dự trữ và sau `inflow_jitter_days: 3`).
+- **Hạn chế và phần chưa làm:** chưa có sự kiện hay trường quan hệ `người quen` trong danh mục sự kiện
+  và nền hiện tại nên chỉ chọn cohort HMAC từ cá nhân nền, không bịa trường quan hệ hoặc sự kiện suy ra.
+  Một vòng hữu hạn chạy từ `scenario_start + due_day * DAY`: ở horizon `demo` 12 tuần, dây 15 chân
+  không bị co số chân hay giả hoàn thành (còn 3 kỳ chưa chạy). Chưa chạy classifier, chưa ghép `build_world`
+  end-to-end và chưa nghiệm thu các tiêu chí `must`/`target` của K3.
