@@ -2,6 +2,7 @@
 
 import itertools
 import random
+from dataclasses import replace
 from fractions import Fraction
 
 import pytest
@@ -560,6 +561,14 @@ def test_section4_weight_beats_name_when_two_look_alikes_are_related():
     s = Situation(board("fffmffmf"), (P,), las, standing=frozenset(las))
     assert decide(s, [], POL).c1.verdict.id == "zzz"
     assert decide(s, [], DecisionPolicy(look_alike_order=("aaa", "zzz"))).c1.verdict.id == "zzz"
+
+
+def test_section9_a_tie_follows_the_order_the_packs_declare_when_the_policy_sets_none():
+    las = {"aaa": LookAlike("aaa", "P", frozenset({c("I4")})), "zzz": LookAlike("zzz", "P", frozenset({c("I4")}))}
+    tie = Situation(board("fffmffmf"), (P,), las, standing=frozenset(las), look_alike_rank=("zzz", "aaa"))
+    assert decide(tie, [], POL).c1.verdict.id == "zzz"                            # declared first, not by name
+    assert decide(tie, [], DecisionPolicy(look_alike_order=("aaa", "zzz"))).c1.verdict.id == "aaa"   # the policy wins
+    assert decide(replace(tie, look_alike_rank=()), [], POL).c1.verdict.id == "aaa"  # nothing declared: by name
 
 
 def test_section5_an_up_flip_needs_an_untainted_claim_that_discriminates_on_its_target():
