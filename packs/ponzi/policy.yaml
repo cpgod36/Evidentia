@@ -1,0 +1,28 @@
+# Giá trị khởi điểm của bộ chính sách cho gói này, chép từ bảng tham số ở phần 6 mục 9 và các tham số cổng hụi
+# (6 mục 4.4). Dùng để dựng thế giới demo và chạy lõi như hộp đen (evidentia.run_core). Chưa hiệu chỉnh trên
+# seed tinh chỉnh; khi chốt thì sửa ở đây và kích hoạt một bản chính sách mới.
+values:
+  ponzi.others_share: "0.6"
+  ponzi.min_paid: "5"
+  ponzi.open_share_min: "0.2"
+  ponzi.imbalance_min: "0.2"
+  ponzi.productive_max: "0.05"
+  ponzi.growth_min: "0.1"
+  ponzi.fixed_share_min: "0.6"
+  ponzi.personal_min: "0.04"
+  ponzi.slow_ratio: "0.6"
+  ponzi.drain_min: "0.4"
+  ponzi.supplier_min: "0.3"
+  ponzi.margin_cover_min: "1"
+  ponzi.group_max: "30"
+  ponzi.ties_min: "0.5"
+  ponzi.purpose_min: "0.6"
+  ponzi.beneficiary_min: "0.7"
+  ponzi.linked_out_max: "0.05"
+  ponzi.new_recent_min: "20"
+  ring_cross_tol: "0.05"
+  ring_balance_tol: "0.05"
+  ring_deficit_tol: "0.01"
+  ring_coverage_min: "0.8"
+  ring_gate_periods: "2"
+  coverage_positive: "0.9"

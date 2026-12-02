@@ -13,9 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
-from ..canon import fmt_time
-from ..detect import Detection, PackRun
-from ..triage import triage
+from ..run_core import CoreRun, Setup
 
 if TYPE_CHECKING:
     from .reviewer import Trial
@@ -81,20 +79,10 @@ def catch_up(trial: Trial, now: float, policy: DemoPolicy) -> int:
     return steps
 
 
-def core_step(trial: Trial, packs: dict[str, PackRun]) -> Callable[[int], None]:
-    """One pass of the core at the end of a simulated day: the detection layer (step 1, clusters, step 2, fresh
-    alerts), the triage agent on every alert still waiting (4 section 1), then the coordinator on every case not
-    closed."""
-    detection = Detection(trial.led, packs)
-
-    def step(now_us: int) -> None:
-        detection.run(fmt_time(now_us))
-        triage(trial.led, trial.co)
-        for e in trial.led.scan(type_="CaseOpened"):
-            p = e.get("payload")
-            if p is not None and trial.led.life(p["case_id"]).status != "closed":
-                trial.co.tick(p["case_id"])
-    return step
+def core_step(trial: Trial, setup: Setup) -> Callable[[int], None]:
+    """One pass of the core at the end of a simulated day, on the trial's own coordinator: the same pass the
+    black box runs (`run_core.CoreRun.step`): detection, triage, then every case not closed."""
+    return CoreRun(trial.led, setup, co=trial.co).step
 
 
 __all__ = ["DAY_US", "Clock", "DemoPolicy", "WorldControl", "WorldRefused", "catch_up", "core_step"]
