@@ -184,6 +184,7 @@ class BackgroundPopulation:
         self.ops = Operations(WorldWriter(ledger, Identity("system", "source", "source")), self.ids,
                               SourcePolicy(policy.currency, policy.fx_source))
         self.schedule = EventSchedule(ledger.clock)
+        self.available_balance = self.ops.balance
         points = []
         for i, point in enumerate(policy.onboarding_points):
             parent = points[point.parent] if point.parent is not None else None
@@ -360,7 +361,7 @@ class BackgroundPopulation:
 
     def _expense_amount(self, key: str, i: int, desired: int) -> int:
         if key not in self._expense_amounts:
-            self._expense_amounts[key] = min(desired, self.ops.balance(self.residents[i].account))
+            self._expense_amounts[key] = min(desired, self.available_balance(self.residents[i].account))
         return self._expense_amounts[key]
 
     def _spend(self, key: str, i: int, target: str, desired: int, *, rail: str = "internal") -> None:

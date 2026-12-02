@@ -284,6 +284,34 @@ bản đo lịch sử. Mã nguồn và bộ thu không thay đổi giữa lượ
 Tệp SQLite lớn được giữ ngoài kho mã, không nằm trong commit. Không dùng kết quả này để khẳng định
 chất lượng phát hiện hay mức bảo đảm mất điện của cấu hình mặc định.
 
+## Dòng tiền kịch bản K2 (Ponzi khoác áo hụi)
+
+`k2.py` và `k2.yaml` (phiên bản 1) dựng dòng tiền nhiều dây hụi trả trội trên dân số nền đã có,
+dùng chung `Operations.transfer`, `Operations.session` và `EventSchedule` (10.S1), không tạo khách mới
+và không nạp tiền bù. `parse_k2_ops` đọc số định lượng mặc định (mở dây mỗi 2 kỳ, trả trội 15%) và các
+biến thể (mở mỗi 1/2/3 kỳ, trả trội 3%) từ chuỗi `ops` trong `docs/dac-ta/kich-ban.yaml`.
+
+### Chỗ tự chọn
+
+- **Tham số chưa định lượng trong đặc tả (`k2.yaml` v1)**: chọn `period_days: 7`, `members_per_ring: 5`,
+  `contribution_amount: 1_000_000`, `min_member_weekly_income: 1_200_000` và chỉ chọn thành viên có chu kỳ
+  thu nhập 1 tuần (`period_weeks == 1`) với `available_balance >= contribution_amount` tại thời điểm mở dây.
+- **Độ trễ chi trả 1 kỳ khi mở dây**: kỳ đầu của dây thu góp từ `M - 1` chân (chân hốt kỳ đầu không góp
+  theo 10.Q1) và giữ làm quỹ mở; từ kỳ 1..M mới chi trả hốt `(M - 1) * C * (1 + bonus_rate)`. Nhờ đó tiền
+  dây mới trả nghĩa vụ và phần trội cho dây cũ mà không cần bơm tiền ảo.
+- **Bảo vệ tiền cam kết (`background.py`)**: thêm hook `available_balance` (2 dòng) để chi tiêu nền không
+  tiêu vào tiền cam kết cho kỳ góp sắp tới hoặc quỹ đang giữ của chủ hụi.
+- **Xử lý khi thiếu quỹ (`collapsed`)**: nếu quỹ chủ hụi không đủ trả một khoản hốt, khoản chi đó không ghi
+  vào sổ, được ghi nhận vào `unpaid_payouts`, đánh dấu `collapsed = True`, giải phóng phần tiền đang giữ
+  của thành viên và ngừng K2 tại đó; đời sống nền vẫn tiếp tục bình thường.
+
+### Giới hạn
+
+- Mới dừng ở tầng sinh sự kiện nguồn `family: world` cho K2; chưa chạy hay khẳng định đạt bộ phát hiện
+  hoặc phân loại C1+ của lõi.
+- Chưa có `build_world`/`inject` của hợp đồng L2 đầy đủ và chưa sinh `ActionRequested`/`DossierReturned`
+  (là sự kiện điều phối của lõi).
+
 ## Thao tác quỹ nhóm dùng chung
 
 `GroupOperations` trong `groups.py` giữ nhiều quỹ trên các tài khoản đã tồn tại. `create` chọn người giữ
@@ -338,3 +366,31 @@ sẽ chuyển profile xuống lớp này. T19/T20 còn chờ K1/K11. Số nghi�
 T18 kiểm thực tế 1.000 khách qua đủ 20 tuần và hash chain; kiểm tỷ lệ với nhiều dân số bằng Hypothesis.
 T21 dựng hai lần qua cùng bộ dựng profile ở quy mô nhỏ, so byte SQLite/khóa và head cho cả full/demo;
 hai profile cho sổ khác nhau. Đây chưa phải hai lượt demo 1.000 khách so toàn bộ byte tệp.
+
+## Kịch bản K2: Ponzi khoác áo hụi (`k2.py`)
+
+`K2Scenario` dựng dòng tiền nhiều dây hụi trả trội trên dân số nền đã có (`BackgroundPopulation`), không nạp tiền
+từ ngoài để bù thiếu hụt. Mỗi dây gồm `members_per_ring` thành viên đủ điều kiện thu nhập tuần; chủ hụi
+(`operator`) đứng tên ví nhận tiền góp của các chân còn lại và chi trả cho người hốt theo từng kỳ
+(`payout_amount = (members_per_ring - 1) * contribution_amount * (1 + bonus_rate)`). Số dư góp dự trữ
+(`_member_reserved`) và tiền quỹ (`pool_cash`) được trừ khỏi `available_balance` để sinh hoạt nền không
+chi lẹm vào tiền hụi.
+
+- **Tham số tự chọn (`k2.yaml` / `K2Policy`)**: `period_days = 7`, `members_per_ring = 10`,
+  `contribution_amount = 1_000_000`, `min_member_weekly_income = 1_200_000` cùng các độ lệch giây trong kỳ
+  (`ring_open_offset_seconds`, `contribution_start_offset_seconds`, `contribution_spacing_seconds`,
+  `payout_delay_seconds`, `ring_open_spacing_seconds`); nhịp mở dây (`open_every_periods`) và tỷ lệ trả trội
+  (`bonus_rate`) đọc từ đặc tả `kich-ban.yaml` qua `parse_k2_ops`.
+- **Cơ chế sập dây (`collapse`)**: khi đến hạn chi trả mà `pool_cash` (hoặc số dư thực của `operator`)
+  không đủ thanh toán toàn bộ `payout_amount()`, hệ thống ghi nhận khoản thiếu vào `unpaid_payouts`,
+  đặt `collapsed = True`, giải phóng `_member_reserved` và ngừng mở dây mới cũng như ngừng các khoản
+  góp/chi tiếp theo, giữ `pool_cash >= 0` và không để ví khách âm.
+- **Giới hạn hiện tại**: mới dừng ở tầng sinh sự kiện `world` và kiểm thử đơn vị trong `tests/gen/test_k2.py`;
+  chưa nối vào bộ phân loại (classifier), bộ phát hiện hay luồng chạy end-to-end.
+
+
+Các thuộc tính dây, transfer và nghĩa vụ chưa trả chỉ là trạng thái nguồn nội bộ, không phải metadata cho UI
+hoặc đầu ra đáp án. Chọn tiền trả trội bằng Fraction rồi làm tròn xuống đơn vị tiền. Chỉ hỗ trợ một thành phần
+K2 trên một nguồn; chưa ghép đồng thời các quỹ/hụi khác đang review, checkpoint hoặc khôi phục sau restart.
+Cần gọi parse_k2_ops rồi truyền rõ nhịp/trội từ kết quả vào K2Scenario; chưa có factory tự nối kịch bản.
+Lựa chọn dừng toàn bộ K2 ở lần thiếu quỹ đầu cần Cao duyệt; chưa chứng minh kết luận ở mọi tuổi của K2.

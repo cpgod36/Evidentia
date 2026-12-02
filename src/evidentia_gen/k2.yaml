@@ -1,0 +1,11 @@
+# Tham số riêng cho kịch bản K2 (không có số định lượng trong đặc tả).
+version: 1
+period_days: 7
+members_per_ring: 10
+contribution_amount: 1000000
+min_member_weekly_income: 1200000
+ring_open_offset_seconds: 259200
+contribution_start_offset_seconds: 3600
+contribution_spacing_seconds: 300
+payout_delay_seconds: 3600
+ring_open_spacing_seconds: 60
