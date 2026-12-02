@@ -166,7 +166,10 @@ class Entry:
     def harm(self) -> Fraction:
         return max(i.harm for i in self.items)
 
-    def priority(self, s: QueueSettings) -> Decimal:
+    def priority(self, s: QueueSettings, harm_only: bool = False) -> Decimal:
+        """7.C4: once a population cap reached 80%, by harm alone (no band, speed, waiting or shift)."""
+        if harm_only:
+            return priority(self.harm, 0, Fraction(0), 0, 0, s)
         return priority(self.harm, max(i.band for i in self.items), max(i.speed for i in self.items),
                         max(i.waited_days for i in self.items), self.shift, s)
 
@@ -317,7 +320,9 @@ class ReviewQueue:
         cap = int(values.get("anomaly_cases_per_day", self.s.anomaly_cases_per_day))
         entries = merge_entries(self.items(offset, at), self.s)
         apply_shifts(entries, list(shifts or []), check or (lambda claim: False))
-        scores = {e.id: e.priority(self.s) for e in entries}
+        from .caps import warned
+        by_harm = warned(self.led, offset)
+        scores = {e.id: e.priority(self.s, by_harm) for e in entries}
         order = sorted(entries, key=lambda e: (-scores[e.id], e.id))
         packs = sorted({r.pack.typology_id for r in self.packs.values()})
         taken = take(order, scores, capacity, packs, cap - self.opened_today(offset, at), self.s)
