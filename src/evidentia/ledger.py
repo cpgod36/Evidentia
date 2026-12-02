@@ -122,8 +122,10 @@ def _b64(b: bytes) -> str:
 class Ledger:
     def __init__(self, path: str | Path, *, institution_id: str, ledger_kind: str, clock,
                  catalog: Catalog | None = None, registry: dict[str, set[str]] | None = None,
-                 key_path: str | Path | None = None, seed: bytes | None = None):
-        """seed makes keys and nonces repeatable (10.T2: same seed, same bytes). Synthetic ledgers only."""
+                 key_path: str | Path | None = None, seed: bytes | None = None,
+                 gates: dict[str, Callable[[dict, Identity, Ledger], list[str]]] | None = None):
+        """seed makes keys and nonces repeatable (10.T2: same seed, same bytes). Synthetic ledgers only.
+        gates: extra write checks by event type, e.g. the pack load checks for TypologyPublished (6.G1–G9)."""
         if ledger_kind not in LEDGER_KINDS:
             raise ValueError("ledger_kind must be synthetic or real")
         if seed is not None and ledger_kind != "synthetic":
@@ -132,6 +134,7 @@ class Ledger:
         self.clock = clock
         self.registry = registry or {}
         self.seed = seed
+        self.gates = dict(gates or {})
         self.on_destroy: list[Callable[[str], None]] = []  # projections purge their decrypted copies here
         self.db = sqlite3.connect(str(path), isolation_level=None)
         self.db.execute("PRAGMA secure_delete=ON")
@@ -583,6 +586,13 @@ class Ledger:
                 raise WriteRejected("W11", f"the demo core does not open cases from {p['trigger_kind']}", i)
             if who.kind == "agent" and p["trigger_kind"] != "alert":
                 raise WriteRejected("W11", "an agent opens cases from alerts only", i)
+        if spec.name == "AlertTriaged" and who.kind == "agent" and p["triage_outcome"] == "dismiss":
+            raise WriteRejected("W11", "an agent may not dismiss an alert (6.Q14)", i)
+        gate = None if is_corr else self.gates.get(spec.name)
+        if gate is not None:
+            bad = gate(p, who, self)
+            if bad:
+                raise WriteRejected("G", "; ".join(bad), i)
         # 1.W6 confidence source
         conf = self._confidence(spec, s, i)
         # correlation_id = case_id when the event has one
