@@ -98,7 +98,11 @@ class Chain:
 
 
 class World:
-    def __init__(self, ledger: Ledger, offset: int | None = None):
+    def __init__(self, ledger: Ledger, offset: int | None = None, drop: frozenset[str] = frozenset()):
+        """`drop`: accounts and outside ends whose transfers are left out, as if they had never paid or been paid
+        (part 7 section 1: the signal without the people who raised a trigger)."""
+        self.drop = frozenset(drop)
+        self.dropped: set[str] = set()
         head = ledger.head()["ledger_offset"]
         self.offset = head if offset is None else offset
         self._check_batch_end(ledger)
@@ -181,7 +185,9 @@ class World:
         for tid, t in started.items():
             t.at = done.get(tid, 0)
             missing = [e for e in (t.frm, t.to) if not self._known_end(e)]
-            if tid not in done:
+            if t.frm in self.drop or t.to in self.drop:
+                self.dropped.add(tid)
+            elif tid not in done:
                 self.pending.append({"kind": "transfer", "id": tid, "why": "not completed"})
             elif missing:
                 self.pending.append({"kind": "transfer", "id": tid, "why": f"unknown {missing[0]}"})
@@ -193,6 +199,8 @@ class World:
             self.postings[p["transfer_id"]].append(Posting(
                 p["posting_id"], p["transfer_id"], p["account_id"], p["direction"], p["amount"], p["amount_base"],
                 date.fromisoformat(p["value_date"]), p["posting_seq"], p["balance_after"]))
+        for tid in self.dropped:
+            self.postings.pop(tid, None)
         for tid, ps in self.postings.items():
             if tid not in self.transfers:
                 self.pending.append({"kind": "posting", "id": tid, "why": "transfer not complete"})
@@ -203,6 +211,8 @@ class World:
             t.date = max(x.value_date for x in ps) if ps else day_of(t.at)
         for p, _, _ in each("TransferReversed"):
             orig, rev = p["transfer_id"], p["reversal_transfer_id"]
+            if orig in self.dropped or rev in self.dropped:
+                continue
             if orig in self.transfers and rev in self.transfers:
                 self.reversals[orig].append(rev)
                 self.reversal_of[rev] = orig
