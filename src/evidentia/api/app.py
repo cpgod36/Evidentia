@@ -1,6 +1,8 @@
 """Part 12 section 5: the JSON API of the reviewer screens, over one trial world per viewer (12.O1).
 
-    create_app(make_trial)  ->  a FastAPI app; `make_trial()` builds a fresh trial world for a new session
+    create_app(make_trial, policy, rebuild, now)  ->  a FastAPI app; `make_trial()` builds a fresh trial world for
+        a new session, `rebuild(scenario, model, data, seed)` a new one from the panel (None: no panel at all),
+        `now()` reads the server's own clock for idle sessions only, never for anything that goes in a ledger
 
 The trial session and its role go in a cookie `HttpOnly`, `Secure`, `SameSite=Strict`. Every answer that is not
 data is `{code, message_key}`; a malformed request gets the same, never an echo of what was sent (12.A5). The core
@@ -10,6 +12,8 @@ does not import the generator (10.N6): whoever starts the server hands in `make_
 from __future__ import annotations
 
 import secrets
+import threading
+import time
 from collections.abc import Callable
 from typing import Annotated, Literal
 
@@ -20,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException
 
 from . import reviewer as rv
+from .demo import Clock, DemoPolicy, WorldRefused
 from .reviewer import ROLES, ApiError, Trial
 
 COOKIE = "sid"
@@ -62,28 +67,70 @@ class WhatIfBody(BaseModel):
     account: str = Field(min_length=1, max_length=128)
 
 
+class RebuildBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    scenario: str = Field(min_length=1, max_length=32)
+    model: str = Field(min_length=1, max_length=64)
+    data: Literal["clean", "faulty"]
+    seed: int = Field(ge=0, lt=2**63)
+
+
+class ClockBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)               # "yes" is not a boolean
+    running: bool
+    speed: int = Field(ge=1, le=1440)
+
+
+class IncidentBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    case: str = Field(min_length=1, max_length=16)
+    target: str | None = Field(default=None, min_length=1, max_length=128)
+
+
 class RoleBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     role: str
 
 
 class Sessions:
-    """The live trial sessions: id -> (world, current role). Limits and idle expiry come with 12c."""
+    """The live trial sessions: id -> [world, current role]. At most `demo_sessions_max` at once; one with no call
+    for `demo_idle_minutes` is dropped with its world (12.O2). Each has its own world, so what one viewer signs
+    never shows in another's (12.O1, 12.Q5)."""
 
-    def __init__(self, make_trial: Callable[[], Trial]):
-        self.make_trial = make_trial
+    def __init__(self, make_trial: Callable[[], Trial], policy: DemoPolicy, now: Callable[[], float]):
+        self.make_trial, self.policy, self.now = make_trial, policy, now
         self.by_id: dict[str, list] = {}
+        self.seen: dict[str, float] = {}
+        self.lock = threading.Lock()
+
+    def _sweep(self) -> None:
+        now, idle = self.now(), self.policy.demo_idle_minutes * 60
+        for sid in [s for s, at in self.seen.items() if now - at > idle]:
+            del self.by_id[sid], self.seen[sid]
 
     def create(self) -> str:
-        sid = secrets.token_urlsafe(24)
-        self.by_id[sid] = [self.make_trial(), ROLES[0]]
-        return sid
+        with self.lock:
+            self._sweep()
+            if len(self.by_id) >= self.policy.demo_sessions_max:
+                raise ApiError(503, "sessions_full")                     # the others' sessions stay as they are
+            sid = secrets.token_urlsafe(24)
+            self.by_id[sid], self.seen[sid] = [self.make_trial(), ROLES[0]], self.now()
+            return sid
 
     def get(self, sid: str | None) -> tuple[Trial, str]:
-        got = self.by_id.get(sid or "")
-        if got is None:
-            raise ApiError(401, "no_session")
-        return got[0], got[1]
+        with self.lock:
+            self._sweep()
+            got = self.by_id.get(sid or "")
+            if got is None:
+                raise ApiError(401, "no_session")
+            self.seen[sid] = self.now()
+            return got[0], got[1]
+
+    def replace(self, sid: str, trial: Trial) -> None:
+        """A rebuilt world for the same viewer; the role stays when the new world has it."""
+        with self.lock:
+            role = self.by_id[sid][1]
+            self.by_id[sid] = [trial, role if role in trial.people else ROLES[0]]
 
     def person(self, sid: str | None) -> tuple[Trial, str]:
         trial, role = self.get(sid)
@@ -94,9 +141,22 @@ def error(e: ApiError) -> JSONResponse:
     return JSONResponse(e.body(), status_code=e.status)
 
 
-def create_app(make_trial: Callable[[], Trial]) -> FastAPI:
+def panel(trial: Trial) -> None:
+    """12.C6, 12.A3: the panel exists only on a synthetic world with a generator behind it."""
+    if trial.world is None or trial.led.ledger_kind != "synthetic":
+        raise ApiError(404, "not_found")
+
+
+def world_view(trial: Trial) -> dict:
+    return {"world": trial.world.describe(), "model": trial.model,
+            "clock": {"running": trial.clock.running, "speed": trial.clock.speed}}
+
+
+def create_app(make_trial: Callable[[], Trial], policy: DemoPolicy | None = None,
+               rebuild: Callable[[str, str, str, int], Trial] | None = None,
+               now: Callable[[], float] = time.monotonic) -> FastAPI:
     app = FastAPI(title="Evidentia", docs_url=None, redoc_url=None, openapi_url=None)
-    sessions = app.state.sessions = Sessions(make_trial)
+    sessions = app.state.sessions = Sessions(make_trial, policy or DemoPolicy(), now)
 
     @app.exception_handler(ApiError)
     async def _api_error(request: Request, e: ApiError):
@@ -165,7 +225,57 @@ def create_app(make_trial: Callable[[], Trial]) -> FastAPI:
         with trial.lock:
             return rv.what_if(trial, person, case_id, body.account)
 
+    if rebuild is not None:                                              # 12.C6: no panel code on a real server
+        _panel_routes(app, sessions, rebuild)
     return app
+
+
+def _panel_routes(app: FastAPI, sessions: Sessions, rebuild: Callable[[str, str, str, int], Trial]) -> None:
+    @app.get("/api/world")
+    def world(sid: str | None = Cookie(default=None)):
+        trial, _ = sessions.get(sid)
+        with trial.lock:
+            panel(trial)
+            return world_view(trial)
+
+    @app.post("/api/world/rebuild")
+    def rebuild_world(body: RebuildBody, sid: str | None = Cookie(default=None)):
+        """12.C2: a new ledger from the seed; only while the clock is paused (section 4.1)."""
+        trial, _ = sessions.get(sid)
+        with trial.lock:
+            panel(trial)
+            if trial.clock.running:
+                raise ApiError(409, "clock_running")
+            try:
+                new = rebuild(body.scenario, body.model, body.data, body.seed)
+            except WorldRefused:
+                raise ApiError(422, "bad_world") from None
+            if new.world is None or new.led.ledger_kind != "synthetic":
+                raise ApiError(500, "internal")                         # the panel builds synthetic worlds only
+            new.clock = Clock(running=False, speed=trial.clock.speed)
+        sessions.replace(sid, new)
+        with new.lock:
+            return world_view(new)
+
+    @app.post("/api/world/clock")
+    def clock(body: ClockBody, sid: str | None = Cookie(default=None)):
+        trial, _ = sessions.get(sid)
+        with trial.lock:
+            panel(trial)
+            trial.clock = Clock(running=body.running, speed=body.speed)
+            return world_view(trial)
+
+    @app.post("/api/world/incidents")
+    def incident(body: IncidentBody, sid: str | None = Cookie(default=None)):
+        """12.C1: the generator writes the incident's world events; the panel writes nothing itself."""
+        trial, _ = sessions.get(sid)
+        with trial.lock:
+            panel(trial)
+            try:
+                trial.world.inject(body.case, body.target)
+            except WorldRefused:
+                raise ApiError(422, "bad_incident") from None
+            return world_view(trial)
 
 
 __all__ = ["create_app"]
