@@ -46,6 +46,8 @@ class Money:
     amount: int
     date: date
     at: int
+    rail: str = "internal"
+    circular: int = 0             # part of an incoming payment that is the cluster's own money coming back
 
 
 @dataclass(frozen=True)
@@ -81,8 +83,55 @@ class View:
 
     def money(self, cutoff: date | None = None) -> list[Money]:
         from .rings import _ends
-        return [Money(f.in_id or f.out_id, way, u, f.amount, f.date, f.at)
+        circ = self._net.circulating
+        return [Money(f.in_id or f.out_id, way, u, f.amount, f.date, f.at, f.rail,
+                      circ.get(f.in_id or "", 0) if way == "in" else 0)
                 for f, way, u in _ends(self._net) if cutoff is None or f.date <= cutoff]
+
+    def blind_out(self, cutoff: date | None = None) -> int:
+        """Money that left the cluster to an end nobody can name (unmatched hop)."""
+        return sum(f.amount for f in self._net.paid_out if self._net.unit(f.to) is None
+                   and (cutoff is None or f.date <= cutoff))
+
+    def positions(self, cutoff: date | None = None) -> dict[str, dict]:
+        """Per counterparty unit (part 2 section 8): paid, received, net, per-period rows on the core's grid,
+        the depositor label, and whether the unit is linked to the cluster."""
+        net = self._net
+        out = {}
+        for u, x in net.positions_at(cutoff).items():
+            out[u] = {"paid": x["paid"], "received": x["received"], "net": x["net"], "depositor": x["depositor"],
+                      "periods": [dict(r) for r in x["periods"]], "linked": net.linked_to_cluster(u)}
+        return out
+
+    def party(self, unit: str) -> dict:
+        """What the register says about a unit: kind, whether its business profile is verified now, which fields."""
+        w = self._net.w
+        p = w.parties.get(unit) or {}
+        v = w.verified_at(unit, 1 << 62) if p else None
+        return {"kind": p.get("party_kind"), "verified": v is not None,
+                "verified_fields": list(v.get("verified_fields", [])) if v else []}
+
+    def cluster_parties(self) -> list[str]:
+        return sorted(self._net.broad_parties)
+
+    def linked(self, a: str, b: str) -> bool:
+        return self._net.linked(a, b)
+
+    def funding(self, drafts: list[RingDraft]) -> dict[str, list[dict]]:
+        """Per allocation method (part 2 section 6), every payout with the sources that funded it. Payouts and
+        contributions matched to a ring's own period are flagged `ring` (same_ring_period, section 7)."""
+        from .funded_by import BOTH_ENDS, all_methods
+        from .rings import plan
+        pl = plan(self._net, self._rings(drafts)) if drafts else None
+        out: dict[str, list[dict]] = {}
+        for m, res in all_methods(self._net, rings=pl).items():
+            rows = []
+            for pid, pay in sorted(res.in_window().items()):
+                rows.append({"id": pid, "unit": pay.unit, "amount": pay.amount, "date": pay.date,
+                             "edges": [{"unit": e.src.unit, "kind": e.src.kind, "amount": e.amount, "ring": e.ring,
+                                        "blind": e.src.kind in BOTH_ENDS} for e in pay.edges]})
+            out[m] = rows
+        return out
 
     def _rings(self, drafts: list[RingDraft]):
         from .rings import Ring

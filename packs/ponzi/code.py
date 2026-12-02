@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from fractions import Fraction
 from itertools import pairwise
 from statistics import median
@@ -260,3 +260,333 @@ def reconstruct_rosca(view: View, days: int | None = None) -> dict:
         "coverage": gate["coverage"], "unmatched_amount": unmatched, "ambiguous": len(readings) > 1}}
         for r in readings[0]]
     return {"period_days": days, "readings": readings, "gate": gate, "findings": findings}
+
+
+# ---------- the pack's predicates (4.2, 4.5) ----------
+
+LAST = 3                       # I8: the last three periods
+CUSTOMER_LAG = 4               # 4.5: customer money is money paid four periods ago or earlier
+MARGIN_FROM, MARGIN_TO = 8, 4  # 4.5: the margin over periods [-8; -4)
+PAYOUT_SPAN = 4                # 4.5: what depositors got in the last four periods
+PAID_CV2 = Fraction(1, 16)     # D+: coefficient of variation ≤ 0.25, squared
+FIXED_CV2 = Fraction(9, 400)   # I6: ≤ 0.15, squared
+LATE_AFTER = 1                 # q3: nobody joins after the second period
+TOP = 3                        # I8, q4: at most three accounts
+BLIND_RAILS = ("cash", "onchain")
+
+
+@dataclass(frozen=True)
+class Value:
+    """A predicate's value, the counts its n_min names, and coverage on its basis (None: not computed here)."""
+    value: object
+    n: dict
+    coverage: Fraction | None = None
+
+
+def _cv2_ok(xs: list[int], limit: Fraction) -> bool:
+    """Coefficient of variation squared ≤ limit, exactly (population variance)."""
+    mean = Fraction(sum(xs), len(xs))
+    if mean <= 0:
+        return False
+    var = sum((x - mean) ** 2 for x in xs) / len(xs)
+    return var <= limit * mean * mean
+
+
+def _cov(visible: dict[str, int], blind: int) -> Fraction | None:
+    """Part 3 section 4.2: Σ min(seen_i, 5% × A) ÷ (that + blind); the cap applies to visible ends only."""
+    a = sum(visible.values()) + blind
+    if a <= 0:
+        return None
+    seen = sum(min(Fraction(v), Fraction(5, 100) * a) for v in visible.values())
+    return seen / (seen + blind)
+
+
+@dataclass
+class Book:
+    """The cluster's money on its own period grid."""
+    days: int
+    now: int
+    paid: dict[str, dict[int, int]]   # unit -> period -> paid in, the cluster's own money coming back removed
+    got: dict[str, dict[int, int]]    # unit -> period -> received
+    out: list[Money]
+    inflow: dict[int, int]
+    first: dict[str, int]             # unit -> period of its first payment
+
+    def periods(self) -> list[int]:
+        ks = set(self.inflow) | {self.k(m) for m in self.out}
+        return list(range(min(ks), self.now + 1)) if ks else []
+
+    def k(self, m: Money) -> int:
+        return period_of(m.date, self.days)
+
+    def last(self, n: int) -> range:
+        return range(self.now - n + 1, self.now + 1)
+
+
+def last_done(view: View, days: int) -> tuple[int, date]:
+    """The last finished period and its last day: like the core's gate, the running period is not judged."""
+    k = period_of(view.today, days) - 1
+    return k, EPOCH + timedelta(days=(k + 1) * days - 1)
+
+
+def book_of(view: View, days: int) -> Book:
+    now, cutoff = last_done(view, days)
+    paid: dict[str, dict[int, int]] = defaultdict(lambda: defaultdict(int))
+    got: dict[str, dict[int, int]] = defaultdict(lambda: defaultdict(int))
+    inflow: dict[int, int] = defaultdict(int)
+    first: dict[str, int] = {}
+    out = []
+    for m in sorted(view.money(cutoff), key=lambda m: (m.at, m.id)):
+        k = period_of(m.date, days)
+        if m.way == "in":
+            x = m.amount - m.circular
+            if x > 0:
+                paid[m.unit][k] += x
+                inflow[k] += x
+                first.setdefault(m.unit, k)
+        else:
+            got[m.unit][k] += m.amount
+            out.append(m)
+    return Book(days, now, paid, got, out, inflow, first)
+
+
+def paid_depositors(pos: dict[str, dict], bk: Book) -> set[str]:
+    """D+ (4.2): depositors who got back more than they put in, or were paid in three periods or more with a
+    coefficient of variation of the amount ≤ 0.25."""
+    out = set()
+    for u, x in pos.items():
+        if not x["depositor"] or not x["received"]:
+            continue
+        per = [v for v in bk.got.get(u, {}).values() if v]
+        if x["received"] > x["paid"] or (len(per) >= 3 and _cv2_ok(per, PAID_CV2)):
+            out.add(u)
+    return out
+
+
+def _out_cov(view: View, bk: Book) -> Fraction | None:
+    """Coverage of the money out: cash, onchain and unnamed ends are blind."""
+    vis: dict[str, int] = defaultdict(int)
+    blind = view.blind_out()
+    for m in bk.out:
+        if m.rail in BLIND_RAILS:
+            blind += m.amount
+        else:
+            vis[m.unit] += m.amount
+    return _cov(vis, blind)
+
+
+def _paid_by_others(view: View, drafts: list[RingDraft], pos: dict, dplus: set[str], cov) -> Value:
+    """I1: of the payouts to D+ that no ring period explains, the share funded by depositors other than the
+    payee; the interval spans every method, and unnamed money counts at both ends."""
+    lows, highs = [], []
+    payees: set[str] = set()
+    payouts: set[str] = set()
+    for rows in view.funding(drafts).values():
+        total = yes = maybe = 0
+        for p in rows:
+            edges = [e for e in p["edges"] if not e["ring"]]
+            if p["unit"] not in dplus or not edges:
+                continue
+            payees.add(p["unit"])
+            payouts.add(p["id"])
+            for e in edges:
+                total += e["amount"]
+                if e["blind"]:
+                    maybe += e["amount"]
+                elif e["unit"] != p["unit"] and pos.get(e["unit"], {}).get("depositor"):
+                    yes += e["amount"]
+        if total:
+            lows.append(Fraction(yes, total))
+            highs.append(Fraction(yes + maybe, total))
+    value = (min(lows), max(highs)) if lows else None
+    return Value(value, {"payees": len(payees), "payouts": len(payouts)}, cov)
+
+
+def _open_share(bk: Book, legs: set[str], window: int) -> Value:
+    """I2: in the latest window, the share of the units paying in that are new. A ring's leg is not new while
+    the gate is on (6.Q5), but it still pays in."""
+    since = bk.now - window + 1
+    paying = {u for u, per in bk.paid.items() if any(k >= since and v for k, v in per.items())}
+    new = {u for u in paying if bk.first[u] >= since and u not in legs}
+    value = Fraction(len(new), len(paying)) if paying else None
+    return Value(value, {"new_units": len(new), "periods_with_new": len({bk.first[u] for u in new}),
+                         "age": len(bk.periods())})
+
+
+def _out_over_new_in(bk: Book) -> Value:
+    """I5: per period, money out ÷ money in from the units new that period (periods with no new money left out)."""
+    new_in: dict[int, int] = defaultdict(int)
+    for u, per in bk.paid.items():
+        new_in[bk.first[u]] += per[bk.first[u]]
+    out_k: dict[int, int] = defaultdict(int)
+    for m in bk.out:
+        out_k[bk.k(m)] += m.amount
+    pts = [(k, Fraction(out_k[k], new_in[k])) for k in bk.periods() if new_in.get(k)]
+    return Value(pts, {"periods": len(pts)})
+
+
+def _fixed_rate(bk: Book) -> Value:
+    """I6: of the payees paid in three periods or more, the share whose amount varies by ≤ 0.15."""
+    rows = {u: [v for v in per.values() if v] for u, per in bk.got.items()}
+    repeat = [u for u, xs in rows.items() if len(xs) >= 3]
+    fixed = [u for u in repeat if _cv2_ok(rows[u], FIXED_CV2)]
+    return Value(Fraction(len(fixed), len(repeat)) if repeat else None, {"repeat_payees": len(repeat)})
+
+
+def _verified_org(view: View, u: str) -> bool:
+    p = view.party(u)
+    return p["kind"] == "organization" and p["verified"]
+
+
+def _share_of_in(bk: Book, outs: list[Money]) -> Fraction | None:
+    tot = sum(bk.inflow.values())
+    return Fraction(sum(m.amount for m in outs), tot) if tot else None
+
+
+def _drain(view: View, bk: Book, cov) -> tuple[Value, Value]:
+    """I8: the mean inflow of the last three periods against the peak period (precondition); and the share of
+    the money out in those periods that went to cash, onchain, or the three biggest personal accounts."""
+    per = [bk.inflow.get(k, 0) for k in bk.periods()]
+    peak = max(per, default=0)
+    recent = sum(bk.inflow.get(k, 0) for k in bk.last(LAST))
+    vs_peak = Value(Fraction(recent, LAST * peak) if peak else None, {"periods": len(per)})
+    outs = [m for m in bk.out if bk.k(m) in bk.last(LAST)]
+    total = sum(m.amount for m in outs)
+    blind = sum(m.amount for m in outs if m.rail in BLIND_RAILS)
+    personal: dict[str, int] = defaultdict(int)
+    for m in outs:
+        if m.rail not in BLIND_RAILS and view.party(m.unit)["kind"] == "individual":
+            personal[m.unit] += m.amount
+    top = sum(sorted(personal.values(), reverse=True)[:TOP])
+    share = Value(Fraction(blind + top, total) if total else None, {"payouts": len(outs)}, cov)
+    return vs_peak, share
+
+
+def _business(view: View, bk: Book, pos: dict, cov) -> tuple[Value, Value, Value]:
+    """4.5, the funding look-alike. g1: a cluster party has a verified activity (coverage: the share of cluster
+    parties with one). g2: spend on verified,
+    unlinked organisations against customer money. g3: the margin of periods [-8; -4) against what depositors got
+    in the last four periods. Customer money is money from units that never got anything back, paid four periods
+    ago or earlier, so a new investor not yet due interest is not a customer."""
+    parties = view.cluster_parties()
+    checked = [p for p in parties if "activity_kind" in view.party(p)["verified_fields"]]
+    customers = {u for u in bk.paid if not any(bk.got.get(u, {}).values())}
+    supplier = {m.unit for m in bk.out if _verified_org(view, m.unit) and not pos.get(m.unit, {}).get("linked")}
+    upto = bk.now - CUSTOMER_LAG
+    cmoney = sum(v for u in customers for k, v in bk.paid[u].items() if k <= upto)
+    spend = sum(m.amount for m in bk.out if m.unit in supplier and bk.k(m) <= upto)
+    s_over_c = Value(Fraction(spend, cmoney) if cmoney else None, {"payees": len({m.unit for m in bk.out})}, cov)
+    lo, hi = bk.now - MARGIN_FROM, bk.now - MARGIN_TO
+    c_w = sum(v for u in customers for k, v in bk.paid[u].items() if lo <= k < hi)
+    in_w = sum(v for k, v in bk.inflow.items() if lo <= k < hi)
+    s_w = sum(m.amount for m in bk.out if m.unit in supplier and lo <= bk.k(m) < hi)
+    margin = Fraction(c_w) - (Fraction(s_w * c_w, in_w) if in_w else 0)
+    to_dep = sum(m.amount for m in bk.out if pos.get(m.unit, {}).get("depositor") and bk.k(m) in bk.last(PAYOUT_SPAN))
+    cover = margin / to_dep if to_dep else None
+    on_file = Fraction(len(checked), len(parties)) if parties else None
+    return (Value(bool(checked), {"parties": len(parties)}, on_file), s_over_c,
+            Value(cover, {"payees": len(customers)}, cov))
+
+
+def _group_fund(view: View, bk: Book, cov) -> tuple[Value, Value, Value]:
+    """4.5, the group fund. q2: members linked to another member. q3: members whose first payment comes after
+    the second period. q4: money out to at most three verified organisations, or back to a member no larger than
+    what that member put in, at the one ratio most members share (a refund pro rata, not interest)."""
+    members = sorted(bk.paid)
+    tied = [u for u in members if any(v != u and view.linked(u, v) for v in members)]
+    ties = Value(Fraction(len(tied), len(members)) if members else None, {"units": len(members)})
+    k0 = min(bk.first.values(), default=bk.now)
+    late = Value(sum(1 for u in members if bk.first[u] - k0 > LATE_AFTER), {"periods": len(bk.periods())})
+    total = sum(m.amount for m in bk.out)
+    orgs: dict[str, int] = defaultdict(int)
+    for m in bk.out:
+        if _verified_org(view, m.unit):
+            orgs[m.unit] += m.amount
+    back = {u: sum(bk.got.get(u, {}).values()) for u in members}
+    ratios: dict[Fraction, list[str]] = defaultdict(list)
+    for u in members:
+        r = Fraction(back[u], sum(bk.paid[u].values()))
+        if 0 < r <= 1:
+            ratios[r].append(u)
+    pro_rata = max(ratios.items(), key=lambda x: (len(x[1]), -x[0]))[1] if ratios else []
+    refunds = sum(back[u] for u in pro_rata)
+    common = sum(sorted(orgs.values(), reverse=True)[:TOP]) + refunds
+    purpose = Value(Fraction(common, total) if total else None, {"payouts": len(bk.out)}, cov)
+    return ties, late, purpose
+
+
+def _charity(bk: Book, pos: dict, cov) -> tuple[Value, Value]:
+    """4.5, the fundraiser. t2: money out to units outside the broad cluster that put nothing in; t3: money out
+    to units linked to the cluster. Nothing spent yet, or only in cash: not evaluable (None)."""
+    seen = [m for m in bk.out if m.rail not in BLIND_RAILS]
+    total = sum(m.amount for m in bk.out)
+    if not seen:
+        return Value(None, {"payouts": 0}), Value(None, {"payouts": 0})
+    linked = sum(m.amount for m in seen if pos.get(m.unit, {}).get("linked"))
+    benef = sum(m.amount for m in seen if not pos.get(m.unit, {}).get("linked") and not bk.paid.get(m.unit))
+    return (Value(Fraction(benef, total), {"payouts": len(seen)}, cov),
+            Value(Fraction(linked, total), {"payouts": len(seen)}, cov))
+
+
+def ring_legs(view: View, drafts: list[RingDraft], on: bool) -> set[str]:
+    """Units paying into a ring; they are not new for I2 while the gate is on (6.Q5)."""
+    if not on:
+        return set()
+    ids = set().union(*(d.transfers for d in drafts)) if drafts else set()
+    return {m.unit for m in view.money() if m.way == "in" and m.id in ids}
+
+
+def _productive(view: View, bk: Book, pos: dict, cov) -> Value:
+    """I4: money out to verified organisations not linked to the cluster, over money in."""
+    outs = [m for m in bk.out if _verified_org(view, m.unit) and not pos.get(m.unit, {}).get("linked")]
+    return Value(_share_of_in(bk, outs), {"payees": len({m.unit for m in bk.out})}, cov)
+
+
+def _personal(view: View, bk: Book, pos: dict, cov) -> Value:
+    """I7: money out to individuals who put nothing in and have no verified profile, over money in."""
+    outs = [m for m in bk.out if m.rail not in BLIND_RAILS and view.party(m.unit)["kind"] == "individual"
+            and not pos.get(m.unit, {}).get("depositor") and not view.party(m.unit)["verified"]]
+    return Value(_share_of_in(bk, outs), {"payouts": len(bk.out)}, cov)
+
+
+def measure(view: View, days: int | None = None) -> dict:
+    """Every predicate the pack defines (`ponzi:*`), on one cluster at the view's date. The core's own measures
+    (period_balance, new_payer_series, count_distinct, net_winners) are not here."""
+    days = days or cluster_period(view)
+    rosca = reconstruct_rosca(view, days)
+    drafts = rosca["readings"][0]
+    gate = rosca["gate"]
+    books = view.ring_books(drafts)
+    bk = book_of(view, days)
+    pos = view.positions(last_done(view, days)[1])
+    dplus = paid_depositors(pos, bk)
+    cov = _out_cov(view, bk)
+    legs = ring_legs(view, drafts, gate["on"])
+    window = max([4] + [books[d.id]["periods"] for d in drafts])
+    vs_peak, drain = _drain(view, bk, cov)
+    verified, s_over_c, margin = _business(view, bk, pos, cov)
+    ties, late, purpose = _group_fund(view, bk, cov)
+    benef, linked_out = _charity(bk, pos, cov)
+    return {
+        "period_days": days,
+        "rosca": rosca,
+        "paid_depositors": sorted(dplus),
+        "ponzi:paid_by_others": _paid_by_others(view, drafts, pos, dplus, cov),
+        "ponzi:paid_depositors": Value(len(dplus), {"depositors": len(dplus)}),
+        "ponzi:open_share": _open_share(bk, legs, window),
+        "ponzi:productive_share": _productive(view, bk, pos, cov),
+        "ponzi:out_over_new_in": _out_over_new_in(bk),
+        "ponzi:fixed_rate_share": _fixed_rate(bk),
+        "ponzi:personal_share": _personal(view, bk, pos, cov),
+        "ponzi:inflow_vs_peak": vs_peak,
+        "ponzi:drain_share": drain,
+        "ponzi:ring_gate": Value(gate, {"rings": len(drafts)}, gate["coverage"]),
+        "ponzi:verified_activity": verified,
+        "ponzi:supplier_over_customer": s_over_c,
+        "ponzi:margin_cover": margin,
+        "ponzi:prior_ties_share": ties,
+        "ponzi:late_joiners": late,
+        "ponzi:common_purpose_share": purpose,
+        "ponzi:beneficiary_share": benef,
+        "ponzi:linked_out_share": linked_out,
+    }
