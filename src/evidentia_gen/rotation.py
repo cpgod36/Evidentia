@@ -21,11 +21,13 @@ class RotatingGroup:
 
     def __init__(self, schedule: EventSchedule, groups: GroupOperations, *, key: str,
                  treasurer: Resident, members: tuple[Resident, ...], stake: int,
-                 start: str | int, interval: int):
+                 start: str | int, interval: int, bid_max: int = 0):
         if not isinstance(key, str) or not key:
             raise ValueError("rotation key must be non-empty")
         if type(stake) is not int or stake <= 0 or type(interval) is not int or interval <= 0:
             raise ValueError("stake and interval must be positive integers")
+        if type(bid_max) is not int or not 0 <= bid_max < stake:
+            raise ValueError("bid_max must be an integer below stake")
         at = parse_time(start) if isinstance(start, str) else start
         if type(at) is not int or at < schedule.clock.now_us():
             raise ValueError("start must not be in the past")
@@ -43,6 +45,9 @@ class RotatingGroup:
         self._pool = groups.create(key, treasurer.account, tuple(m.account for m in self._members))
         self._started: set[int] = set()
         self._completed = 0
+        self._bid_max = bid_max
+        self._received: set[str] = set()
+        self._terms: dict[int, tuple[Resident, tuple[int, ...]]] = {}
         for index in range(len(members)):
             schedule.schedule(at + index * interval, ids.ref("rotation-round", key, index),
                               lambda index=index: self._round(index))
@@ -56,18 +61,33 @@ class RotatingGroup:
             return
         if index != self._completed:
             raise ValueError("rounds must execute in order")
+        if index not in self._terms:
+            candidates = [m for m in self._members if m.account not in self._received]
+            if self._bid_max and len(candidates) > 1:
+                bids = {m.account: 1 + int(self._groups.ops.ids.ref(
+                    "rotation-bid", self._key, index, m.account)[3:], 16) % self._bid_max for m in candidates}
+                # Cùng giá thì giữ thứ tự HMAC đã có; không phụ thuộc thứ tự set.
+                winner = max(candidates, key=lambda m: bids[m.account])
+                discount = bids[winner.account]
+            else:
+                winner, discount = candidates[0], 0
+            amounts = tuple(self._stake - discount if m != winner and m.account not in self._received
+                            else self._stake for m in self._members)
+            self._terms[index] = winner, amounts
+        winner, amounts = self._terms[index]
         if index not in self._started:
             # Không ghi dù chỉ một phiên/khách góp nếu kỳ chưa đủ tiền.
-            if any(self._groups.available(m.account) < self._stake for m in self._members):
+            if any(self._groups.available(m.account) < amount for m, amount in zip(self._members, amounts)):
                 raise ValueError("unfunded round; no borrowing or new members allowed")
             self._started.add(index)
         ops = self._groups.ops
-        for member in self._members:
+        for member, amount in zip(self._members, amounts):
             key = f"{self._key}/in/{index}/{member.account}"
             ops.session(key, member.account, member.device, member.account)
-            self._groups.contribute(key, self._pool, member.account, self._stake)
+            self._groups.contribute(key, self._pool, member.account, amount)
         key = f"{self._key}/out/{index}"
         ops.session(key, self._host.account, self._host.device, self._host.account)
         # Số tiền cố định, không lấy balance hiện tại: retry sau pay đã thành công vẫn cùng đầu vào.
-        self._groups.pay(key, self._pool, self._members[index].account, self._stake * len(self._members))
+        self._groups.pay(key, self._pool, winner.account, sum(amounts))
+        self._received.add(winner.account)
         self._completed += 1

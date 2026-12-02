@@ -1,0 +1,8 @@
+# L2: chân chưa lĩnh giảm tiền góp theo giá bỏ thăm của người lĩnh.
+version: 1
+count_key: L2_hui_bo_tham
+members_min: 3
+members_max: 6
+stake: 10000
+due_day: 5
+bid_max: 2000

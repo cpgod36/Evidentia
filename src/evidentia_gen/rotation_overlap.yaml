@@ -1,0 +1,8 @@
+# L5: cùng người giữ, hai chân chung giữa các dây; cộng toàn bộ nghĩa vụ.
+version: 1
+count_key: L5_hui_nhieu_day
+members_min: 3
+members_max: 6
+stake: 5000
+due_day: 5
+overlap_members: 2

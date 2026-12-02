@@ -11,7 +11,7 @@ from evidentia_gen.rotation import RotatingGroup
 from tests.gen.test_foundation import source
 
 
-def build(path=":memory:", *, seed=31, count=3, stake=50):
+def build(path=":memory:", *, seed=31, count=3, stake=50, bid_max=0):
     ledger, clock, ops = source(path, seed=seed)
     point = ops.onboarding_point("point")
     bank = ops.account("clearing", ops.party("bank", kind="organization"), point, kind="internal")
@@ -27,7 +27,7 @@ def build(path=":memory:", *, seed=31, count=3, stake=50):
     groups = GroupOperations(ops)
     start = clock.now_us() + DAY
     ring = RotatingGroup(schedule, groups, key="shared", treasurer=residents[0], members=tuple(residents[1:]),
-                         stake=stake, start=start, interval=WEEK)
+                         stake=stake, start=start, interval=WEEK, bid_max=bid_max)
     return ledger, clock, ops, bank, residents, schedule, groups, ring, start
 
 
@@ -79,10 +79,11 @@ def test_S4_unfunded_round_writes_nothing_and_can_retry_after_real_income():
 
 
 @pytest.mark.parametrize("method", ["contribute", "pay"])
-def test_S4_retry_after_accepted_transfer_matches_uninterrupted_head(monkeypatch, method):
+@pytest.mark.parametrize("bid_max", [0, 20])
+def test_S4_retry_after_accepted_transfer_matches_uninterrupted_head(monkeypatch, method, bid_max):
     heads = []
     for fail in (False, True):
-        ledger, _, _, _, _, schedule, groups, ring, start = build()
+        ledger, _, _, _, _, schedule, groups, ring, start = build(bid_max=bid_max)
         try:
             if fail:
                 original = getattr(groups, method)
@@ -109,10 +110,11 @@ def test_S4_retry_after_accepted_transfer_matches_uninterrupted_head(monkeypatch
     assert heads[0] == heads[1]
 
 
-def test_S8_partition_and_repeat_sqlite_bytes_match(tmp_path):
+@pytest.mark.parametrize("bid_max", [0, 20])
+def test_S8_partition_and_repeat_sqlite_bytes_match(tmp_path, bid_max):
     heads = []
     for tag in ("a", "b"):
-        ledger, _, _, _, _, schedule, _, _, start = build(tmp_path / tag)
+        ledger, _, _, _, _, schedule, _, _, start = build(tmp_path / tag, bid_max=bid_max)
         try:
             with ledger.group():
                 if tag == "b":
@@ -165,5 +167,41 @@ def test_S4_duplicate_schedule_and_invalid_members_leave_original_circle_intact(
         assert ledger.head() == head
         schedule.advance(start + 2 * WEEK)
         assert ring.completed_rounds == 3
+    finally:
+        ledger.db.close()
+
+
+def test_S1_auction_discount_hand_calculated_cashflows(monkeypatch):
+    ledger, _, ops, _, residents, schedule, groups, ring, start = build(bid_max=20)
+    try:
+        original = ops.ids.ref
+        monkeypatch.setattr(ops.ids, "ref", lambda domain, *args:
+                            "id:9" if domain == "rotation-bid" else original(domain, *args))
+        # Giá bằng nhau 10: chân đã lĩnh góp 50, chân sống khác người lĩnh góp 40.
+        expected = [(50, 40, 40), (50, 50, 40), (50, 50, 50)]
+        for i, amounts in enumerate(expected):
+            before = ledger.head()["ledger_offset"]
+            schedule.advance(start + i * WEEK)
+            transfers = [e["payload"] for e in ledger.scan(before + 1, type_="TransferInitiated")]
+            assert tuple(t["amount"] for t in transfers[:-1]) == amounts
+            assert transfers[-1]["amount"] == (130, 140, 150)[i]
+            assert transfers[-1]["to_ref"] == ring._members[i].account
+            assert groups.balance(ring._pool) == ops.balance(residents[0].account) == 0
+        assert [ops.balance(m.account) for m in ring._members] == [130, 150, 170]
+        assert ledger.verify_chain()
+        assert all(ledger.cat.spec(e["type"])[0].family == "world" for e in ledger.scan())
+    finally:
+        ledger.db.close()
+
+
+@pytest.mark.parametrize("bid_max", [True, -1, 50, 1.5])
+def test_S4_invalid_bid_does_not_write_or_schedule(bid_max):
+    ledger, _, _, _, residents, schedule, groups, _, start = build()
+    try:
+        head, queue = ledger.head(), len(schedule._queue)
+        with pytest.raises(ValueError, match="bid_max"):
+            RotatingGroup(schedule, groups, key="bad-bid", treasurer=residents[0], members=tuple(residents[1:]),
+                          stake=50, start=start, interval=WEEK, bid_max=bid_max)
+        assert ledger.head() == head and len(schedule._queue) == queue
     finally:
         ledger.db.close()

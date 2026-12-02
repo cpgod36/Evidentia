@@ -368,8 +368,8 @@ with ledger.group():
 
 Lớp một vòng này không tự gắn vào nền; lớp RotationBackground bên dưới đảm nhận việc đó và ngân sách góp.
 Caller dùng riêng lớp một vòng vẫn phải bảo đảm đời sống nền, lịch thu nhập và tiền góp trước mỗi kỳ.
-Không có bỏ thăm, phí,
-nhiều dây, thay chân, đáp án hay kiểm chất lượng phát hiện. Chưa hồi phục sau khởi động lại hoặc tự sửa
+Không có phí,
+thay chân, đáp án hay kiểm chất lượng phát hiện. Chưa hồi phục sau khởi động lại hoặc tự sửa
 trạng thái sau refund/correction bên ngoài. Cùng Operations chỉ dùng một GroupOperations cho các nhóm.
 
 Kiểm thử: cân tiền theo từng kỳ, mọi chân lĩnh đúng một lần, tiền riêng người giữ không dùng bù, hết vòng
@@ -404,4 +404,32 @@ with ledger.group():
 Đã kiểm trên nền nhỏ qua 16 tuần bằng tiền thật trong sổ, gồm nhiều vòng, ngân sách trước kỳ, giữ quỹ khác,
 không thêm khách, bảo toàn bút toán, không ví âm, chia advance và giống byte SQLite/khóa.
 Chưa bật mặc định trong bộ dựng profile đang review, chưa đo đủ full/demo có hụi, chưa chứng minh kết quả
-phân loại của lõi hoặc đạt 10.T13. Bỏ thăm/nhiều dây/thay chân/Generator/đáp án còn làm sau.
+phân loại của lõi hoặc đạt 10.T13. Thay chân/Generator/đáp án còn làm sau.
+
+### Bỏ thăm và nhiều dây
+
+Có thể truyền một tuple chính sách vào cùng `RotationBackground` để gắn cả ba loại, dùng một ngân sách
+và một GroupOperations:
+
+```python
+policies = tuple(load_rotation_policy(kind) for kind in ("ordinary", "auction", "overlap"))
+rotations = RotationBackground(world, policies)
+```
+
+`rotation_auction.yaml` đọc số dây L2 từ cơ cấu. Chỗ tự chọn vì đặc tả chưa định lượng giá bỏ thăm:
+3–6 chân nền, mệnh giá 10.000, giá tối đa 2.000. Mỗi kỳ, những chân chưa lĩnh bỏ giá nguyên dương bằng
+HMAC(seed, dây, kỳ, tài khoản); giá cao nhất được lĩnh, hòa giá dùng thứ tự HMAC. Chân đã lĩnh và người
+đang lĩnh góp đủ mệnh giá; các chân chưa lĩnh còn lại góp mệnh giá trừ giá thắng. Người lĩnh nhận đúng
+tổng tiền góp, không phí hoặc tiền bù từ ngoài. Kỳ cuối không giảm tiền góp. Mức góp và người lĩnh được
+giữ cố định khi thử lại sau lỗi. Đây là cơ chế nguồn được chọn để Cao review, chưa phải K3 (10–15 chân).
+
+`rotation_overlap.yaml` đọc số dây L5; các dây chung người giữ và hai chân, các chân còn lại rời nhau.
+Mệnh giá 5.000 để tổng nghĩa vụ nhiều dây nằm trong thu nhập tối thiểu, không tăng thu nhập. Tiền dành
+trước của một tài khoản bằng tổng phần dành cho từng dây còn hoạt động; từ chối cấu hình vượt ngân sách
+trước khi gắn lịch hoặc thay hook chi tiêu. Mỗi dây vẫn giữ quỹ riêng và cân bằng từng kỳ, không dùng
+tiền của dây mới để trả dây cũ. Các loại L1/L2/L5 được gán chung một lượt, ngoài phần trùng có chủ ý L5.
+
+Kiểm thử có phép tính tay bỏ giá 10 trên mệnh giá 50, tiền lĩnh 130/140/150, số dư cuối 130/150/170;
+thử lại sau góp/lĩnh đã nhận; nhiều dây chung chân giữ tổng 40.000 cùng tiền quỹ khác; cân bút toán,
+không âm, không thêm tài khoản, chạy liên tục/chia mốc cho cùng byte SQLite và khóa. Chưa bật trong
+factory, chưa đo full/demo có các loại mới hoặc tuyên bố chất lượng phát hiện.
