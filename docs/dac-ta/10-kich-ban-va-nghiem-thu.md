@@ -217,7 +217,7 @@ Khoảng tin cậy bootstrap theo seed. 20 seed của **một** ca không phải
 | **10.Q11** | Lớp E không có ngưỡng, và không được gọi là bằng chứng của luận điểm | Ca do đội dựng, ít loại |
 | **10.Q12** | Đáp án ở kho khác kho mã của gói và công cụ | Agent hay người viết gói đọc được đáp án là hỏng phép đo |
 | **10.Q13** | Thành viên cụm kịch bản có đời sống nền | Không có thì bộ phát hiện học dấu vân tay của bộ sinh |
-| **10.Q14** | *(chờ duyệt, 02/12)* Hai cỡ thế giới: `full` cho nghiệm thu, `demo` (1.000 khách, 12 tuần kịch bản) cho demo trực tiếp; nền co theo tỷ lệ, cỡ ca giữ nguyên | Ở cỡ `full`, mỗi lần lõi chạy mất khoảng 23 giây và một thế giới cần khoảng 6 GB: không chèn sự kiện trực tiếp được, không vừa máy chủ 1 GB. Co cỡ ca thì ngưỡng tuyệt đối không bật |
+| **10.Q14** | Hai cỡ thế giới: `full` cho nghiệm thu, `demo` (1.000 khách, 12 tuần kịch bản) cho demo trực tiếp; nền co theo tỷ lệ, cỡ ca giữ nguyên | Ở cỡ `full`, mỗi lần lõi chạy mất khoảng 23 giây và một thế giới cần khoảng 6 GB: không chèn sự kiện trực tiếp được, không vừa máy chủ 1 GB. Co cỡ ca thì ngưỡng tuyệt đối không bật |
 
 ## 8. Test của chính phần này
 

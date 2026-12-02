@@ -204,7 +204,7 @@ Tiền đi dưới dạng số nguyên đồng. Giao diện định dạng thàn
 | **12.Q6** | Mặc định chạy bằng băng ghi; model thật trực tiếp có hạn mức | Không có tiền API; hạn mức miễn phí nhỏ và hay quá tải |
 | **12.Q7** | Danh tính dùng thử không mật khẩu, chỉ trên sổ `synthetic` | Đề yêu cầu giám khảo dùng thử được ngay; luật người thứ hai vẫn phải xem được |
 | **12.Q8** | Đường dẫn API và tên trường bằng tiếng Anh, chữ hiện bằng tiếng Việt | Khớp tên trường của phần 1–9 |
-| **12.Q9** | *(chờ duyệt, 02/12)* Bảng điều khiển và chế độ trực tuyến chạy thế giới cỡ `demo` (10.Q14); `demo_sessions_max` từ 4 xuống 1 | Cỡ `full` cần khoảng 6 GB và khoảng 23 giây mỗi lần lõi chạy; cỡ `demo` cần khoảng 400 MB mỗi phiên, máy 1 GB chỉ đủ một phiên |
+| **12.Q9** | Bảng điều khiển và chế độ trực tuyến chạy thế giới cỡ `demo` (10.Q14); `demo_sessions_max` từ 4 xuống 1 | Cỡ `full` cần khoảng 6 GB và khoảng 23 giây mỗi lần lõi chạy; cỡ `demo` cần khoảng 400 MB mỗi phiên, máy 1 GB chỉ đủ một phiên |
 
 ## 9. Test phải đạt
 
