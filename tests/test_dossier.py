@@ -26,7 +26,7 @@ SYSTEM = Identity("system", "core", "core")
 class Case:
     """A cluster `boss` taking money from `payers` people a week, and a case on it handed in as dossier 1."""
 
-    def __init__(self, payers=4, weeks=4, fallback=False, statement=None, extra=(), **over):
+    def __init__(self, payers=4, weeks=4, fallback=False, statement=None, extra=(), core=("boss",), **over):
         b = self.b = Bank()
         b.people("boss", *[f"p{i}" for i in range(payers)])
         b.days(30)
@@ -37,7 +37,7 @@ class Case:
             b.days(7)
         for frm, to, amount, tid in extra:
             b.pay(frm, to, amount, tid=tid)
-        record_cluster(b, ["boss"])
+        record_cluster(b, list(core))
         self.life = life = Life(bank=b)
         life.hypothesis(new=True)
         if statement is not None:
