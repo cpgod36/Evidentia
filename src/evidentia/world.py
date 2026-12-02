@@ -8,7 +8,9 @@ two entity-resolution events are read, so nothing that belongs to a case can ent
 from __future__ import annotations
 
 import json
+import sys
 import weakref
+from bisect import bisect_left, insort
 from collections import OrderedDict, defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
@@ -100,6 +102,90 @@ class Chain:
 
 _KEPT = 2                                       # worlds kept per ledger; one at 6M events is large
 _worlds: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_facts: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+class Fact:
+    __slots__ = ("at", "event", "offset", "payload", "type")
+
+    def __init__(self, type_: str, payload: dict, at: int, event: str, offset: int):
+        self.type, self.payload, self.at, self.event, self.offset = type_, payload, at, event, offset
+
+    def key(self) -> str:
+        """A stable key, so that arrival order never decides anything."""
+        return "|".join(str(self.payload.get(k)) for k in sorted(self.payload))
+
+
+_SHIFT = 40                                     # an order entry is at << _SHIFT | offset of the original
+_MASK = (1 << _SHIFT) - 1
+
+
+def _compact(p: dict) -> dict:
+    """One string object per distinct name and value: a ledger repeats its ids, codes and dates millions of times."""
+    return {sys.intern(k): sys.intern(v) if type(v) is str else v for k, v in p.items()}
+
+
+class Facts:
+    """The world events up to `upto`: each original replaced by its latest correction (2.P3), decoded and its time
+    parsed once, kept by type in the order World reads them: occurred_at, then the key of the payload, then the
+    offset of the original (what a stable sort by occurred_at and key gives). Extending them by the events after
+    `upto` gives what reading from the start gives, so one is kept per ledger and grown as the ledger grows.
+    A payload is replaced on correction, never changed, so a World built earlier keeps what it read."""
+
+    def __init__(self) -> None:
+        self.upto = 0
+        self.by_id: dict[str, Fact] = {}                              # id of the original -> fact
+        self.by_offset: dict[int, Fact] = {}                          # offset of the original -> fact
+        self.order: dict[str, list[int]] = defaultdict(list)         # type -> sorted at << _SHIFT | offset
+
+    def extend(self, ledger: Ledger, offset: int) -> Facts:
+        if offset < self.upto:
+            raise ValueError("facts only grow")
+        marks = ",".join("?" * (2 * len(READ_TYPES)))
+        rows = ledger.db.execute(
+            f"SELECT ledger_offset, header, content FROM events WHERE ledger_offset > ? AND ledger_offset <= ?"
+            f" AND type IN ({marks}) ORDER BY ledger_offset",
+            (self.upto, offset, *READ_TYPES, *(t + "Corrected" for t in READ_TYPES))).fetchall()
+        for off, header, content in rows:       # world events carry no compartment, so they are in clear
+            ev, p = json.loads(header), json.loads(content)
+            spec, is_corr = ledger.cat.spec(ev["type"])
+            if is_corr:
+                f = self.by_id[p["corrects_id"]]
+                lst = self.order[f.type]
+                del lst[bisect_left(lst, f.at << _SHIFT | f.offset)]
+                f.payload = _compact({k: v for k, v in p.items() if k not in ("corrects_id", "correction_reason")})
+                f.at, f.event = parse_time(ev["occurred_at"]), ev["id"]
+            else:
+                f = Fact(sys.intern(spec.name), _compact(p), parse_time(ev["occurred_at"]), ev["id"], off)
+                self.by_id[f.event] = self.by_offset[off] = f
+            insort(self.order[f.type], f.at << _SHIFT | f.offset)
+        self.upto = offset
+        return self
+
+    def each(self, name: str):
+        """(payload, occurred_at in µs, id of the event in force) of one type, in reading order."""
+        lst = self.order.get(name, [])
+        i, n = 0, len(lst)
+        while i < n:
+            at, j = lst[i] >> _SHIFT, i + 1
+            while j < n and lst[j] >> _SHIFT == at:
+                j += 1
+            same = [self.by_offset[x & _MASK] for x in lst[i:j]]
+            if len(same) > 1:                                         # same time: the key decides, then the offset
+                same.sort(key=lambda f: (f.key(), f.offset))
+            for f in same:
+                yield f.payload, f.at, f.event
+            i = j
+
+
+def facts_at(ledger: Ledger, offset: int) -> Facts:
+    """The shared facts grown to `offset`; read from the start into new ones when `offset` is behind them."""
+    f = _facts.get(ledger)
+    if f is None:
+        f = _facts[ledger] = Facts()
+    elif offset < f.upto:
+        return Facts().extend(ledger, offset)
+    return f.extend(ledger, offset)
 
 
 class World:
@@ -114,13 +200,14 @@ class World:
         if key in kept:
             kept.move_to_end(key)
             return kept[key]
-        w = cls(ledger, off, drop)
+        w = cls(ledger, off, drop, facts_at(ledger, off))
         kept[key] = w
         while len(kept) > _KEPT:
             kept.popitem(last=False)
         return w
 
-    def __init__(self, ledger: Ledger, offset: int | None = None, drop: frozenset[str] = frozenset()):
+    def __init__(self, ledger: Ledger, offset: int | None = None, drop: frozenset[str] = frozenset(),
+                 facts: Facts | None = None):
         """`drop`: accounts and outside ends whose transfers are left out, as if they had never paid or been paid
         (part 7 section 1: the signal without the people who raised a trigger)."""
         self.drop = frozenset(drop)
@@ -148,7 +235,9 @@ class World:
         self.unbalanced: list[str] = []
         self.evidence: dict[str, str] = {}                           # "kind:key" -> event id, for derived_from
         self.device_evidence: list[tuple[str, str]] = []             # account, event
-        self._load(ledger)
+        if facts is None or facts.upto != self.offset:
+            facts = Facts().extend(ledger, self.offset)
+        self._load(facts)
         self._chains()
         self._flows()
 
@@ -160,14 +249,8 @@ class World:
 
     # ---------- loading ----------
 
-    def _load(self, ledger: Ledger) -> None:
-        facts: dict[str, list[dict]] = defaultdict(list)
-        for ev in self._effective(ledger):
-            facts[ev["type"]].append(ev)
-
-        def each(name):
-            for ev in sorted(facts[name], key=lambda e: (e["occurred_at"], e["key"])):
-                yield ev["payload"], parse_time(ev["occurred_at"]), ev["event"]
+    def _load(self, facts: Facts) -> None:
+        each = facts.each
 
         for p, at, ev in each("PartyRegistered"):
             self.parties[p["party_id"]] = {**p, "at": at}
@@ -242,28 +325,6 @@ class World:
                 self.pending.append({"kind": "reversal", "id": rev, "why": "transfer missing"})
         self.pending.sort(key=lambda x: (x["kind"], x["id"]))
         self.unbalanced.sort()
-
-    def _effective(self, ledger: Ledger) -> list[dict]:
-        """Originals at this offset, each replaced by its latest correction (2.P3)."""
-        marks = ",".join("?" * (2 * len(READ_TYPES)))
-        rows = ledger.db.execute(
-            f"SELECT header, content FROM events WHERE ledger_offset <= ? AND type IN ({marks}) ORDER BY ledger_offset",
-            (self.offset, *READ_TYPES, *(t + "Corrected" for t in READ_TYPES))).fetchall()
-        by_id: dict[str, dict] = {}
-        for header, content in rows:            # world events carry no compartment, so they are in clear
-            ev = {**json.loads(header), "payload": json.loads(content)}
-            spec, is_corr = ledger.cat.spec(ev["type"])
-            p = ev["payload"]
-            if is_corr:
-                target = by_id[p["corrects_id"]]
-                target["payload"] = {k: v for k, v in p.items() if k not in ("corrects_id", "correction_reason")}
-                target["occurred_at"], target["event"] = ev["occurred_at"], ev["id"]
-            else:
-                by_id[ev["id"]] = {"type": spec.name, "payload": p, "occurred_at": ev["occurred_at"], "event": ev["id"]}
-        for e in by_id.values():
-            # a stable key, so that arrival order never decides anything
-            e["key"] = "|".join(str(e["payload"].get(k)) for k in sorted(e["payload"]))
-        return list(by_id.values())
 
     # ---------- ends ----------
 
