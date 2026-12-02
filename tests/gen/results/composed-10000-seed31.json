@@ -182,5 +182,27 @@
     "generator_passed": 157,
     "ruff_clean": true,
     "database_and_keys_byte_equality_scope": "small deterministic tests only"
-  }
+  },
+  "repository_files_sha256": {
+    "src/evidentia_gen/background.py": "5732b71f8e9bd1b9d0a576984a039bdf2c61a1be25052d63e79216eea5a5b36f",
+    "src/evidentia_gen/background.yaml": "9bf539c08daaefce5f9bf448893c48a0f749249be242d2e9d99d2a79fe0b902a",
+    "src/evidentia_gen/commerce.py": "d52baae36e47cc9c8f6e696e801415662070058be5289ba779fe9647279b522f",
+    "src/evidentia_gen/commerce.yaml": "f749223d1b8021437d9358b7bf42e748a9110145dbb6d7b9329a289e6fe4a6ce",
+    "src/evidentia_gen/population.py": "85e30a2ca69dab2dff84f11c48ebb8a39a16e1370725474d902701b9a0a4a58e",
+    "src/evidentia_gen/operations.py": "1119bfca365b200a0be30701f4be7a35601c697dc92a6cb9e28e1fbebc4619b0",
+    "docs/dac-ta/kich-ban.yaml": "3c50722d360391b0d4e14a465be49926837e7e1aef3a8250aa7325465759c2c5"
+  },
+  "newline_normalization": [],
+  "runtime_core_sha256": {
+    "src/evidentia/ledger.py": "7938d84ce1bc7de0a95167fc9067d19e76722d8e3ae9f8d016163e7707246376",
+    "src/evidentia/catalog.py": "f45f01112290287f49627ef37f7fe804950ac553254350b3c4e0a7005837e9bc",
+    "src/evidentia/canon.py": "0fd4b12ffa32f3786850a1ed3aa161160e12ca74bf21b4aa844598da5cca78d3"
+  },
+  "runtime": {
+    "python": "3.12.16",
+    "sqlite": "3.54.1",
+    "cryptography": "50.0.2",
+    "pyyaml": "6.0.4"
+  },
+  "snapshot_commit": "5c808b0a72032c37d68c51a9c36f7a6a2ec982b0"
 }
