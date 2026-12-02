@@ -8,7 +8,8 @@ two entity-resolution events are read, so nothing that belongs to a case can ent
 from __future__ import annotations
 
 import json
-from collections import defaultdict
+import weakref
+from collections import OrderedDict, defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 
@@ -97,7 +98,28 @@ class Chain:
     amount: int                                 # what goes all the way through: the smallest hop
 
 
+_KEPT = 2                                       # worlds kept per ledger; one at 6M events is large
+_worlds: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
 class World:
+    @classmethod
+    def at(cls, ledger: Ledger, offset: int | None = None, drop: frozenset[str] = frozenset()) -> World:
+        """The world at this offset, built once and shared. The ledger only grows and world events carry no
+        compartment, so nothing later (an append, a destroyed key) changes what the world was at an offset.
+        Callers read it and never change it."""
+        off = ledger.head()["ledger_offset"] if offset is None else offset
+        kept = _worlds.setdefault(ledger, OrderedDict())
+        key = (off, frozenset(drop))
+        if key in kept:
+            kept.move_to_end(key)
+            return kept[key]
+        w = cls(ledger, off, drop)
+        kept[key] = w
+        while len(kept) > _KEPT:
+            kept.popitem(last=False)
+        return w
+
     def __init__(self, ledger: Ledger, offset: int | None = None, drop: frozenset[str] = frozenset()):
         """`drop`: accounts and outside ends whose transfers are left out, as if they had never paid or been paid
         (part 7 section 1: the signal without the people who raised a trigger)."""

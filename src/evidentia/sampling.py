@@ -249,7 +249,7 @@ def open_cases(led: Ledger, co, month: str, scope_days: int = 90) -> list[str]:
     now = co.now()
     events = {e["payload"]["sample_id"]: e["id"] for e in led.scan(1, None, "RandomSampleDrawn") if e.get("payload")}
     from .world import World
-    w = World(led)
+    w = World.at(led)
     clusters = recorded_clusters(led, w.offset)
     for p in written(led, month):
         mode = "open" if p["stratum"].startswith("blind:") else "sealed"

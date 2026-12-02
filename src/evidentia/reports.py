@@ -76,7 +76,7 @@ class Reports:
     def independent(self, k: str, now_us: int) -> list[str]:
         """The reports on k in report_window that count, in the order they came: a report whose reporter is the
         same person as, or linked to, the reporter of one already counted does not count again."""
-        w = World(self.led)
+        w = World.at(self.led)
         clusters = recorded_clusters(self.led, w.offset)
         since = now_us - self.pol.report_window * DAY_US
         kept: list[str] = []
@@ -106,7 +106,7 @@ class Reports:
 
     def report_drop(self, rep: dict) -> frozenset[str]:
         """The reporter, the attester (their declared accounts) and every unit linked to them."""
-        w = World(self.led)
+        w = World.at(self.led)
         p = rep["payload"]
         accs = {p["reporter_account_ref"]}
         att = next((s for s in self.co.staff if s.id == p.get("attested_by")), None)
@@ -121,7 +121,7 @@ class Reports:
         rep = self.report(report_id)
         if report_id in self.done or self._handled(rep):
             return None
-        w = World(self.led)
+        w = World.at(self.led)
         if not self.is_trigger(rep, w):
             self.done.add(report_id)
             return "not_a_trigger"
@@ -163,7 +163,7 @@ class Reports:
 
     def _case(self, rep: dict, k: str, trigger_ref: str, mode: str) -> str | None:
         p = rep["payload"]
-        w = World(self.led)
+        w = World.at(self.led)
         accs = sorted({x for t in self.matched(rep, w) for x in (t.frm, t.to)} - {p["reporter_account_ref"]})
         start = min(t.at for t in self.matched(rep, w))
         scope = {"accounts": accs, "institutions": [self.led.institution_id],
@@ -184,7 +184,7 @@ class Reports:
         """Whoever attested a report or asked about k in the exclusion days (7.Q8, 7.T8), and whoever was already
         drawn on k for reports in order_days (the order goes on, as for requests)."""
         now = self.co.now()
-        w = World(self.led)
+        w = World.at(self.led)
         clusters = recorded_clusters(self.led, w.offset)
         out: set[str] = set()
         for e in self.reports():

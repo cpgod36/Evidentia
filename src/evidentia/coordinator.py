@@ -297,7 +297,7 @@ class Coordinator:
             off = self.led.head()["ledger_offset"]
             cl = recorded_clusters(self.led, off).get(life.cluster) or Cluster(life.cluster, 0, ())
             staff = next(s for s in self.staff if s.id == person)
-            return conflict(World(self.led, off), staff, cl, self.now(), self.shared_id_max, self.draws.link_days)
+            return conflict(World.at(self.led, off), staff, cl, self.now(), self.shared_id_max, self.draws.link_days)
         except Exception:                                                  # noqa: BLE001 - any failure is unknown
             return "unknown", []
 

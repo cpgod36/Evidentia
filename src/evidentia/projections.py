@@ -92,13 +92,11 @@ class ProjectionStore:
 
     def _keep(self, key: str, slot: str, offset: int, comp: str | None, result: str, body: bytes) -> tuple[str, int]:
         db = self.led.db
-        self.led._begin()
-        try:
+        with self.led._txn():
             same = db.execute("SELECT version, result FROM projections WHERE key=?", (key,)).fetchone()
             if same:
                 if same[1] != result:
                     raise AssertionError(f"projection {key} is not deterministic (2.P1)")
-                db.execute("COMMIT")
                 return key, same[0]
             last = db.execute("SELECT version, result FROM projections WHERE slot=? ORDER BY ledger_offset DESC, version DESC LIMIT 1",
                               (slot,)).fetchone()
@@ -107,10 +105,6 @@ class ProjectionStore:
             if comp:
                 body = seal(self.led.keys.get(comp), self.led._rand(f"projection|{key}", 12), body, f"{comp}|{key}".encode())
             db.execute("INSERT INTO projections VALUES(?,?,?,?,?,?,?)", (key, slot, version, offset, comp, result, body))
-            db.execute("COMMIT")
-        except Exception:
-            db.execute("ROLLBACK")
-            raise
         return key, version
 
     def read(self, reader: Reader, key: str, purpose: str = "review") -> dict | None:

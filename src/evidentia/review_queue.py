@@ -288,7 +288,7 @@ class ReviewQueue:
 
     def items(self, offset: int, now: int | None = None) -> list[Item]:
         """`now`: the time of the ranking (µs); by default the time of the event at the offset."""
-        w = World(self.led, offset)
+        w = World.at(self.led, offset)
         now = offset_time(self.led, offset) if now is None else now
         clusters = recorded_clusters(self.led, offset)
         runs = {r.pack.typology_id: r for r in self.packs.values()}

@@ -127,6 +127,7 @@ class Gate:
         self.alarms: list[str] = []
         self._proj: dict[str, Projection] = {}
         self._rows: dict[str, dict[str, tuple[str, dict]]] = {}
+        self._secrets: dict[str, tuple[int, frozenset[str], set[str]]] = {}   # case -> (read up to, refs, strings)
 
     def projection(self, case_id: str) -> Projection:
         if case_id not in self._proj:
@@ -486,11 +487,15 @@ class Gate:
         of an event that names one of its accounts or their holders."""
         head = self.led.head()["ledger_offset"]
         refs = set(self.tb.case(case_id, head).accounts)
-        for e in self.led.scan(1, None, "AccountOpened"):
+        for e in self.led.scan(1, head, "AccountOpened"):
             if e["payload"]["account_id"] in refs:
                 refs.add(e["payload"]["holder_party_id"])
-        out = set()
-        for e in self.led.scan(1, None):
+        # Read once, then only what came since, while the case names the same refs. Strings of an event whose key
+        # was destroyed after it was read are kept: more is blocked, never less.
+        upto, seen, out = self._secrets.get(case_id, (0, frozenset(), set()))
+        if seen != refs:
+            upto, out = 0, set()
+        for e in self.led.scan(upto + 1, head):
             p = e.get("payload")
             if not p:
                 continue
@@ -498,6 +503,7 @@ class Gate:
             if not refs & {v for v in p.values() if isinstance(v, str)}:
                 continue
             out |= {v for k, v in p.items() if isinstance(v, str) and k in spec.fields and spec.fields[k].s == 2}
+        self._secrets[case_id] = (head, frozenset(refs), out)
         return sorted(out)
 
 

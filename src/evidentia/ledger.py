@@ -14,10 +14,11 @@ posting checks (1.W14), existence of world entities named by other families.
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import os
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -154,6 +155,7 @@ class Ledger:
         self.gates = dict(gates or {})
         self.on_destroy: list[Callable[[str], None]] = []  # projections purge their decrypted copies here
         self.db = sqlite3.connect(str(path), isolation_level=None)
+        self._grouped = False
         self.db.execute("PRAGMA secure_delete=ON")
         if key_path is None:
             key_path = ":memory:" if str(path) == ":memory:" else f"{path}.keys"
@@ -166,6 +168,7 @@ class Ledger:
               recorded_at INTEGER NOT NULL, nat_key TEXT UNIQUE, content_key TEXT NOT NULL, pull TEXT NOT NULL,
               header TEXT NOT NULL, content TEXT NOT NULL, hash TEXT NOT NULL)""",
             "CREATE INDEX IF NOT EXISTS ev_time ON events(recorded_at)",
+            "CREATE INDEX IF NOT EXISTS ev_type ON events(type, ledger_offset)",   # scan by type: governance is rare
             "CREATE TABLE IF NOT EXISTS uniq(kind TEXT, value TEXT, ledger_offset INTEGER, PRIMARY KEY(kind, value))",
             "CREATE TABLE IF NOT EXISTS batches(k TEXT PRIMARY KEY, offsets TEXT NOT NULL)",
             # which case an event belongs to (stale_case, case state); which entity it names; who adopted what
@@ -201,6 +204,47 @@ class Ledger:
     def _begin(self) -> None:
         self.db.execute("BEGIN IMMEDIATE")  # takes the write lock before anything is checked
 
+    @contextlib.contextmanager
+    def _txn(self):
+        """One unit of writing: its own transaction, or a savepoint when inside group()."""
+        if self._grouped:
+            self.db.execute("SAVEPOINT unit")
+            try:
+                yield
+            except BaseException:
+                self.db.execute("ROLLBACK TO unit")
+                self.db.execute("RELEASE unit")
+                raise
+            self.db.execute("RELEASE unit")
+            return
+        self._begin()
+        try:
+            yield
+        except BaseException:
+            if self.db.in_transaction:
+                self.db.execute("ROLLBACK")
+            raise
+        self.db.execute("COMMIT")
+
+    @contextlib.contextmanager
+    def group(self):
+        """Many appends under one commit, for loading in bulk. Each append is still all or nothing (a savepoint),
+        is checked against the ones before it, and gets its own recorded_at; what changes is when they reach the
+        disk: together, when the group ends. An exception out of the group keeps every append that returned and
+        goes on up; only a crash loses the group. The ledger and the key file stay one transaction (a rollback
+        journal, not WAL, which would split them). Saves one disk sync per batch."""
+        if self._grouped:
+            yield
+            return
+        self._begin()
+        self._grouped = True
+        try:
+            yield
+        finally:
+            self._grouped = False
+            if self.db.in_transaction:
+                self.db.execute("COMMIT")
+
     def _meta(self, k: str) -> str | None:
         r = self.db.execute("SELECT v FROM meta WHERE k=?", (k,)).fetchone()
         return r[0] if r else None
@@ -234,27 +278,23 @@ class Ledger:
         tu = parse_time(t) if isinstance(t, str) else t
         if tu > self.clock.now_us():
             raise ValueError("as_of: time is after the sealed mark (the write clock)")
-        self._begin()
-        try:
+        with self._txn():
             if tu > int(self._meta("answered_max")):
                 self._set_meta("answered_max", str(tu))
             r = self.db.execute("SELECT MAX(ledger_offset) FROM events WHERE recorded_at <= ?", (tu,)).fetchone()
-            self.db.execute("COMMIT")
-        except Exception:
-            self.db.execute("ROLLBACK")
-            raise
         return r[0] or 0
 
-    def scan(self, start: int = 1, end: int | None = None, type_: str | None = None) -> list[dict]:
-        """Every event in [start, end] with what can still be decrypted. For the core only; people
-        and agents go through read()."""
+    def scan(self, start: int = 1, end: int | None = None, type_: str | Collection[str] | None = None) -> list[dict]:
+        """Every event in [start, end] with what can still be decrypted, of one type or of several. For the core
+        only; people and agents go through read()."""
         q, args = "SELECT header, content FROM events WHERE ledger_offset >= ?", [start]
         if end is not None:
             q += " AND ledger_offset <= ?"
             args.append(end)
         if type_ is not None:
-            q += " AND type = ?"
-            args.append(type_)
+            types = [type_] if isinstance(type_, str) else sorted(type_)
+            q += f" AND type IN ({','.join('?' * len(types))})"
+            args += types
         return [self._open(h, c, lambda comp: True)[0] for h, c in self.db.execute(q + " ORDER BY ledger_offset", args).fetchall()]
 
     def get(self, event_id: str) -> dict | None:
@@ -472,15 +512,8 @@ class Ledger:
     def _append_txn(self, batch: list[Submission], sender: Identity, expected: dict[str, int], internal: bool = False) -> list[dict]:
         if not 1 <= len(batch) <= BATCH_MAX:
             raise WriteRejected("W1", f"batch size must be 1..{BATCH_MAX}")
-        self._begin()
-        try:
-            res = self._append(batch, sender, expected, internal)
-            self.db.execute("COMMIT")
-            return res
-        except BaseException:
-            if self.db.in_transaction:
-                self.db.execute("ROLLBACK")
-            raise
+        with self._txn():
+            return self._append(batch, sender, expected, internal)
 
     def _append(self, batch: list[Submission], sender: Identity, expected: dict[str, int], internal: bool) -> list[dict]:
         prepared = [self._check_one(i, s, sender, batch) for i, s in enumerate(batch)]
@@ -1015,16 +1048,14 @@ class Ledger:
             self.keys.create(comp, ref, self._rand(f"{off}|key{n}", KEY_LEN), exp)
 
     def destroy_expired(self) -> list[str]:
-        """Destroy keys past retention and tell every holder of decrypted copies to drop them."""
-        self._begin()
-        try:
+        """Destroy keys past retention and tell every holder of decrypted copies to drop them. Never inside a group:
+        a destroyed key must be gone from the disk when this returns."""
+        if self._grouped:
+            raise RuntimeError("destroy_expired inside a group would not reach the disk until the group ends")
+        with self._txn():
             gone = self.keys.expired(self.clock.now_us())
             for comp in gone:
                 self.keys.destroy(comp)
-            self.db.execute("COMMIT")
-        except Exception:
-            self.db.execute("ROLLBACK")
-            raise
         for comp in gone:
             for cb in self.on_destroy:
                 cb(comp)
