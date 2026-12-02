@@ -93,13 +93,14 @@ def test_8_T9_twenty_thousand_claims_copied_from_the_screen_none_correct_is_brok
     assert broke == 0
 
 
-def test_3_3_the_bound_is_loosened_by_at_most_half_a_percent_and_only_on_the_edge_integer():
+def test_3_3_the_bound_is_loosened_by_at_most_half_a_percent_and_a_filter_keeps_the_rows_the_model_saw():
     rng = random.Random(10)
     for m, _, w in draws(rng, 5_000):
         x = parse_sci(m.show(w))
         ge, le = m.back(">=", m.show(w)), m.back("<=", m.show(w))
         assert ge * m.k >= x - abs(x) / 200 - m.k and le * m.k <= x + abs(x) / 200 + m.k
-        assert shown(m, ge + 1) >= x and shown(m, le - 1) <= x       # filter: past the edge, the rows the model saw
+        assert shown(m, ge) >= x and shown(m, le) <= x               # v >= ge exactly when it showed >= x
+        assert shown(m, ge - 1) < x and shown(m, le + 1) > x
 
 
 @given(st.integers(-10 ** 14, 10 ** 14), st.integers(-10 ** 14, 10 ** 14), st.binary(min_size=1, max_size=8))
@@ -134,12 +135,12 @@ def test_3_3_the_next_displayable_value_crosses_a_power_of_ten():
     assert _ceil_sig(Fraction(-9996, 100)) == (-999, 1)              # -99.96 rounds to -100, the next one up is -99.9
     assert _floor_sig(Fraction(9996, 100)) == (999, 1)
     m = Money(Fraction(1))
-    assert m.back(">=", "999.4") == 999 and m.back("<=", "-99.96") == -99
+    assert m.back(">=", "999.4") == 1000 and m.back("<=", "-99.96") == -100
     k = money_factor(KEY)
     for x in ("1.37e6", "2.00e8", "9.99e2"):
         lo = _edges(*_ceil_sig(parse_sci(x)))[0]
         ge = Money(k).back(">=", x)
-        assert ge <= lo / k < ge + 1                                 # rounded down, as the table says
+        assert ge - 1 < lo / k <= ge                                 # rounded up, as the table says
 
 
 def test_round_sig_and_value_of_agree():

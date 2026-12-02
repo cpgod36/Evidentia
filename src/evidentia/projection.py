@@ -193,14 +193,15 @@ class Money:
         return fmt_sci(*round_sig(v * self.k))
 
     def back(self, op: str, x) -> int | tuple[int, int]:
-        """The original-scale bound for a condition the model wrote on what it saw (3.3). Loosens, never tightens:
-        a claim true on the screen stays true on the originals (8.T9)."""
+        """The original-scale bound for a condition the model wrote on what it saw (3.3). A claim true on the screen
+        stays true on the originals (8.T9), and a filter keeps exactly the rows the model saw, but for an amount
+        that lands on a rounding midpoint."""
         if op in ("=", "!="):
             raise ToolError("semantic", "eq_on_money_use_in")
         if op == ">=":
-            return floor(_edges(*_ceil_sig(parse_sci(x)))[0] / self.k)
+            return ceil(_edges(*_ceil_sig(parse_sci(x)))[0] / self.k)
         if op == "<=":
-            return ceil(_edges(*_floor_sig(parse_sci(x)))[1] / self.k)
+            return floor(_edges(*_floor_sig(parse_sci(x)))[1] / self.k)
         if op == "in":
             a, b = x
             return self.back(">=", a), self.back("<=", b)
