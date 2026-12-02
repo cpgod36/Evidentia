@@ -425,6 +425,21 @@ def _out_over_new_in(bk: Book) -> Value:
     return Value(pts, {"periods": len(pts)})
 
 
+def _imbalance(view: View, bk: Book, pos: dict, cov) -> Value:
+    """I3: Σ over finished periods of |paid in by depositors − paid out to depositors| ÷ Σ paid in by depositors.
+    Gross amounts: the money a payer gets back and pays in again counts on both sides, as it moved."""
+    dep = {u for u, x in pos.items() if x["depositor"]}
+    ins: dict[int, int] = defaultdict(int)
+    outs: dict[int, int] = defaultdict(int)
+    for m in view.money(last_done(view, bk.days)[1]):
+        if m.unit in dep:
+            (ins if m.way == "in" else outs)[bk.k(m)] += m.amount
+    ks = sorted(set(ins) | set(outs))
+    total = sum(ins.values())
+    value = Fraction(sum(abs(ins[k] - outs[k]) for k in ks), total) if total else None
+    return Value(value, {"periods": len(ks)}, cov)
+
+
 def _fixed_rate(bk: Book) -> Value:
     """I6: of the payees paid in three periods or more, the share whose amount varies by ≤ 0.15."""
     rows = {u: [v for v in per.values() if v] for u, per in bk.got.items()}
@@ -595,6 +610,7 @@ def measure(view: View, days: int | None = None) -> dict:
         "ponzi:new_recent": _new_recent(bk, pos, in_cov),
         "ponzi:productive_share": _productive(view, bk, pos, cov),
         "ponzi:out_over_new_in": replace(_out_over_new_in(bk), coverage=in_cov),
+        "ponzi:imbalance": _imbalance(view, bk, pos, cov),
         "ponzi:fixed_rate_share": replace(_fixed_rate(bk), coverage=cov),
         "ponzi:personal_share": _personal(view, bk, pos, cov),
         "ponzi:inflow_vs_peak": vs_peak,

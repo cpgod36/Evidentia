@@ -40,7 +40,7 @@ indicators:
     name: "Vào và ra không cân theo kỳ"
     is_core: false
     tools: [counterparty_net_position]
-    expr: "period_balance >= policy.ponzi.imbalance_min"
+    expr: "ponzi:imbalance >= policy.ponzi.imbalance_min"
     n_min: {periods: 3}
     short_is: not_evaluable
     coverage_basis: "tiền giữa cụm và người nạp"
@@ -139,6 +139,7 @@ predicates:
   "ponzi:open_share":          {tools: [counterparty_net_position, growth_curve, reconstruct_rosca], value: ratio, n_min: 3, direction: both, khuon: T}
   "ponzi:productive_share":    {tools: [trace_funds, business_consistency], value: ratio, n_min: 10, direction: both, khuon: T}
   "ponzi:out_over_new_in":     {tools: [growth_curve], value: series, n_min: 5, direction: both, khuon: T}
+  "ponzi:imbalance":         {tools: [counterparty_net_position], value: ratio, n_min: 3, direction: both, khuon: T}
   "ponzi:fixed_rate_share":    {tools: [counterparty_net_position], value: ratio, n_min: 5, direction: both, khuon: T}
   "ponzi:personal_share":      {tools: [trace_funds], value: ratio, n_min: 3, direction: both, khuon: T}
   "ponzi:inflow_vs_peak":      {tools: [growth_curve], value: ratio, n_min: 6, direction: both, khuon: T}

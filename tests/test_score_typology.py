@@ -82,6 +82,7 @@ def test_score_typology_reads_every_indicator_of_a_plain_ponzi():
     assert sorted(b) == [f"ponzi:I{i}" for i in range(1, 9)]
     assert b["ponzi:I1"]["state"] == "met" and b["ponzi:I1"]["is_core"] and b["ponzi:I1"]["threshold"] == "0.6"
     assert b["ponzi:I6"]["state"] == "met" and not b["ponzi:I6"]["is_core"]
+    assert b["ponzi:I3"]["state"] == "met" and b["ponzi:I3"]["value"] == "71/125" and b["ponzi:I3"]["threshold"] == "0.2"
     assert b["ponzi:I8"]["state"] == "failed"                                # inflow has not fallen off its peak
     la = look_alikes(tb)
     assert la[("quy_nhom", "q3")] == "failed" and la[("quy_nhom", "q5")] == "met"   # new people join; no one wins
