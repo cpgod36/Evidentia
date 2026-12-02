@@ -57,6 +57,11 @@ class ReviewBody(BaseModel):
     disposition: Disposition | None = None
 
 
+class WhatIfBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    account: str = Field(min_length=1, max_length=128)
+
+
 class RoleBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     role: str
@@ -140,6 +145,12 @@ def create_app(make_trial: Callable[[], Trial]) -> FastAPI:
         trial, person = sessions.person(sid)
         with trial.lock:
             return rv.review(trial, person, case_id, body.model_dump())
+
+    @app.post("/api/cases/{case_id}/what-if")
+    def what_if(case_id: str, body: WhatIfBody, sid: str | None = Cookie(default=None)):
+        trial, person = sessions.person(sid)
+        with trial.lock:
+            return rv.what_if(trial, person, case_id, body.account)
 
     return app
 

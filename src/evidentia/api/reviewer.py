@@ -3,6 +3,7 @@
     dashboard(t, person)                 ->  the rows of 2.1, nearest deadline first; writes nothing
     open_case(t, person, case, version)  ->  RecordAccessed first, then the dossier (12.A1, 9.H6)
     review(t, person, case, body)        ->  one person's batch, all or nothing (12.A2), on the latest version (12.A4)
+    what_if(t, person, case, account)    ->  leave one core account out and read the indicators again (12.B1-B8)
 
 The screens compute nothing (12.G1): every number goes out as `{value, unit, ref}` and every label as a key the
 screen turns into its short name. An error is `{code, message_key}` and never carries data of a case (12.A5). The
@@ -24,6 +25,8 @@ from ..canon import fmt_time
 from ..coordinator import Coordinator
 from ..ledger import Identity, Ledger, Submission, WriteRejected
 from ..tools import Toolbox
+from ..whatif import WhatIfRefused
+from ..whatif import what_if as read_without
 
 OUTCOMES = ("suspicious_report", "monitor", "not_suspicious")
 LEGIT = frozenset({"look_alike", "novel_legit"})
@@ -172,6 +175,24 @@ def open_case(t: Trial, person: str, case_id: str, version: int | None = None) -
             "conclusions": conclusions(t, person, life),
             "independent": person not in life.signatures and bool(others),
             "signed": person in life.signatures}
+
+
+# ---------- leave one account out (section 3) ----------
+
+REFUSED = {"no_dossier": 404, "not_core_member": 422, "no_pack": 422}
+
+
+def what_if(t: Trial, person: str, case_id: str, account: str) -> dict:
+    """12.B1-B8 for one person on the case. A refusal writes nothing; otherwise RecordAccessed{refs = [account]}
+    comes first (12.B7, 12.A1), and nothing else is written (12.B6). Sealed cases read blind (12.B8)."""
+    life = _life(t, case_id)
+    _assigned(life, person)
+    try:
+        return read_without(t.tb, case_id, account, person, blind=life.read_mode == "sealed")
+    except WhatIfRefused as e:
+        raise ApiError(REFUSED[e.code], e.code) from None
+    except (WriteRejected, sqlite3.Error):
+        raise ApiError(503, "write_failed") from None
 
 
 # ---------- one person's batch (12.A2) ----------
