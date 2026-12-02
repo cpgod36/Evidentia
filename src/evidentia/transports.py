@@ -20,6 +20,7 @@ import ssl
 from urllib.parse import urlsplit
 
 from .gate import Block, Message, Reply
+from .netguard import gate_scope
 from .providers import Provider
 
 MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
@@ -132,8 +133,10 @@ class GeminiTransport:
         body = json.dumps(gemini_request(messages or (Message("user", text),)), ensure_ascii=False).encode()
         path = f"{u.path.rstrip('/')}/models/{provider.model}:generateContent"
         try:
-            status, raw = self.post(u.hostname, u.port or 443, path,
-                                    {"Content-Type": "application/json", "x-goog-api-key": key}, body, self.timeout)
+            with gate_scope():                                        # 8.G1: the one place that may go out
+                status, raw = self.post(u.hostname, u.port or 443, path,
+                                        {"Content-Type": "application/json", "x-goog-api-key": key}, body,
+                                        self.timeout)
         except OSError as e:                                          # includes ssl.SSLError: a bad certificate
             raise ProviderError("unreachable") from e
         if status != 200:
