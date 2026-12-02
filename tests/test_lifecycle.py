@@ -250,7 +250,7 @@ def test_T10_the_safe_run_fails_too_fallback_and_priority_stays():
     assert L.made == ["rule_fallback"]
     d = L.b.led.scan(type_="DossierSubmitted")[-1]["payload"]
     assert d["produced_by"] == "rule_fallback"
-    assert L.status == "under_review" and L.life.priority == "7" and L.history()[-1] == "S3"
+    assert L.status == "under_review" and L.life.priority == "7" and L.history()[-2:] == ["S3", "U6"]   # 7 section 6
 
 
 def test_total_K_counts_semantic_errors_and_counting_returns_over_the_whole_case():
@@ -355,7 +355,7 @@ def test_T13_investigator_out_of_tokens_is_insufficient_and_the_challenger_keeps
     L.step(tool="model_call", tokens=1)
     assert L.co.gate(L.case, "investigator", "submit_dossier") == "budget_exhausted"
     assert L.tick()[:1] == ["I3"]
-    assert L.made == ["insufficient"] and L.history()[-1] == "S2"
+    assert L.made == ["insufficient"] and L.history()[-2:] == ["S2", "U6"]               # 7 section 6
     assert L.b.led.scan(type_="CaseBudgetExhausted")
 
 

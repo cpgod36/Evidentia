@@ -270,8 +270,9 @@ def test_R3_a_round_replaced_by_a_new_dossier_starts_again_at_once():
 # ---------- section 2.5: revoke_sla ----------
 
 def doubted_shield(monkeypatch):
-    """A restriction in force whose target left the cluster; the case stays under review."""
-    c = Case()
+    """A restriction in force whose target left the cluster; the case stays under review. The challenge ran, so
+    one person may clear it and nobody else is drawn for the disposition (7 section 6)."""
+    c = Case(challenge_status="run")
     L = c.life
     monkeypatch.setattr(L.co, "_revisit", lambda *a, **k: None)
     d, _ = L.life.dossier
