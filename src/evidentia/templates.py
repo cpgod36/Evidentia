@@ -14,7 +14,7 @@ APP_VERSION = "1"
 @dataclass(frozen=True)
 class Template:
     id: str
-    kind: str              # system | pack | policy | rows | claims | indicators | returns
+    kind: str              # system | case | pack | policy | rows | claims | indicators | returns
     text: str
 
     @property
@@ -29,6 +29,9 @@ TEMPLATES = {t.id: t for t in (
              "only; write no free text."),
     Template("system.challenge", "system",
              "You challenge the hypothesis of one case. Answer with tool calls and typed objections only."),
+    Template("case.account", "case", "Account {} is in the scope of the case."),
+    Template("case.window", "case", "The case looks from {} to {}."),
+    Template("pack.typology", "pack", "Typology {} version {} is published; score_typology takes its id."),
     Template("pack.indicator", "pack", "Indicator {} of typology {}: threshold {}."),
     Template("pack.lookalike", "pack", "Look-alike {} of typology {}."),
     Template("rows.flow", "rows", "Flow from {} to {}, hop {}, amount {}, count {}, rail {}, period {}, row {}."),
@@ -36,7 +39,14 @@ TEMPLATES = {t.id: t for t in (
     Template("rows.period", "rows", "Period {}: in {}, out {}, new payers {}, returning payers {}, row {}."),
     Template("rows.funding", "rows", "Payout {} to {} funded by {} ({}), amount {}, share {}, method {}, row {}."),
     Template("rows.counterparty", "rows", "Counterparty {} as {}: amount {}, count {}, round share {}, row {}."),
+    Template("rows.member", "rows", "Member {}: tier {}, tier without flows {}, c {}, row {}."),
+    Template("rows.link", "rows", "Link from {} to {} by {}, public {}, same onboarding group {}, row {}."),
     Template("policy.name", "policy", "Threshold in force: {}."),
     Template("indicators.state", "indicators", "Indicator {} is {} at coverage {}."),
     Template("returns.check", "returns", "Returned: check {} failed at {}."),
+    Template("returns.call", "returns", "Your last call was not run: {} error."),
+    Template("returns.empty", "returns", "Your last call returned no row."),
+    Template("returns.hidden", "returns", "Your last call ran; its rows cannot be shown to you."),
+    Template("returns.none", "returns", "Your last answer called nothing that ran."),
+    Template("returns.dropped", "returns", "The result of that call is no longer shown."),
 )}

@@ -4,8 +4,10 @@ A turn is one send through the gate and at most one tool call:
 
 1. the coordinator says whose turn it is: the role of the case's state (4 section 7), within budget and short of K;
 2. the session holds the lease of its role (4 section 6) and a gate session bound to the provider in force (8.G5);
-3. the prompt is typed segments only (8.G2): the role's fixed text, then the model's own earlier turns of the same
-   session (`assistant_echo`);
+3. the prompt is typed segments only (8.G2): the role's fixed text, the case's scope and packs, then each earlier
+   answer of the model in this session (`assistant_echo`) followed by what its call gave (`prompt.Prompt`); only the
+   last `KEEP_RESULTS` results are shown in full. A new session starts from the ledger: the results of the role's
+   last `RESUME_STEPS` calls of this visit, and no echo (4 section 6, 8.E5);
 4. `model_turn` sends and records the `model_call` step (4.Q1);
 5. the answer must be one call, `{"tool": id, "params": {...}}` and nothing else, numbers as integers. Anything else
    is a semantic error written as a step (3 section 1.3), so it counts toward K;
@@ -17,7 +19,8 @@ The safe run (4 section 5.2): when the next error would reach K, the coordinator
 once more on the inside model, with `+safe` on the agent version. With no inside model it fails (8 section 1.2) and
 leaves a `+safe` step that says so. The inside model reads originals: no aliases, no scaling (8.P4).
 
-The runtime keeps nothing between turns that the ledger does not hold, except the gate sessions (4.Q8).
+The runtime keeps nothing between turns that the ledger does not hold, except the gate sessions and, for each, the
+step each answer led to (4.Q8); both die with the session.
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ from .gate import Echo, Gate, Message, Reply, Segment
 from .gatelog import mac, tokens_of
 from .models import model_turn
 from .projection import ALIAS_RE, Projection
+from .prompt import Prompt
 from .templates import TEMPLATES
 from .tools import ToolError
 
@@ -41,6 +45,8 @@ AGENT_IDS = {"investigator": "agent:investigator", "challenger": "agent:challeng
 TOOL_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 REPLY = "reply"                                    # the step of an answer that named no tool
 STOP = ("not_its_turn", "stopped", "no_model", "leased", "denied")
+KEEP_RESULTS = 2                                   # results shown in full; older ones are named as dropped
+RESUME_STEPS = 2                                   # results a new session starts with
 
 
 @dataclass(frozen=True)
@@ -90,6 +96,8 @@ class Runtime:
         self.inside = inside
         self.version = agent_version
         self.sessions: dict[tuple[str, str], str] = {}
+        self.log: dict[str, list[str | None]] = {}     # session -> the step each answer led to, in order
+        self.prompt = Prompt(gate)
         self._salt = secrets.token_hex(8)              # session names say nothing of the case (8.G7)
 
     # ---------- whose turn ----------
@@ -121,13 +129,16 @@ class Runtime:
             return Turn("no_model")
         if not self.co.acquire(case_id, role, session):
             return Turn("leased")
-        got = model_turn(self.gate, self.tb, session=session, case_id=case_id, segments=self._segments(session, role),
-                         agent_id=AGENT_IDS[role], agent_version=self.version, phase=life.status)
+        got = model_turn(self.gate, self.tb, session=session, case_id=case_id,
+                         segments=self._segments(case_id, session, role), agent_id=AGENT_IDS[role],
+                         agent_version=self.version, phase=life.status)
         if got["decision"] == "denied":
             return Turn("denied", code=got["code"])            # no model was called: the gate log holds it
         if got["decision"] != "sent":
             return Turn("infra", got.get("step_id"), "model_call", got["code"])
-        return self._act(case_id, role, life.status, self.version, got["reply"], self.gate.projection(case_id))
+        t = self._act(case_id, role, life.status, self.version, got["reply"], self.gate.projection(case_id))
+        self.log.setdefault(session, []).append(t.step_id)
+        return t
 
     # ---------- the session and the prompt ----------
 
@@ -142,10 +153,25 @@ class Runtime:
         self.sessions[(case_id, role)] = name
         return name
 
-    def _segments(self, session: str, role: str) -> list:
-        """The role's fixed text, then the model's own earlier answers in this session, in order (8.E1)."""
-        earlier = len(self.gate.sessions[session].replies)
-        return [Segment(ROLE_TEMPLATE[role]), *(Echo(i) for i in range(earlier))]
+    def _segments(self, case_id: str, session: str, role: str) -> list:
+        """The role's fixed text and the case, then each earlier answer in this session (8.E1) and what it gave."""
+        log = self.log.get(session, [])
+        segs = [Segment(ROLE_TEMPLATE[role]), *self.prompt.opening(case_id)]
+        if not log:
+            for step in self._resume(case_id, role):
+                segs += self.prompt.result(case_id, step)
+        for i, step in enumerate(log):
+            segs.append(Echo(i))
+            segs += self.prompt.result(case_id, step) if i >= len(log) - KEEP_RESULTS else [Segment("returns.dropped")]
+        return segs
+
+    def _resume(self, case_id: str, role: str) -> list[str]:
+        """4 section 6: what the role already learnt in this visit, read back from the ledger by replay."""
+        life = self.co.life(case_id)
+        start = self.co.visit_start(life, role)
+        done = [s["step_id"] for s in self.co.steps(life) if s["_offset"] > start and s["agent_id"] == AGENT_IDS[role]
+                and s["tool"] != "model_call" and s["status"] == "ok"]
+        return done[-RESUME_STEPS:]
 
     # ---------- the answer ----------
 
