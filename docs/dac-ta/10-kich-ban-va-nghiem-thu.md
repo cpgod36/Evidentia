@@ -22,13 +22,20 @@ Một hệ thống mà nghiệm thu chỉ đạt khi model trả lời khéo là
 
 ### 2.1 Cỡ
 
-| Thứ | Số |
-| --- | --- |
-| Khách hàng | 10.000, một tổ chức chính; các tổ chức khác chỉ là đối tác ngoài |
-| Thời gian | 8 tuần nền (cho `BehaviorBaseline`) và 24 tuần có kịch bản |
-| Dân số nền | Bảng `background` trong tệp |
-| Kịch bản | 14, K1–K14, mỗi cái ≥ 20 seed |
-| Thế giới | Sạch; cài lỗi (khoảng 5% giao dịch muộn 1–14 ngày, hoàn tiền, đính chính, gộp danh tính bị tách) |
+Có hai cỡ thế giới, dựng bằng cùng một bộ sinh, chỉ khác tham số (mục `profiles` trong tệp).
+
+| Thứ | Nghiệm thu (`full`) | Demo trực tiếp (`demo`) |
+| --- | --- | --- |
+| Khách hàng | 10.000, một tổ chức chính; các tổ chức khác chỉ là đối tác ngoài | 1.000 |
+| Thời gian | 8 tuần nền (cho `BehaviorBaseline`) và 24 tuần có kịch bản | 8 tuần nền và 12 tuần có kịch bản |
+| Dân số nền | Bảng `background` trong tệp | Bảng `background` co theo tỷ lệ dân số (10.S9) |
+| Kịch bản | 14, K1–K14, mỗi cái ≥ 20 seed | Như cỡ `full`; cỡ của từng ca **không** co |
+| Thế giới | Sạch; cài lỗi (khoảng 5% giao dịch muộn 1–14 ngày, hoàn tiền, đính chính, gộp danh tính bị tách) | Như cỡ `full` |
+| Dùng cho | Mọi lớp của bộ nghiệm thu (mục 5) và mọi số công bố | Bảng điều khiển và chế độ trực tuyến của phần 12 |
+
+Vì sao cần cỡ `demo`. Đo trên lõi: dựng `World` ở một offset mới tốn khoảng 3,6 µs mỗi sự kiện, và lõi giữ khoảng 1 KB mỗi sự kiện trong bộ nhớ. Cỡ `full` có khoảng 6 triệu sự kiện: mỗi lần lõi chạy mất khoảng 23 giây cho riêng `World`, và một thế giới cần khoảng 6 GB. Đồng hồ chạy theo ngày và nút "Gây sự cố" của phần 12 không chờ được như vậy, và máy chủ trực tuyến chỉ có 1 GB. Cỡ `demo` (khoảng 380 nghìn sự kiện khi hết 12 tuần) chạy mỗi lần dưới 1,5 giây và khoảng 400 MB.
+
+Vì sao cỡ ca không co. Ngưỡng phát hiện và sàn của trần dân số là số tuyệt đối: `a2` ≥ 30 người trả mới, `scan_burst` 20, trần tổng max(100; 0,2%), `warn_loss_min` 200 triệu. Co cụm Ponzi xuống thì không cảnh báo nào bật, và K11 không làm cạn được trần. Vì vậy dân số `demo` không nhỏ hơn 1.000: K1 ở kỳ 10 đã có khoảng 90 người, K11 cần 120 cụm mồi.
 
 Thế giới đối kháng do người ngoài dựng thuộc thiết kế đánh giá. Lõi demo chỉ bảo đảm nó **chạy được**: bộ sinh nhận tệp ca viết bằng thư viện thao tác chung.
 
@@ -44,6 +51,8 @@ Thế giới đối kháng do người ngoài dựng thuộc thiết kế đánh
 | **10.S6** | Seed tinh chỉnh và seed báo cáo tách nhau. Ngưỡng chỉ được chỉnh trên seed tinh chỉnh |
 | **10.S7** | Thời gian giả lập điều khiển đồng hồ của mọi thành phần, gồm hạn phiên, 48 giờ, ngày làm việc, tháng |
 | **10.S8** | Cùng seed, cùng phiên bản thì sổ giống từng byte, trừ phần do model sinh |
+| **10.S9** | Cỡ thế giới là tham số của bộ sinh (`profile`: `full` hoặc `demo`), đọc từ mục `profiles` của tệp, không viết cứng. Ở cỡ `demo`, mỗi dòng của bảng `background` nhân với tỷ lệ dân số (1.000 / 10.000), làm tròn xuống, tối thiểu 1; số cá nhân là phần còn lại để đủ dân số. Cỡ của từng ca (số người, số cụm mồi, số báo cáo, cỡ mẫu) không đổi theo `profile` |
+| **10.S10** | Số của bộ nghiệm thu và mọi con số công bố chỉ lấy từ cỡ `full`. Thế giới `demo` không dùng để chỉnh ngưỡng (10.S6) |
 
 ### 2.3 Người giả lập
 
@@ -189,7 +198,7 @@ Khoảng tin cậy bootstrap theo seed. 20 seed của **một** ca không phải
 | Tỷ lệ K1 có hồ sơ agent | 90% | Đặc tả |
 | `warn_loss_min` | 200 triệu | Đặc tả |
 | `ring_gate_periods` | 2 | Đặc tả |
-| Dân số, tuần nền, tuần kịch bản | 10.000; 8; 24 | Đặc tả |
+| Dân số, tuần nền, tuần kịch bản | `full`: 10.000; 8; 24. `demo`: 1.000; 8; 12 | Đặc tả; cỡ `demo` theo máy chủ 1 GB của phần 12 |
 
 ## 7. Quyết định của đặc tả (đã duyệt 01/12)
 
@@ -208,6 +217,7 @@ Khoảng tin cậy bootstrap theo seed. 20 seed của **một** ca không phải
 | **10.Q11** | Lớp E không có ngưỡng, và không được gọi là bằng chứng của luận điểm | Ca do đội dựng, ít loại |
 | **10.Q12** | Đáp án ở kho khác kho mã của gói và công cụ | Agent hay người viết gói đọc được đáp án là hỏng phép đo |
 | **10.Q13** | Thành viên cụm kịch bản có đời sống nền | Không có thì bộ phát hiện học dấu vân tay của bộ sinh |
+| **10.Q14** | Hai cỡ thế giới: `full` cho nghiệm thu, `demo` (1.000 khách, 12 tuần kịch bản) cho demo trực tiếp; nền co theo tỷ lệ, cỡ ca giữ nguyên | Ở cỡ `full`, mỗi lần lõi chạy mất khoảng 23 giây và một thế giới cần khoảng 6 GB: không chèn sự kiện trực tiếp được, không vừa máy chủ 1 GB. Co cỡ ca thì ngưỡng tuyệt đối không bật |
 
 ## 8. Test của chính phần này
 
@@ -230,3 +240,7 @@ Khoảng tin cậy bootstrap theo seed. 20 seed của **một** ca không phải
 | 10.T15 | K1 ở kỳ 5, agent và C1+ cùng Ponzi | Có nháp `user_warning` |
 | 10.T16 | K1 rơi dự phòng; hai người tự đề xuất cảnh báo | Nhận, sau khi kiểm bảy điều kiện |
 | 10.T17 | Báo cáo nghiệm thu có một dòng trượt | Dòng đó có mặt, kết luận là không đạt |
+| 10.T18 | Dựng cỡ `demo` | Đúng 1.000 khách; mỗi nhóm nền bằng `max(1, ⌊số ở full × 1.000 / 10.000⌋)`; đủ 8 + 12 tuần |
+| 10.T19 | K1 ở cỡ `demo`, cùng seed tinh chỉnh | Cảnh báo đầu ở cùng kỳ với cỡ `full` (kỳ 5) |
+| 10.T20 | K11 ở cỡ `demo` | `PopulationCapReached` ở 80 và 100, như cỡ `full` |
+| 10.T21 | Cùng seed, cùng `profile` | Sổ giống từng byte; khác `profile` thì là hai sổ khác nhau |

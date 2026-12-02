@@ -43,7 +43,7 @@ Làm theo thứ tự. Mỗi việc một hoặc vài PR nhỏ.
 - Làm theo thứ tự:
   1. Thư viện thao tác chung: nạp, chi, chu kỳ, tiền mặt, trả hộ, mở phiên, gắn thiết bị. Ca gian lận và ca hợp pháp dùng chung thư viện này (S1).
   2. Đồng hồ giả lập (S7).
-  3. Dân số nền: 10.000 khách, 8 tuần nền.
+  3. Dân số nền theo cỡ thế giới (10.S9): `full` 10.000 khách, `demo` 1.000 khách; cả hai 8 tuần nền.
   4. Kịch bản K1, K2, K3, K4, rồi K5–K14.
   5. Cài lỗi: giao dịch muộn, hoàn tiền, đính chính, gộp danh tính bị tách.
 - Ghi vào sổ qua `Ledger.append`, không chèn thẳng vào SQLite (S4). Mã định danh xáo bằng HMAC(seed), không tên nào lộ loại ca (S2).
@@ -62,7 +62,8 @@ Giao diện là việc của Cao. Bộ sinh nối với nó chỉ qua ba lối d
 
 **Ba lối vào bộ sinh**
 
-1. **Dựng thế giới** `build_world(scenario, data, seed, ledger)`:
+1. **Dựng thế giới** `build_world(scenario, data, seed, ledger, profile="demo")`:
+   - `profile` là `full` hoặc `demo`, đọc từ mục `profiles` của `kich-ban.yaml` (10.S9). Giao diện luôn gọi `demo`; lượt nghiệm thu gọi `full`.
    - `scenario` là `random` hoặc một mã K1–K7 trong `kich-ban.yaml`.
      - Với `random`, seed chọn một tập ca khác rỗng trong K1–K7 (12.C3).
      - Cách chọn do Long quyết, ghi vào mục "Chỗ tự chọn" của PR.

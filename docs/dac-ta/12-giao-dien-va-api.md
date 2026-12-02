@@ -101,7 +101,7 @@ Chỉ có khi sổ là `synthetic`. Nằm ở cột riêng, tách khỏi màn ng
 | Luật | Nội dung |
 | --- | --- |
 | **12.C1** | Bảng điều khiển chỉ tác động qua **bộ sinh** (ghi sự kiện tổng hợp vào sổ `synthetic`) và qua **chính sách** (chọn model cho phiên mới). Nó không ghi được sự kiện quyết định, không ký, không sửa hồ sơ |
-| **12.C2** | "Tạo lại thế giới" dựng một sổ mới từ seed. Cùng seed, cùng kịch bản thì sổ giống từng byte (10.S1) |
+| **12.C2** | "Tạo lại thế giới" dựng một sổ mới từ seed, ở cỡ `demo` của phần 10 (10.S9). Cùng seed, cùng kịch bản thì sổ giống từng byte (10.S1) |
 | **12.C3** | Kịch bản "Ngẫu nhiên" chọn tập ca theo seed. "Cài lỗi" là ca K9 trên một hồ sơ do seed chọn |
 | **12.C4** | Danh sách model gồm bốn model giả của phần 10 (luôn im, ngẫu nhiên, đối kháng, ghi lại) và các dòng trong danh sách nhà cung cấp (8 mục 6). Dòng `synthetic_only` hiện kèm chữ "lưu dữ liệu" (8.D3). Đổi model chỉ áp cho phiên agent mới |
 | **12.C5** | Chọn model "ghi lại" thì Kịch bản và seed bị khóa ở bản đã ghi, vì băng ghi chỉ khớp đúng thế giới đó |
@@ -110,6 +110,8 @@ Chỉ có khi sổ là `synthetic`. Nằm ở cột riêng, tách khỏi màn ng
 ### 4.2 Chế độ trực tuyến
 
 Máy chủ trực tuyến phục vụ giám khảo. Máy chủ nhỏ (1 GB RAM), không có model trong, không có tiền API.
+
+Mỗi phiên giữ một thế giới cỡ `demo` trong bộ nhớ của lõi, khoảng 1 KB mỗi sự kiện: khoảng 150 MB lúc bắt đầu kịch bản, khoảng 400 MB khi hết 12 tuần. Trừ hệ điều hành và tiến trình, máy 1 GB chỉ chứa được **một** phiên. Muốn nhiều phiên hơn thì cần máy lớn hơn, khoảng 400 MB cho mỗi phiên thêm.
 
 | Luật | Nội dung |
 | --- | --- |
@@ -184,7 +186,7 @@ Tiền đi dưới dạng số nguyên đồng. Giao diện định dạng thàn
 
 | Tham số | Khởi điểm | Nguồn |
 | --- | --- | --- |
-| `demo_sessions_max` | 4 | Đặc tả; theo RAM máy chủ |
+| `demo_sessions_max` | 1 | Đặc tả; theo RAM máy chủ: khoảng 400 MB mỗi phiên cỡ `demo` (mục 4.2) |
 | `demo_idle_minutes` | 60 | Đặc tả |
 | `demo_live_runs_per_day` | 20 | Đặc tả; theo hạn mức miễn phí của nhà cung cấp |
 | `demo_live_runs_per_session` | 2 | Đặc tả |
@@ -202,6 +204,7 @@ Tiền đi dưới dạng số nguyên đồng. Giao diện định dạng thàn
 | **12.Q6** | Mặc định chạy bằng băng ghi; model thật trực tiếp có hạn mức | Không có tiền API; hạn mức miễn phí nhỏ và hay quá tải |
 | **12.Q7** | Danh tính dùng thử không mật khẩu, chỉ trên sổ `synthetic` | Đề yêu cầu giám khảo dùng thử được ngay; luật người thứ hai vẫn phải xem được |
 | **12.Q8** | Đường dẫn API và tên trường bằng tiếng Anh, chữ hiện bằng tiếng Việt | Khớp tên trường của phần 1–9 |
+| **12.Q9** | Bảng điều khiển và chế độ trực tuyến chạy thế giới cỡ `demo` (10.Q14); `demo_sessions_max` từ 4 xuống 1 | Cỡ `full` cần khoảng 6 GB và khoảng 23 giây mỗi lần lõi chạy; cỡ `demo` cần khoảng 400 MB mỗi phiên, máy 1 GB chỉ đủ một phiên |
 
 ## 9. Test phải đạt
 
@@ -229,3 +232,5 @@ Tiền đi dưới dạng số nguyên đồng. Giao diện định dạng thàn
 | 12.T20 | Quét nhật ký vận hành của máy chủ sau 100 phiên dùng thử | 0 trường S2, 0 nội dung lời gửi |
 | 12.T21 | Hồ sơ dùng băng ghi | Màn hình ghi tên model và ngày ghi |
 | 12.T22 | Chữ trên màn hình | Không có từ trong `forbidden_terms`; không có "Ponzi", "lừa đảo" |
+| 12.T23 | Thế giới cỡ `demo` ở tuần kịch bản thứ 12; tiến đồng hồ một ngày giả lập | Lõi chạy xong một lượt (dựng `World`, phát hiện, hàng đợi) dưới 2 giây trên máy chủ trực tuyến |
+| 12.T24 | Một phiên cỡ `demo` chạy hết 12 tuần trên máy chủ trực tuyến | Bộ nhớ của tiến trình không vượt 600 MB |
