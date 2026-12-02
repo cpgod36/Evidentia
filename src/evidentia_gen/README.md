@@ -338,3 +338,40 @@ sẽ chuyển profile xuống lớp này. T19/T20 còn chờ K1/K11. Số nghi�
 T18 kiểm thực tế 1.000 khách qua đủ 20 tuần và hash chain; kiểm tỷ lệ với nhiều dân số bằng Hypothesis.
 T21 dựng hai lần qua cùng bộ dựng profile ở quy mô nhỏ, so byte SQLite/khóa và head cho cả full/demo;
 hai profile cho sổ khác nhau. Đây chưa phải hai lượt demo 1.000 khách so toàn bộ byte tệp.
+## Một vòng hụi thường độc lập
+
+`RotatingGroup` trong `rotation.py` dùng chung EventSchedule, GroupOperations và Operations. Caller truyền
+người giữ, tuple các Resident có tài khoản/thiết bị sẵn, mức góp, mốc đầu và khoảng cách kỳ. Lịch phải dùng
+đúng đồng hồ của sổ. Không tạo khách hoặc tự nạp tiền. Tất cả tham số tiền/thời gian do caller cung cấp.
+
+Mỗi kỳ mọi chân góp cùng mức vào người giữ rồi toàn bộ tiền góp được chuyển cho một chân. Thứ tự lĩnh
+chọn bằng HMAC(seed, khóa dây, tài khoản), cố định từ đầu; mỗi chân lĩnh đúng một lần. Người lĩnh vẫn góp
+trong mọi kỳ. Không lãi/phí; người giữ đứng ngoài các chân và không lấy tiền. Hết đúng số kỳ bằng số chân
+thì vòng dừng, không tự mở vòng hoặc kết nạp người mới. Nhãn dây/vai không ghi vào payload của sổ.
+
+Trước khi thu, kiểm toàn bộ chân có đủ tiền chưa dành cho nhóm khác. Thiếu tiền thì kỳ dừng trước mọi
+phiên/khoản góp, không lấy tiền riêng của người giữ hoặc quỹ khác bù. Nếu đã thu một phần rồi ghi bị lỗi,
+các khoản đã nhận vẫn giữ trong quỹ; khi caller chạy lại, khóa thao tác bảo đảm không thu/chi lần hai.
+Kỳ chỉ hoàn tất sau khoản lĩnh được chấp nhận. Nguồn mở phiên trước từng khoản góp/lĩnh.
+
+```python
+from evidentia_gen.rotation import RotatingGroup
+
+# Các biến dưới đây là đầu vào nội bộ đã có từ bộ dựng nguồn.
+schedule = EventSchedule(ledger.clock)
+groups = GroupOperations(ops)
+circle = RotatingGroup(schedule, groups, key=source_key, treasurer=host, members=existing_members,
+                       stake=amount, start=first_due, interval=period)
+with ledger.group():
+    schedule.advance(last_due)
+```
+
+Đây là thành phần độc lập, chưa gắn lịch vào BackgroundPopulation/build_background hoặc chọn số dây L1
+theo profile. Caller phải bảo đảm đời sống nền, lịch thu nhập và ngân sách góp của từng chân trước mỗi kỳ;
+phần này chỉ kiểm tiền thực có, không dành sẵn tiền cho các khoản góp tương lai. Không có bỏ thăm, phí,
+nhiều dây, thay chân, đáp án hay kiểm chất lượng phát hiện. Chưa hồi phục sau khởi động lại hoặc tự sửa
+trạng thái sau refund/correction bên ngoài. Cùng Operations chỉ dùng một GroupOperations cho các nhóm.
+
+Kiểm thử: cân tiền theo từng kỳ, mọi chân lĩnh đúng một lần, tiền riêng người giữ không dùng bù, hết vòng
+không ghi thêm, từ chối kỳ thiếu tiền, lỗi sau chuyển đã nhận rồi chạy lại, không nhân đôi lịch, cùng seed
+và chia advance cho cùng byte SQLite/khóa. Chỉ kiểm qua sổ thô, không gọi lõi điều tra.
