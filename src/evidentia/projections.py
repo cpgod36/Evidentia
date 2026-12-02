@@ -65,6 +65,14 @@ class ProjectionStore:
                 finding_version: int | None = None, members: str = "core",
                 window: tuple[date | None, date | None] = (None, None)) -> tuple[str, int]:
         """Compute, keep, and return (key, projection_version)."""
+        key, version, _ = self.compute_full(net, method, case_id=case_id, rings=rings, pack=pack, finding_version=finding_version,
+                                            members=members, window=window)
+        return key, version
+
+    def compute_full(self, net: Network, method: str, *, case_id: str | None = None, rings: Plan | None = None, pack: str | None = None,
+                     finding_version: int | None = None, members: str = "core",
+                     window: tuple[date | None, date | None] = (None, None)) -> tuple[str, int, Result]:
+        """As compute, and the result itself for a tool that reads more than the edges."""
         if case_id is None and (net.scope is not None or rings is not None or net.p != Params()):
             raise ValueError("a projection with a scope, a finding or its own parameters belongs to a case (2.P8)")
         comp = f"case:{case_id}" if case_id else None
@@ -73,8 +81,9 @@ class ProjectionStore:
         body = {"edges": edges_of(res), "k": res.k, "frozen": res.frozen, "label": {"s": s, "t": t}, "pending": net.w.pending,
                 "at_ledger_offset": net.w.offset}
         facts = [{k: v for k, v in e.items() if k != "edge_id"} for e in body["edges"]]
-        return self._keep(res.key, self._slot(net, method, members, window, pack, comp), net.w.offset, comp,
-                          self.led._mac(content_hash([facts, res.k])), canonical(body))
+        key, version = self._keep(res.key, self._slot(net, method, members, window, pack, comp), net.w.offset, comp,
+                                  self.led._mac(content_hash([facts, res.k])), canonical(body))
+        return key, version, res
 
     def _slot(self, net: Network, method: str, members: str, window, pack: str | None, comp: str | None) -> str:
         """The same question at any offset, cluster version or finding version. Keyed, so it does not show the scope."""

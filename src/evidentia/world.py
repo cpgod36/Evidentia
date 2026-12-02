@@ -70,6 +70,7 @@ class Transfer:
     at: int                                     # completed, or received for an inbound transfer
     from_institution: str | None = None
     date: date = field(default=date(1970, 1, 1))
+    purpose_category: str | None = None         # author = external (1.Q10); never trusted alone (3.7.2)
 
 
 @dataclass(frozen=True)
@@ -168,7 +169,8 @@ class World:
         started: dict[str, Transfer] = {}
         for p, _, _ in each("TransferInitiated"):
             started[p["transfer_id"]] = Transfer(p["transfer_id"], p["rail"], self.canon_end(p["from_ref"]), self.canon_end(p["to_ref"]),
-                                                 p["amount"], p["currency"], p.get("end_to_end_id"), 0)
+                                                 p["amount"], p["currency"], p.get("end_to_end_id"), 0,
+                                                 purpose_category=p.get("purpose_category"))
         done: dict[str, int] = {}
         for p, _, _ in each("TransferCompleted"):
             done[p["transfer_id"]] = parse_time(p["completed_at"])
