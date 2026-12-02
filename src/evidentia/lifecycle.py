@@ -9,8 +9,9 @@ ledger: (from, to, reason) names exactly one step.
 from __future__ import annotations
 
 import ast
+import copy
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import timedelta
 from pathlib import Path
 
@@ -270,6 +271,17 @@ class CaseLife:
     monitor_used_us: int = 0
     monitor_until: int | None = None
     history: list[dict] = field(default_factory=list)     # one row per CaseStatusChanged
+
+    def clone(self) -> CaseLife:
+        """A copy that shares nothing a fold changes, cheaper than deepcopy. Each container is copied; the rows of
+        `history` are shared because a row is never changed once written."""
+        c = copy.copy(self)
+        for f in fields(self):
+            if isinstance(v := getattr(self, f.name), (dict, list, set)):
+                setattr(c, f.name, copy.copy(v))
+        c.reviewed = {k: list(v) for k, v in self.reviewed.items()}
+        c.actions = {k: a.clone() for k, a in self.actions.items()}
+        return c
 
     @property
     def closed(self) -> bool:
@@ -625,9 +637,9 @@ def open_life(p: dict, at_us: int) -> CaseLife:
     return life
 
 
-def fold(case_id: str, events: list[dict]) -> CaseLife | None:
-    """The life of a case from its events in ledger order (each with type, payload, occurred_at, ledger_offset)."""
-    life = None
+def fold(case_id: str, events: list[dict], life: CaseLife | None = None) -> CaseLife | None:
+    """The life of a case from its events in ledger order (each with type, payload, occurred_at, ledger_offset),
+    or `life` carried on by the events that came after it."""
     for e in events:
         p = e["payload"]
         if e["type"] == "CaseOpened" and p["case_id"] == case_id:
