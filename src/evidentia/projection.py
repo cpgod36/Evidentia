@@ -324,11 +324,11 @@ class Projection:
         if col in RATIO_COLS:
             return str(Fraction(str(v)))
         if isinstance(v, list):
-            return [self._code(col, x) for x in v]
-        return self._code(col, v)
+            return [self.code(col, x) for x in v]
+        return self.code(col, v)
 
     @staticmethod
-    def _code(col: str, v) -> str:
+    def code(col: str, v) -> str:
         s = str(v)
         ok = s in ENUMS[col] if col in ENUMS else bool(CODE_RE.fullmatch(s))
         if not ok:
