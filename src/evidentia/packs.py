@@ -570,3 +570,22 @@ class PackShelf:
         live = self.in_force(ledger)
         env = replace(self.env, packs=live)
         return check_pack(pack, env) + version_problems(live.get(pack.typology_id), pack, approvers)
+
+
+def load_code(path: str):
+    """Loads a pack's tool code after the 6.G8 audit. The module name comes from the file's hash, never from the
+    pack's name."""
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    src = Path(path).read_text(encoding="utf-8")
+    bad = audit_source(src)
+    if bad:
+        raise PackRejected("G8", "; ".join(bad))
+    name = "evidentia_pack_" + content_hash(src)[:16]
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod                              # dataclasses look their module up while defining
+    spec.loader.exec_module(mod)
+    return mod
