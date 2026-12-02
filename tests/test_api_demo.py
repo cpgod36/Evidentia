@@ -407,8 +407,9 @@ def test_core_step_detects_then_ticks_every_case_not_closed(monkeypatch):
 
         def run(self, now):
             calls.append(("detect", now))
-    monkeypatch.setattr(demo, "Detection", Detect)
-    monkeypatch.setattr(demo, "triage", lambda led, co: calls.append(("triage", led is t.led, co is t.co)))
+    from evidentia import run_core
+    monkeypatch.setattr(run_core, "Detection", Detect)
+    monkeypatch.setattr(run_core, "triage", lambda led, co: calls.append(("triage", led is t.led, co is t.co)))
     t, _ = demo_trial()
     closed = t.led.life("case:1").clone()
     closed.status = "closed"
@@ -418,7 +419,7 @@ def test_core_step_detects_then_ticks_every_case_not_closed(monkeypatch):
                         else real_scan(*a, type_=type_, **k))
     monkeypatch.setattr(t.led, "life", lambda cid: closed if cid == "case:2" else real_life(cid))
     monkeypatch.setattr(t.co, "tick", lambda cid: calls.append(("tick", cid)))
-    demo.core_step(t, {"p": 1})(DAY * 1_000_000)
+    demo.core_step(t, run_core.Setup({"p": 1}, {}))(DAY * 1_000_000)
     assert calls == [("packs", {"p": 1}), ("detect", "1970-01-02T00:00:00.000000Z"), ("triage", True, True),
                      ("tick", "case:1")]
 
@@ -428,7 +429,7 @@ def test_core_step_runs_on_a_real_ledger():
 
     t, c = demo_trial()
     before = t.led.life("case:1").status
-    demo.core_step(t, {})(c.b.clock.now_us())
+    demo.core_step(t, demo.Setup({}, {}))(c.b.clock.now_us())
     assert t.led.life("case:1").status == before
 
 

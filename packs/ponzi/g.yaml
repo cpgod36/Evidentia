@@ -1,0 +1,15 @@
+# g minh họa (phần 5 mục 3): trọng số của bộ test, CHƯA khớp trên seed tinh chỉnh. Chỉ để lõi ra được C1+ khi
+# chạy demo và kiểm bộ sinh. Khi khớp xong thì thay tệp này và đổi g_version.
+g_version: "g:minh-hoa:1"
+typologies:
+  ponzi:
+    bias: "-3"
+    weights:              # chỉ báo: [w khi met, u khi not_evaluable]
+      I1: ["1.75", "0.55"]
+      I2: ["1.75", "0"]
+      I3: ["1.2", "0"]
+      I4: ["0.4", "0"]
+      I5: ["0.4", "0"]
+      I6: ["0.3", "0"]
+      I7: ["0.4", "0"]
+      I8: ["0.4", "0"]
