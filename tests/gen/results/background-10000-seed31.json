@@ -1,0 +1,60 @@
+{
+  "ledger_storage": "memory",
+  "population": 10000,
+  "background_weeks": 8,
+  "continued_weeks": 1,
+  "seed": 31,
+  "baseline_head": {
+    "ledger_offset": 823002,
+    "hash": "e6406eac255a3b4cb9a75d551d743d8445613adf3d51d11ede87e130f3e12dcb",
+    "recorded_at": "2026-02-26T23:23:57.578333Z"
+  },
+  "final_head": {
+    "ledger_offset": 921282,
+    "hash": "026e6641bbf86656e0eb49b71a808e6947720ca1abf2061a0da60302181eea92",
+    "recorded_at": "2026-03-05T23:09:58.231366Z"
+  },
+  "verify_chain_before": true,
+  "verify_chain_after": true,
+  "opened": 10000,
+  "bound": 10000,
+  "kyc": 10000,
+  "active_before": 10000,
+  "active_after": 10000,
+  "event_counts": {
+    "OnboardingPointRegistered": 32,
+    "PartyRegistered": 10001,
+    "AccountOpened": 10001,
+    "KYCVerified": 10000,
+    "DeviceBound": 10000,
+    "SessionStarted": 90000,
+    "InboundTransferReceived": 90000,
+    "TransferCompleted": 197812,
+    "PostingRecorded": 395624,
+    "TransferInitiated": 107812
+  },
+  "description": {
+    "seed": 31,
+    "population": 10000,
+    "background_weeks": 8,
+    "scenario_weeks": 24,
+    "current_time": "2026-03-09T00:00:00.000000Z",
+    "generator_version": 1
+  },
+  "policy_hash": "112cb8985efa8cc84493f2418614862046ae9b9a5fdb0d4493ed65dae3276d9a",
+  "wall_seconds": 219.469,
+  "python": "3.12.16",
+  "limitations": [
+    "Generic resident activity only; specialized groups and K1-K14 not implemented.",
+    "Full-scale run used an in-memory Ledger; file run stopped for slow I/O.",
+    "Byte equality of database and keys checked separately at small scale by property and integration tests."
+  ],
+  "generator_files_sha256": {
+    "__init__.py": "21b082822addbc7b36a12734c96996313b38485e9272c8f2f5f38980ae9a793f",
+    "background.py": "db93f51009f399b9038e85168d16adeb59fc6b3c3379ca376e898b5090d8fa72",
+    "background.yaml": "4e2318a2018a27ff1ed928958159e45ec467a08b1b6d6de2aa8f347c79ebf9c9",
+    "clock.py": "086bb1417ff03cbf9cb59333b32327dbde71015c361da94eb9b64a375dbc77dd",
+    "operations.py": "aca35a722ec05735995a51988fa8f97f6be089a95ad5afd559f3498dd93f56d7",
+    "seed.py": "688c4d407faec5afc46e4ddf42d281b5ddd74af03206ef0e1132db5c1324701c"
+  }
+}
