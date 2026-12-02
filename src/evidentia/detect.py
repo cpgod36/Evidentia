@@ -102,13 +102,19 @@ def rules_in_force(led: Ledger, offset: int) -> dict[str, Rule]:
     return out
 
 
-def policy_in_force(led: Ledger, offset: int, now_us: int) -> tuple[str | None, dict]:
-    """The policy version in force: the latest activation whose effective_from has come."""
+def activation_in_force(led: Ledger, offset: int, now_us: int) -> dict | None:
+    """The PolicyVersionActivated in force: the latest whose effective_from has come."""
     best = None
     for e in led.scan(1, offset, "PolicyVersionActivated"):
         p = e["payload"]
         if p["effective_from"] <= fmt_time(now_us):
             best = p
+    return best
+
+
+def policy_in_force(led: Ledger, offset: int, now_us: int) -> tuple[str | None, dict]:
+    """The policy version in force and its values."""
+    best = activation_in_force(led, offset, now_us)
     return (best["policy_version"], dict(best["values"])) if best else (None, {})
 
 

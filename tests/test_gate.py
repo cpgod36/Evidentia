@@ -24,13 +24,36 @@ def key_of(case_id):
     return b"key|" + case_id.encode()
 
 
+PROVIDER = {"provider.test.model": "model-x", "provider.test.endpoint": "https://api.example.test/v1",
+            "provider.test.region": "vn", "provider.test.retention_days": "0", "provider.test.trains_on_data": "false",
+            "provider.test.contract_ref": "contract:1", "provider.test.roles": "investigator,challenger"}
+
+
+def activate(b, version="policy:1", change_kind="neutral", by=("u:cao",), **values):
+    pol = {k: str(v) for k, v in values.items()}
+    b.led.append([Submission("PolicyVersionActivated", {
+        "policy_version": version, "values": pol, "values_hash": content_hash(pol), "change_kind": change_kind,
+        "activated_by": list(by), "effective_from": b.now()}, b.now(), "attested")], CAO)
+    return last_event(b, "PolicyVersionActivated")
+
+
 class Echoer:
     def __init__(self, reply="ok"):
-        self.sent, self.reply = [], reply
+        self.sent, self.reply, self.to = [], reply, []
 
-    def __call__(self, text):
+    def __call__(self, text, provider=None):
         self.sent.append(text)
+        self.to.append(provider)
         return self.reply
+
+
+class AutoGate(Gate):
+    """The tests of sections 1 to 5 send as an investigator; a session opens on its first send."""
+
+    def send(self, *, session, case_id, segments):
+        if session not in self.sessions:
+            self.open_session(session=session, case_id=case_id, role="investigator")
+        return super().send(session=session, case_id=case_id, segments=segments)
 
 
 def world():
@@ -52,6 +75,7 @@ def world():
         b.days(7)
     record_cluster(b, ["Nguyễn Văn An", "Investigate One Case"], cid="ent:S")
     record_cluster(b, ["far"], cid="ent:T")
+    activate(b, "policy:0", **PROVIDER)
     open_case(b, "case:1", ["acc:boss", "acc:odd"], start, b.now())
     open_case(b, "case:2", ["acc:far"], start, b.now(), cid="ent:T")
     tb = Toolbox(b.led, Settings(view_rows=200))
@@ -65,7 +89,7 @@ def world():
 def w():
     b, tb = world()
     out = Echoer()
-    return b, tb, Gate(b.led, tb, key_of, out), out
+    return b, tb, AutoGate(b.led, tb, key_of, out), out
 
 
 def flow(gate, case_id="case:1", i=0, **swap):
@@ -80,6 +104,10 @@ def flow(gate, case_id="case:1", i=0, **swap):
 
 def first_event(b, type_, **match):
     return next(e for e in b.led.scan(1, None, type_) if all(e["payload"].get(k) == v for k, v in match.items()))
+
+
+def last_event(b, type_):
+    return list(b.led.scan(1, None, type_))[-1]
 
 
 SYSTEM = Segment("system.investigate")
@@ -182,11 +210,7 @@ def test_8_T7_the_transfer_text_never_reaches_an_outside_prompt(w):
 
 def test_8_T15_a_policy_threshold_goes_by_its_name(w):
     b, _, g, _ = w
-    pol = {"harm_high": "1000000000", "gate_denials": "5"}
-    b.led.append([Submission("PolicyVersionActivated", {
-        "policy_version": "policy:1", "values": pol, "values_hash": content_hash(pol), "change_kind": "neutral",
-        "activated_by": ["u:cao"], "effective_from": b.now()}, b.now(), "attested")], CAO)
-    ref = first_event(b, "PolicyVersionActivated")["id"]
+    ref = activate(b, harm_high=1000000000, gate_denials=5, **PROVIDER)["id"]
     got = g.send(session="s1", case_id="case:1", segments=[Segment("policy.name", (
         Value("enum", ref, "values.harm_high"),))])
     assert got["text"] == "Threshold in force: harm_high." and "1000" not in got["text"]
@@ -315,12 +339,14 @@ def test_2_the_echo_is_the_reply_the_gate_kept_and_only_by_turn(w):
 
 def test_8_T23_a_builder_that_lets_an_account_through_is_caught_and_every_case_goes_inside(w, monkeypatch):
     _, _, g, out = w
+    g.open_session(session="s2", case_id="case:2", role="investigator")
     monkeypatch.setattr(Projection, "ref", lambda self, ident: ident)
     got = g.send(session="s1", case_id="case:1", segments=[flow(g)])
     assert got["decision"] == "denied" and got["code"] in ("secret_in_value", "shape_internal_ref")
     assert g.inside_all and g.alarms
     monkeypatch.undo()
     assert g.send(session="s2", case_id="case:2", segments=[SYSTEM])["code"] == "inside_only"
+    assert g.open_session(session="s3", case_id="case:2", role="investigator")["code"] == "no_inside_model"
     assert out.sent == []
 
 
@@ -342,11 +368,7 @@ def test_8_G4_money_time_and_ids_of_an_event_go_through_the_projection(w):
     got = g.send(session="s1", case_id="case:1", segments=[Segment("policy.name", (
         Value("alias", step["id"], "step_id"),))])
     assert got["text"] == f"Threshold in force: {p.ref(step['payload']['step_id'])}."
-    pol = {"harm_high": "1"}
-    b.led.append([Submission("PolicyVersionActivated", {
-        "policy_version": "policy:1", "values": pol, "values_hash": content_hash(pol), "change_kind": "neutral",
-        "activated_by": ["u:cao"], "effective_from": b.now()}, b.now(), "attested")], CAO)
-    ref = first_event(b, "PolicyVersionActivated")
+    ref = activate(b, harm_high=1, **PROVIDER)
     got = g.send(session="s1", case_id="case:1", segments=[Segment("policy.name", (
         Value("time", ref["id"], "effective_from"),))])
     assert got["text"] == f"Threshold in force: {p.clock.show(ref['payload']['effective_from'])}."
@@ -371,9 +393,12 @@ def test_3_1_an_S3_field_never_goes_out(w, monkeypatch):
         Value("enum", party, "party_kind"),))])["code"] == "s3"
 
 
-def test_1_no_provider_no_send(w):
+def test_1_no_transport_no_session_no_send(w):
     b, tb, _, _ = w
-    assert Gate(b.led, tb, key_of).send(session="s", case_id="case:1", segments=[SYSTEM])["code"] == "no_provider"
+    g = Gate(b.led, tb, key_of)
+    assert g.open_session(session="s", case_id="case:1", role="investigator") == {"decision": "refused",
+                                                                                  "code": "no_model"}
+    assert g.send(session="s", case_id="case:1", segments=[SYSTEM]) == {"decision": "denied", "code": "no_session"}
 
 
 # ---------- 8.T30: attacks written from outside ----------
