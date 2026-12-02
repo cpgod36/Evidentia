@@ -111,6 +111,14 @@ class Coordinator:
             raise KeyError(case_id)
         return life
 
+    def review_due(self, life: CaseLife) -> int | None:
+        """When review_sla runs out (part 4): `review_sla_days` working days after the case came under review or
+        got its last people; None when the case is not waiting for a review."""
+        last = life.history[-1] if life.history else None
+        if last is None or last["step"] not in ("S1", "S2", "S3", "U6"):
+            return None
+        return business_days_after(last["at"], self.policy.review_sla_days)
+
     def last_move(self, life: CaseLife) -> int:
         return life.history[-1]["offset"] if life.history else life.opened_offset
 
@@ -476,9 +484,9 @@ class Coordinator:
                 return None
             if life.disagree() and set(life.signatures) >= life.assignees:
                 return self._redraw(life, keep=life.assignees)             # 4.Q3: a third person, never a fourth
-            entered = life.history[-1]["at"] if life.history[-1]["step"] in ("S1", "S2", "S3", "U6") else None
+            due = self.review_due(life)
             reviewed = any(e["type"] == "DossierReviewed" for e in new)
-            sla = entered is not None and self.now() >= business_days_after(entered, self.policy.review_sla_days)
+            sla = due is not None and self.now() >= due
             if sla and not reviewed:
                 return self._redraw(life, keep=set(), replace=True)
             return None
