@@ -304,3 +304,37 @@ lớp này. Trạng thái/thành viên quỹ là nội bộ, không trả qua AP
 
 `tests/gen/test_groups.py` kiểm bảo toàn tiền, nhiều quỹ chung người giữ, chi cho người ngoài, chặn chi chéo,
 thử lại sau lỗi append, khóa xung đột, đầu vào sai và giống byte SQLite/khóa khi chạy lại cùng seed.
+
+## Hai cỡ nền full và demo (10.S9)
+
+`profiles.load_world_configuration(specification, profile="demo")` đọc ba chiều dân số/thời gian từ
+`profiles` của `kich-ban.yaml`. `full` có 10.000 khách, 8 + 24 tuần; `demo` có 1.000 khách, 8 + 12 tuần.
+Mỗi dòng nền của demo lấy `max(1, count_full * population_demo // population_full)`, dùng số nguyên.
+Demo có 30 shop, 1 startup và 969 cá nhân; số cá nhân là phần còn lại. Các nhóm là 2/1/1/3/1 tương ứng
+L1/L2/L5/L7/L8. Chỉ cấu hình số nhóm; dòng tiền của các nhóm này còn được làm riêng.
+
+`load_profile_policy` kiểm ba chiều đang có trong `background.yaml` phải khớp full của đặc tả rồi mới
+áp cỡ được chọn. Giữ ba trường cũ để tương thích caller cũ; không cho cấu hình mới âm thầm dùng hai bộ số
+khác nhau. Cấu hình sai/thiếu và cỡ không hỗ trợ bị từ chối. Không sửa hoặc co phần `scenarios`.
+
+```python
+from evidentia_gen.profiles import build_background, load_profile_policy
+
+spec = "docs/dac-ta/kich-ban.yaml"
+policy = load_profile_policy(spec, "demo")
+clock = SimulatedClock(policy.setup_start)
+ledger = Ledger(":memory:", institution_id="inst:synthetic", ledger_kind="synthetic", clock=clock, seed=b"31")
+world = build_background(31, ledger, specification=spec)  # mặc định demo, nguồn nội bộ tại setup_start
+with ledger.group():
+    world.advance(policy.scenario_start)  # đủ tám tuần nền
+ledger.db.close()
+```
+
+Đây là lớp cấu hình và bộ dựng nền nội bộ, chưa phải Generator.build_world(scenario, data, seed, ledger).
+Chưa dựng ca, inject hoặc đáp án; không công bố các lối đó dưới dạng giả. Khi có bộ dựng ca, build_world
+sẽ chuyển profile xuống lớp này. T19/T20 còn chờ K1/K11. Số nghiệm thu và tinh chỉnh ngưỡng chỉ dùng full
+(10.S10); demo dành cho trình diễn, không thay kết quả đánh giá full đã công bố.
+
+T18 kiểm thực tế 1.000 khách qua đủ 20 tuần và hash chain; kiểm tỷ lệ với nhiều dân số bằng Hypothesis.
+T21 dựng hai lần qua cùng bộ dựng profile ở quy mô nhỏ, so byte SQLite/khóa và head cho cả full/demo;
+hai profile cho sổ khác nhau. Đây chưa phải hai lượt demo 1.000 khách so toàn bộ byte tệp.
