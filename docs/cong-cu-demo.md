@@ -121,7 +121,7 @@ Luật dùng màu:
 | Điều | Cách biết | Nếu xấu |
 | --- | --- | --- |
 | Hạn mức Gemini mỗi ngày (Google không công bố; một người dùng báo 20 lượt) | Xem AI Studio khi tạo khóa | Ghi băng rải trong nhiều ngày; chỉ khi vẫn thiếu mới cân nhắc Haiku, khoảng 5 USD |
-| GPU máy Long (có thể là RTX 3060; tính tạm 6 GB) | Chạy `nvidia-smi` | Model nhỏ hơn, hoặc chạy CPU |
+| GPU máy Long: RTX 3050 6GB Laptop, driver 581.86; đã xác nhận 02/12 | Bảng đo GPU bên dưới | Ghi rõ phần chạy GPU/CPU của từng model |
 | Model nhỏ nào hiểu nội dung chuyển khoản không dấu | Bảng đo bên dưới | Văn bản không chắc để `unknown` |
 | Gemini Flash có gỡ đúng hụi online (K4) không | Chạy thật, công bố số | Công bố đúng như vậy |
 | Lớp D của nghiệm thu: 14 kịch bản × 20 seed × 5 lượt = 1.400 lượt | Ngân sách | Báo cáo ghi rõ lớp D chưa đạt |
@@ -136,7 +136,54 @@ Luật dùng màu:
 | `gemma4:e2b` | 4,6 GB | 45/60 | 7/10 | 10/10 | 0,8 |
 | `qwen3.5:9b` | 6,6 GB | 50/60 | 9/10 | 9/10 | 4,0 |
 
-60 câu chuyển khoản, phần lớn không dấu, do đội tự viết và tự gán nhãn; 10 lời gọi công cụ, mỗi lời một lượt. Mẫu nhỏ, chỉ đủ để loại model kém, không đủ để công bố. Chưa đo điều tra nhiều bước và chưa đo trên GPU.
+60 câu chuyển khoản, phần lớn không dấu, do đội tự viết và tự gán nhãn; 10 lời gọi công cụ, mỗi lời một lượt. Mẫu nhỏ, chỉ đủ để loại model kém, không đủ để công bố. Chưa đo điều tra nhiều bước. Kết quả GPU ở bảng kế tiếp.
+
+### Đo model trong, trên GPU máy Long (02/12)
+
+Máy: Intel Core i5-12450HX, RAM khả dụng cho hệ điều hành khoảng 15,7 GiB, RTX 3050 6GB Laptop
+(6144 MiB), driver 581.86. Ollama 0.40.19, Python 3.12.16; máy cắm nguồn khi kiểm tra trước lượt đo.
+Ollama chỉ nghe `127.0.0.1:11434`, tắt cloud, một model và một yêu cầu suy luận đồng thời.
+
+Giữ nguyên [bộ đo](../do-model/README.md) của Cao: 60 câu phân loại rồi 10 bài công cụ mỗi ngôn ngữ,
+không dùng `--tools`. Mỗi model một lượt. Câu phân loại đầu vẫn chấm điểm nhưng bỏ khỏi thời gian;
+thời gian công cụ tính cả lời gọi đầu. Lượt `gpt-oss` bị người dùng tạm dừng được loại bỏ và đo lại toàn bộ.
+
+| Model | Phân loại | JSON hỏng | Công cụ VI | Công cụ EN | Giây/câu phân loại |
+| --- | --- | --- | --- | --- | --- |
+| `qwen3.5:4b` | 44/60 | 0 | 9/10 | 10/10 | 0,5 |
+| `gemma4:e2b` | 45/60 | 0 | 7/10 | 10/10 | 0,2 |
+| `qwen3.5:9b` | 49/60 | 0 | 9/10 | 9/10 | 1,5 |
+| `gpt-oss:20b` | 48/60 | 3 | 6/10 | 4/10 | 4,3 |
+| `bonsai-2:9b` | 45/60 | 0 | 8/10 | 10/10 | 0,6 |
+
+| Model | Mã model (12 ký tự đầu digest) | VRAM model do Ollama báo / toàn GPU, MiB | CPU + GPU quan sát được |
+| --- | --- | --- | --- |
+| `qwen3.5:4b` | `d8b0f5e9760c` | 2995 / 3757 | Không |
+| `gemma4:e2b` | `b37049369adf` | 315 / 2931 | Không |
+| `qwen3.5:9b` | `56671c2ab938` | 3402 / 4419 | Có |
+| `gpt-oss:20b` | `f38aa0c53da5` | 3902 / 4129 | Có |
+| `bonsai-2:9b` | `c8b5462f8688` | 2689 / 3489 | Không |
+
+VRAM là cực đại trong các mẫu lấy khoảng 2 giây/lần. Cột model lấy từ `/api/ps.size_vram`, toàn GPU
+lấy từ `nvidia-smi` và gồm ứng dụng khác. Riêng Gemma, API báo 315 MiB trong khi toàn GPU lên tới 2931 MiB;
+không dùng số 315 MiB để kết luận model chỉ cần chừng đó VRAM. Nhãn CPU + GPU dựa trên các mẫu
+`0 < size_vram < size` do Ollama trả về. Các số thời gian là số đã làm tròn từ script gốc.
+
+**Đề xuất cho máy Long:**
+
+- Phân loại khi ưu tiên độ đúng: `qwen3.5:9b`, tốt nhất trong lượt này (49/60), chấp nhận chạy một phần trên CPU.
+- Phân loại khi ưu tiên tốc độ: `gemma4:e2b` (45/60, 0,2 giây/câu).
+- Thử nghiệm gọi công cụ trong máy: `qwen3.5:4b` với lời nhắc tiếng Anh (10/10), trước khi đo điều tra nhiều bước.
+- Chưa chọn `gpt-oss:20b` làm model mặc định của máy Long: chậm hơn và có 3 câu hỏng định dạng trong cấu hình này.
+- Không loại Bonsai vì tốc độ CPU cũ: trên GPU đạt 0,6 giây/câu, nhưng chưa hơn hai lựa chọn phân loại trên.
+
+Đây là đề xuất từ một mẫu nhỏ, chưa đổi cấu hình sản phẩm. Không model nào trả đúng cả hai câu thử chèn lệnh;
+nhãn model không được thay rào kiểm của lõi. Chênh một vài câu so với CPU không chứng minh là do GPU:
+bảng CPU chưa có digest để xác nhận cùng bản trọng số. Chưa đo dao động giữa nhiều lượt, điều tra nhiều bước,
+niêm phong hay chất lượng trả lời người duyệt.
+
+[Kết quả có cấu trúc, digest đầy đủ, thông số và hash log](../do-model/results/2026-12-02-gpu/summary.json).
+Log từng model nằm cùng thư mục, gồm mọi câu sai. Mẫu VRAM gốc giữ tại máy Long, hash ghi trong báo cáo.
 
 ### Đo Gemini bản miễn phí (01/12)
 

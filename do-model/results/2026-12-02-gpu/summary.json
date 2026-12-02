@@ -1,0 +1,300 @@
+{
+  "date": "2026-12-02",
+  "timezone": "Asia/Saigon",
+  "benchmark_sha256": "d277bf24c7420739fd91a2a987847ed67c055442444f6cc081a36efeef8948e8",
+  "hardware": {
+    "cpu": "Intel Core i5-12450HX",
+    "physical_memory_bytes": 16873545728,
+    "gpu": "NVIDIA GeForce RTX 3050 6GB Laptop GPU",
+    "vram_mib": 6144,
+    "driver": "581.86",
+    "ac_power_observed_before_run": true
+  },
+  "server": {
+    "host": "127.0.0.1:11434",
+    "cloud_disabled": true,
+    "parallel": 1,
+    "max_loaded_models": 1
+  },
+  "limitations": [
+    "One run per model on 60 synthetic classification cases and 10 tool cases per language.",
+    "Original timing and grading preserved; classification case 1 is warmup for timing only.",
+    "GPU samples taken externally approximately every 2 seconds; sampler has small overhead.",
+    "Device memory includes other applications; Ollama model VRAM is reported separately.",
+    "Interrupted gpt-oss run excluded; full retry used. No multi-step investigation measured.",
+    "CPU reference table does not include model digests; hardware is not the only possible difference."
+  ],
+  "models": [
+    {
+      "model": "qwen3.5:4b",
+      "digest": "d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04",
+      "download_bytes": 3324173934,
+      "details": {
+        "parent_model": "model.gguf",
+        "format": "gguf",
+        "family": "qwen35",
+        "families": [
+          "qwen35"
+        ],
+        "parameter_size": "4.2B",
+        "quantization_level": "Q4_K_M",
+        "context_length": 262144,
+        "embedding_length": 2560,
+        "runner": "llamacpp"
+      },
+      "ollama_version": "0.40.19",
+      "python": "3.12.16",
+      "source_revision": "f5632d26055b7eab48026cf3a57d2f20dec4b796",
+      "collector_sha256": "c107a7fe7977905f239b2a74007376ad3b47cad3bc34c793f820fd73149f08d1",
+      "results": {
+        "classification": {
+          "correct": 44,
+          "total": 60,
+          "malformed": 0,
+          "seconds_per_case_rounded": "0.5"
+        },
+        "tools_vi": {
+          "correct": 9,
+          "total": 10,
+          "seconds_per_call_rounded": "1.4",
+          "output_tokens_per_second_rounded": "47.6"
+        },
+        "tools_en": {
+          "correct": 10,
+          "total": 10,
+          "seconds_per_call_rounded": "1.4",
+          "output_tokens_per_second_rounded": "47.6"
+        }
+      },
+      "started_at": "2026-12-02T06:07:01.950932+00:00",
+      "finished_at": "2026-12-02T06:09:56.919108+00:00",
+      "sample_count": 84,
+      "sampling_errors": 0,
+      "ollama_peak_vram_bytes": 3140495604,
+      "ollama_peak_size_bytes": 3140495604,
+      "cpu_offload_observed": false,
+      "device_peak_memory_mib": 3757,
+      "log": "qwen3.5_4b.txt",
+      "log_sha256": "06482450e67e7c3d13939c4fc08dba42b07f608dc0583040410799da3c557852",
+      "samples_sha256": "242ee21bdeb4d01c68bf5982f548fc2afb0a1355b1df75797962962631c68964",
+      "raw_log_sha256": "27a3de3b694aba6cfc05541ef170c9f10ca5ef1aee4a399eab50c291dabf808e"
+    },
+    {
+      "model": "gemma4:e2b",
+      "digest": "b37049369adfe3d2b653af0ab301a062ca5cbe96ace6aa0d3f2559ee9b563fc2",
+      "download_bytes": 4587156505,
+      "details": {
+        "parent_model": "gemma4-validation-20260929:e2b-imatrix-attention-q6-q8-draft2",
+        "format": "gguf",
+        "family": "gemma4",
+        "families": [
+          "gemma4"
+        ],
+        "parameter_size": "4.6B",
+        "quantization_level": "Q4_K_M",
+        "context_length": 131072,
+        "embedding_length": 1536,
+        "runner": "llamacpp"
+      },
+      "ollama_version": "0.40.19",
+      "python": "3.12.16",
+      "source_revision": "f5632d26055b7eab48026cf3a57d2f20dec4b796",
+      "collector_sha256": "c107a7fe7977905f239b2a74007376ad3b47cad3bc34c793f820fd73149f08d1",
+      "results": {
+        "classification": {
+          "correct": 45,
+          "total": 60,
+          "malformed": 0,
+          "seconds_per_case_rounded": "0.2"
+        },
+        "tools_vi": {
+          "correct": 7,
+          "total": 10,
+          "seconds_per_call_rounded": "0.2",
+          "output_tokens_per_second_rounded": "183.2"
+        },
+        "tools_en": {
+          "correct": 10,
+          "total": 10,
+          "seconds_per_call_rounded": "0.2",
+          "output_tokens_per_second_rounded": "183.9"
+        }
+      },
+      "started_at": "2026-12-02T06:09:57.179746+00:00",
+      "finished_at": "2026-12-02T06:11:09.816431+00:00",
+      "sample_count": 35,
+      "sampling_errors": 0,
+      "ollama_peak_vram_bytes": 330783784,
+      "ollama_peak_size_bytes": 330783784,
+      "cpu_offload_observed": false,
+      "device_peak_memory_mib": 2931,
+      "log": "gemma4_e2b.txt",
+      "log_sha256": "ca83a65b9e686b10f14341fab1ba0a46a72df8130b32f0f7e9c09da315686aee",
+      "samples_sha256": "5165d80ace2df9d59e0ac945836d2467b02d4fc8fc57f46d1964d7faec9b7e3f",
+      "raw_log_sha256": "15bdc552a51ec1c724280473e0a4cbe1a40f402ca612330539698764edeb9110"
+    },
+    {
+      "model": "qwen3.5:9b",
+      "digest": "56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90",
+      "download_bytes": 6550825550,
+      "details": {
+        "parent_model": "model.gguf",
+        "format": "gguf",
+        "family": "qwen35",
+        "families": [
+          "qwen35"
+        ],
+        "parameter_size": "9.0B",
+        "quantization_level": "Q4_K_M",
+        "context_length": 262144,
+        "embedding_length": 4096,
+        "runner": "llamacpp"
+      },
+      "ollama_version": "0.40.19",
+      "python": "3.12.16",
+      "source_revision": "f5632d26055b7eab48026cf3a57d2f20dec4b796",
+      "collector_sha256": "c107a7fe7977905f239b2a74007376ad3b47cad3bc34c793f820fd73149f08d1",
+      "results": {
+        "classification": {
+          "correct": 49,
+          "total": 60,
+          "malformed": 0,
+          "seconds_per_case_rounded": "1.5"
+        },
+        "tools_vi": {
+          "correct": 9,
+          "total": 10,
+          "seconds_per_call_rounded": "4.5",
+          "output_tokens_per_second_rounded": "13.9"
+        },
+        "tools_en": {
+          "correct": 9,
+          "total": 10,
+          "seconds_per_call_rounded": "4.3",
+          "output_tokens_per_second_rounded": "14.0"
+        }
+      },
+      "started_at": "2026-12-02T06:11:10.102771+00:00",
+      "finished_at": "2026-12-02T06:14:19.561084+00:00",
+      "sample_count": 91,
+      "sampling_errors": 0,
+      "ollama_peak_vram_bytes": 3567423321,
+      "ollama_peak_size_bytes": 6255007493,
+      "cpu_offload_observed": true,
+      "device_peak_memory_mib": 4419,
+      "log": "qwen3.5_9b.txt",
+      "log_sha256": "b57e1227ae4dc5070e98e768f6cd4c94e5619621c7f30ecf0bc85c7065e7b2d8",
+      "samples_sha256": "aed2e255dd143c0ca1f872cf4f3d7e0ce2df8ed86b4f2174b1cd8849487a8bdb",
+      "raw_log_sha256": "6436cef61b48af247dcd79370a66a996fa3b375b126e0f8df7fc4478208bc813"
+    },
+    {
+      "model": "gpt-oss:20b",
+      "digest": "f38aa0c53da5f8c49d08c43a99df24ff53167fe68e24664a7777288e7656fdfe",
+      "download_bytes": 13793441566,
+      "details": {
+        "parent_model": "dhiltgen/gpt-oss:20b-llamacpp",
+        "format": "gguf",
+        "family": "gpt-oss",
+        "families": [
+          "gpt-oss"
+        ],
+        "parameter_size": "20.9B",
+        "quantization_level": "MXFP4",
+        "context_length": 131072,
+        "embedding_length": 2880,
+        "runner": "llamacpp"
+      },
+      "ollama_version": "0.40.19",
+      "python": "3.12.16",
+      "source_revision": "f5632d26055b7eab48026cf3a57d2f20dec4b796",
+      "collector_sha256": "c107a7fe7977905f239b2a74007376ad3b47cad3bc34c793f820fd73149f08d1",
+      "results": {
+        "classification": {
+          "correct": 48,
+          "total": 60,
+          "malformed": 3,
+          "seconds_per_case_rounded": "4.3"
+        },
+        "tools_vi": {
+          "correct": 6,
+          "total": 10,
+          "seconds_per_call_rounded": "2.8",
+          "output_tokens_per_second_rounded": "20.8"
+        },
+        "tools_en": {
+          "correct": 4,
+          "total": 10,
+          "seconds_per_call_rounded": "4.7",
+          "output_tokens_per_second_rounded": "20.6"
+        }
+      },
+      "started_at": "2026-12-02T06:22:58.626378+00:00",
+      "finished_at": "2026-12-02T06:29:00.595328+00:00",
+      "sample_count": 174,
+      "sampling_errors": 0,
+      "ollama_peak_vram_bytes": 4091501608,
+      "ollama_peak_size_bytes": 14044700342,
+      "cpu_offload_observed": true,
+      "device_peak_memory_mib": 4129,
+      "log": "gpt-oss_20b_retry01.txt",
+      "log_sha256": "fd563decc76860b1bfe43e15ea8d2cb4dba5b14eed5142e7839af70111bcfad3",
+      "samples_sha256": "5e379f5dca87db526cf3dcde0c1cc7f03764f087a0c95fa3d19366287bc15bc6",
+      "raw_log_sha256": "3b1ff46379be4a09f4b49884b188a9499d10231c240d67468cbe38b97f90a2ac"
+    },
+    {
+      "model": "bonsai-2:9b",
+      "digest": "c8b5462f8688647fe0b53568e3c00181ada5f05300aa4bf00695f2902f4d388e",
+      "download_bytes": 3180880170,
+      "details": {
+        "parent_model": "Ternary-Bonsai-2-9B-Q2_0.gguf",
+        "format": "gguf",
+        "family": "qwen35",
+        "families": [
+          "qwen35"
+        ],
+        "parameter_size": "9.0B",
+        "quantization_level": "Q2_0",
+        "context_length": 262144,
+        "embedding_length": 4096,
+        "runner": "llamacpp"
+      },
+      "ollama_version": "0.40.19",
+      "python": "3.12.16",
+      "source_revision": "f5632d26055b7eab48026cf3a57d2f20dec4b796",
+      "collector_sha256": "c107a7fe7977905f239b2a74007376ad3b47cad3bc34c793f820fd73149f08d1",
+      "results": {
+        "classification": {
+          "correct": 45,
+          "total": 60,
+          "malformed": 0,
+          "seconds_per_case_rounded": "0.6"
+        },
+        "tools_vi": {
+          "correct": 8,
+          "total": 10,
+          "seconds_per_call_rounded": "1.4",
+          "output_tokens_per_second_rounded": "52.8"
+        },
+        "tools_en": {
+          "correct": 10,
+          "total": 10,
+          "seconds_per_call_rounded": "1.4",
+          "output_tokens_per_second_rounded": "52.8"
+        }
+      },
+      "started_at": "2026-12-02T06:29:00.963918+00:00",
+      "finished_at": "2026-12-02T06:30:16.527583+00:00",
+      "sample_count": 36,
+      "sampling_errors": 0,
+      "ollama_peak_vram_bytes": 2819862035,
+      "ollama_peak_size_bytes": 2819862035,
+      "cpu_offload_observed": false,
+      "device_peak_memory_mib": 3489,
+      "log": "bonsai-2_9b.txt",
+      "log_sha256": "e77849a2c05a44fdd8c0273e38f91b6cfe5efd55738065f185197f0c0f4b7747",
+      "samples_sha256": "e2c3a878000144b1646f4d8e0f974a6638c86bb5d3be70062f1f0e8f8e9da400",
+      "raw_log_sha256": "ef8eb3d470a8c2e18d453d8e16a157901685a05aa0f2c7c0d143fbf9f6b6d80f"
+    }
+  ],
+  "log_hash_policy": "Tracked logs use LF; raw_log_sha256 records original captured bytes before newline normalization."
+}

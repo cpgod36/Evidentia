@@ -45,6 +45,25 @@ Ollama phải nghe ở `127.0.0.1:11434` và không mở ra mạng chung. Script
 
 Khi so với số trên CPU, giữ nguyên các điểm trên. Ghi kèm kết quả `ollama list` (tag và mã của model), phiên bản Ollama, driver, và lượng VRAM model chiếm (`ollama ps` hoặc `nvidia-smi`).
 
+### Lưu kết quả và lấy mẫu GPU
+
+`measure_gpu.py` chạy nguyên `bench_local.py` trong tiến trình riêng, luôn chạy phân loại trước gọi công cụ:
+
+```bash
+uv run python do-model/measure_gpu.py qwen3.5:4b --output luu-tru/do-model/qwen3.5-4b
+```
+
+Tải model trước bằng `ollama pull`. Thư mục đầu ra phải chưa tồn tại để không ghi đè lượt đo cũ. Script lưu:
+
+- `benchmark.txt`: kết quả chấm và lỗi từng câu từ bộ đo gốc;
+- `result.json`: phiên bản Ollama, tag và digest model, hash script gốc, cấu hình máy, kết quả và mã thoát;
+- `gpu-samples.jsonl`: `/api/ps` và `nvidia-smi` lấy mẫu mỗi khoảng 2 giây trong khi đo.
+
+Lấy mẫu chạy ngoài tiến trình đo và có chi phí nhỏ; thời gian trong bảng là số đã làm tròn do bộ đo gốc in ra.
+VRAM trong `/api/ps` là phần model được Ollama đưa lên GPU; `nvidia-smi` còn tính cả ứng dụng khác.
+Chỉ đánh dấu lượt đo hoàn tất khi tiến trình thành công và có đủ phân loại, công cụ tiếng Việt, công cụ tiếng Anh.
+Lượt đo lỗi vẫn giữ log và không được trình bày như kết quả đầy đủ. Chưa đo điều tra nhiều bước.
+
 ## Số trên CPU (01/12, máy Cao)
 
 Xem bảng ở [docs/cong-cu-demo.md](../docs/cong-cu-demo.md) mục 7. Mẫu nhỏ, chỉ đủ để loại model kém, không đủ để công bố.
