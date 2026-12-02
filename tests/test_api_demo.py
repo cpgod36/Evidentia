@@ -268,3 +268,172 @@ def test_a_malformed_rebuild_is_refused(json):
     t, _ = demo_trial()
     cl = opened(create_app(lambda: t, rebuild=lambda *a: pytest.fail("rebuilt")))
     is_error(cl.post("/api/world/rebuild", json=json), 422, "bad_request")
+
+
+# ---------- the clock moves the world (10.S7, section 4.1) ----------
+
+DAY = 86_400
+
+
+class DayWorld(FakeWorld):
+    """Remembers every `advance` and moves `now` there, as the generator would."""
+
+    def __init__(self):
+        super().__init__()
+        self.untils: list[int] = []
+
+    def advance(self, until: int) -> dict:
+        self.untils.append(until)
+        return super().advance(until)
+
+
+def running(policy=None, speed=1440, step=True):
+    """A session on a DayWorld whose clock runs at `speed`; `now` is the server clock in seconds."""
+    now = Clock()
+    t, _ = demo_trial(DayWorld())
+    stepped: list[int] = []
+    t.step = stepped.append if step else None
+    cl = opened(create_app(lambda: t, policy or DemoPolicy(), rebuild=lambda *a: pytest.fail("rebuilt"), now=now))
+    assert cl.post("/api/world/clock", json={"running": True, "speed": speed}).status_code == 200
+    return cl, t, now, stepped
+
+
+def test_S7_a_paused_world_never_moves():
+    now = Clock()
+    t, _ = demo_trial(DayWorld())
+    cl = opened(create_app(lambda: t, rebuild=lambda *a: pytest.fail("rebuilt"), now=now))
+    now.t = 10 ** 9
+    cl.get("/api/dashboard")
+    assert t.world.untils == []
+
+
+def test_S7_a_paused_clock_never_moves_the_world_whatever_it_still_holds():
+    from evidentia.api import demo
+    t, _ = demo_trial(DayWorld())
+    stepped: list[int] = []
+    t.step = stepped.append
+    t.clock = demo.Clock(running=False, speed=1440, since=0.0, carry=demo.DAY_US - 1)
+    assert demo.catch_up(t, 10.0 ** 6, DemoPolicy(demo_days_per_call=10)) == 0
+    assert t.world.untils == stepped == []
+
+
+def test_S7_the_world_moves_one_whole_day_at_a_time_then_the_core_passes_over_it():
+    cl, t, now, stepped = running(speed=1440)                             # one simulated day a minute
+    now.t = 59
+    cl.get("/api/dashboard")
+    assert t.world.untils == [] and stepped == []                         # not a whole day yet
+    now.t = 61
+    cl.get("/api/dashboard")
+    assert t.world.untils == stepped == [DAY * 1_000_000]
+    now.t = 121
+    cl.get("/api/world")
+    assert t.world.untils == stepped == [DAY * 1_000_000, 2 * DAY * 1_000_000]
+
+
+def test_S7_the_ledger_depends_on_the_days_gone_by_not_on_when_the_screens_called():
+    a = running(DemoPolicy(demo_days_per_call=10))
+    b = running(DemoPolicy(demo_days_per_call=10))
+    for x in range(1, 301):                                               # a calls every second
+        a[2].t = x
+        a[0].get("/api/dashboard")
+    b[2].t = 300                                                          # b once at the end
+    b[0].get("/api/dashboard")
+    assert a[1].world.untils == b[1].world.untils == [d * DAY * 1_000_000 for d in range(1, 6)]
+
+
+def test_S7_a_backlog_beyond_the_policy_is_dropped_not_queued():
+    cl, t, now, stepped = running(DemoPolicy(demo_days_per_call=3, demo_idle_minutes=10 ** 6))
+    now.t = 60 * 100                                                      # a hundred days owed
+    cl.get("/api/dashboard")
+    assert len(t.world.untils) == len(stepped) == 3
+    now.t += 60                                                           # one more day: one more step only
+    cl.get("/api/dashboard")
+    assert len(t.world.untils) == 4
+
+
+def test_S7_without_a_core_pass_the_generator_still_moves():
+    cl, t, now, _ = running(step=False)
+    now.t = 61
+    cl.get("/api/dashboard")
+    assert t.world.untils == [DAY * 1_000_000]
+
+
+def test_S7_a_pause_forgets_the_part_of_a_day():
+    cl, t, now, _ = running()
+    now.t = 40
+    assert cl.post("/api/world/clock", json={"running": False, "speed": 1440}).status_code == 200
+    now.t = 1000
+    cl.get("/api/dashboard")
+    assert t.world.untils == []
+    cl.post("/api/world/clock", json={"running": True, "speed": 1440})
+    now.t = 1040
+    cl.get("/api/dashboard")
+    assert t.world.untils == []                                           # 40 s + 40 s are two parts, not a day
+    now.t = 1061
+    cl.get("/api/dashboard")
+    assert t.world.untils == [DAY * 1_000_000]
+
+
+def test_S7_time_before_a_change_of_speed_counts_at_the_old_speed():
+    cl, t, now, _ = running(DemoPolicy(demo_days_per_call=10), speed=720)
+    now.t = 60                                                            # half a day at 720
+    cl.post("/api/world/clock", json={"running": True, "speed": 1440})
+    now.t = 90                                                            # half a day at 1440
+    cl.get("/api/dashboard")
+    assert t.world.untils == [DAY * 1_000_000]
+
+
+def test_S7_a_rebuilt_world_starts_from_its_own_time():
+    now = Clock()
+    old, _ = demo_trial(DayWorld())
+    new, _ = demo_trial(DayWorld())
+    new.world.desc["now"] = 5 * DAY * 1_000_000
+    cl = opened(create_app(lambda: old, rebuild=lambda *a: new, now=now))
+    cl.post("/api/world/rebuild", json=PANEL[1][2])
+    cl.post("/api/world/clock", json={"running": True, "speed": 1440})
+    now.t = 61
+    cl.get("/api/dashboard")
+    assert old.world.untils == [] and new.world.untils == [6 * DAY * 1_000_000]
+
+
+def test_core_step_detects_then_ticks_every_case_not_closed(monkeypatch):
+    from evidentia.api import demo
+
+    calls: list = []
+
+    class Detect:
+        def __init__(self, led, packs):
+            calls.append(("packs", packs))
+
+        def run(self, now):
+            calls.append(("detect", now))
+    monkeypatch.setattr(demo, "Detection", Detect)
+    t, _ = demo_trial()
+    closed = t.led.life("case:1").clone()
+    closed.status = "closed"
+    real_life, real_scan = t.led.life, t.led.scan
+    opened_ = [{"payload": {"case_id": "case:1"}}, {"payload": None}, {"payload": {"case_id": "case:2"}}]
+    monkeypatch.setattr(t.led, "scan", lambda *a, type_=None, **k: opened_ if type_ == "CaseOpened"
+                        else real_scan(*a, type_=type_, **k))
+    monkeypatch.setattr(t.led, "life", lambda cid: closed if cid == "case:2" else real_life(cid))
+    monkeypatch.setattr(t.co, "tick", lambda cid: calls.append(("tick", cid)))
+    demo.core_step(t, {"p": 1})(DAY * 1_000_000)
+    assert calls == [("packs", {"p": 1}), ("detect", "1970-01-02T00:00:00.000000Z"), ("tick", "case:1")]
+
+
+def test_core_step_runs_on_a_real_ledger():
+    from evidentia.api import demo
+
+    t, c = demo_trial()
+    before = t.led.life("case:1").status
+    demo.core_step(t, {})(c.b.clock.now_us())
+    assert t.led.life("case:1").status == before
+
+
+def test_S7_the_core_passes_over_a_day_the_generator_has_already_written():
+    cl, t, now, _ = running()
+    seen: list[int] = []
+    t.step = lambda until: seen.append((until, t.world.describe()["now"]))
+    now.t = 61
+    cl.get("/api/dashboard")
+    assert seen == [(DAY * 1_000_000, DAY * 1_000_000)]
