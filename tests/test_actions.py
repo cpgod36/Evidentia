@@ -250,7 +250,7 @@ def test_T29_during_the_hold_a_warning_is_approved_only_by_escalation_after_48_h
     L, (a, b) = on_review()
     core_draft(L, "act:s", SAR)
     core_draft(L, "act:w", WARN)
-    esc = {"trigger": "sar_48h", "reason_code": "r", "reason_text": "x", "paired_action_id": "act:s"}
+    esc = {"trigger": "sar_48h", "reason_code": "r", "reason_text": "x", "paired_action_id": "act:w"}
     rejected("W11", L.sign, a, "act:w")                                 # no escalation
     wait(L, 47)
     rejected("W11", L.sign, a, "act:w", escalation=esc)                 # too early
@@ -270,7 +270,7 @@ def test_T28_rejected_and_proposed_again_the_48_hours_still_run_from_the_first_r
     wait(L, 46)
     core_draft(L, "act:s2", SAR)                                         # hour 47
     wait(L, 1)
-    esc = {"trigger": "sar_48h", "reason_code": "r", "reason_text": "x", "paired_action_id": "act:s2"}
+    esc = {"trigger": "sar_48h", "reason_code": "r", "reason_text": "x", "paired_action_id": "act:w"}
     L.sign(a, "act:w", escalation=esc)                                  # hour 48 from the first report (9.Q8)
 
 

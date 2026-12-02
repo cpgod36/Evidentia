@@ -304,6 +304,12 @@ class CaseLife:
             return act.EFFECTIVE not in states.values()
         return True
 
+    def in_session(self, now: int | None = None) -> bool:
+        """9.R1, 9.R2: the report fence is on and 48 hours have passed since the first report of the case."""
+        at = self.now if now is None else now
+        return (self.first_sar_at is not None and at >= self.first_sar_at + ACT_POLICY.fence_hours * act.HOUR_US
+                and self.fence(at))
+
     def fence(self, now: int | None = None) -> bool:
         """9.R4: a report drafted and neither filed nor rejected holds the actions of section 2.6."""
         return any(self.actions[a].kind == act.SAR and s in (act.PENDING, act.APPROVED)
@@ -377,10 +383,12 @@ class CaseLife:
             until = parse_time(p["monitor_until"]) if p.get("monitor_until") else None
             self.signatures[p["decided_by"]] = Sig(p["outcome"], int(p["approvals_required"]), until, p["disposition_id"])
         elif etype == "ActionRequested":
+            shield = p["action_kind"] in (act.WARNING, act.RESTRICTION)
             self.actions[p["action_id"]] = Action(
                 p["action_kind"], p["target_ref"], int(p["approvals_required"]), p["produced_by"],
                 p["_actor"] if p["produced_by"] == "human" else None, self._dossier_of(p["dossier_id"]), at_us,
-                seq=len(self.actions), justification=tuple(p["justification"]))
+                seq=len(self.actions), justification=tuple(p["justification"]),
+                session=shield and p["produced_by"] == "rule_fallback" and self.in_session(at_us))
             if p["action_kind"] == act.SAR and self.first_sar_at is None:
                 self.first_sar_at = at_us
         elif etype in ACTION_GROUP and p.get("action_id") in self.actions:
@@ -390,6 +398,7 @@ class CaseLife:
                 a.escalated = a.escalated or p.get("escalation") is not None
             elif etype == "ActionRejected":
                 a.rejections.add(p["rejected_by"])
+                a.rejected_at = at_us
             elif etype == "ActionExecuted":
                 a.executed = p["result"]
                 a.expires_at = parse_time(p["expires_at"]) if p.get("expires_at") else None
@@ -526,11 +535,18 @@ class CaseLife:
                 raise LifeError("W12", "this person already signed the action (9.A8)")
             if not any((who, purpose, a.dossier) in self.accessed for purpose in ("review", "approve_action")):
                 raise LifeError("W11", "the signer has no RecordAccessed on the dossier that holds the action (9.A8)")
-            if p.get("escalation") is not None:
+            esc = p.get("escalation")
+            if esc is not None:
                 if a.kind not in (act.WARNING, act.RESTRICTION) or not self.fence(at_us):
                     raise LifeError("W11", "escalation is for a warning or a restriction while a report is drafted")
-                if self.first_sar_at is None or at_us < self.first_sar_at + ACT_POLICY.fence_hours * act.HOUR_US:
+                if not self.in_session(at_us):
                     raise LifeError("W11", "escalation starts 48 hours after the first report of the case (9.R1)")
+                pair = self.actions.get(esc["paired_action_id"])
+                if pair is None or pair.kind not in (act.WARNING, act.RESTRICTION):
+                    raise LifeError("W11", "escalation pairs a warning or a restriction of this case (9.R2)")
+            elif a.kind in (act.WARNING, act.RESTRICTION) and self.in_session(at_us):
+                raise LifeError("W11", "in the 48-hour escalation a warning or a restriction is decided with "
+                                       "escalation (9.R2, 9.T29)")
             elif etype == "ActionApproved" and a.kind == act.WARNING and self.fence(at_us):
                 raise LifeError("W11", "a warning is approved while a report is drafted only by escalation (9.R2)")
         elif etype == "ActionExecuted":
