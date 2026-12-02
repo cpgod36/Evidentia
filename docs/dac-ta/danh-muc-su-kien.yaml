@@ -657,7 +657,7 @@ events:
     group: dieu_tra
     demo: true
     family: derived
-    by: [agent, human]
+    by: [agent, human, system]
     assert: [inferred, attested]
     conf: none
     key: [hypothesis_id]
@@ -674,6 +674,7 @@ events:
     rules:
       - "typology_id bắt buộc với typology; look_alike_id với look_alike; explains với novel_legit"
       - "statement trống khi agent chạy trên model ngoài tổ chức"
+      - "system chỉ ghi giả thuyết đứng đầu của C1+ khi dựng hồ sơ dự phòng (4 mục 5.3): statement_template = c1.top, không có statement"
   EvidenceAttached:
     group: dieu_tra
     demo: true

@@ -660,6 +660,9 @@ class Ledger:
                 raise WriteRejected("W11", f"the demo core does not open cases from {p['trigger_kind']}", i)
             if who.kind == "agent" and p["trigger_kind"] != "alert":
                 raise WriteRejected("W11", "an agent opens cases from alerts only", i)
+        if spec.name == "HypothesisProposed" and who.kind == "system" and (
+                p["statement_template"] != "c1.top" or p.get("statement") is not None):
+            raise WriteRejected("W11", "the system proposes only C1+'s top, as c1.top with no statement (4.5.3)", i)
         if spec.name == "AlertTriaged" and who.kind == "agent" and p["triage_outcome"] == "dismiss":
             raise WriteRejected("W11", "an agent may not dismiss an alert (6.Q14)", i)
         if spec.name == "AgentStepRecorded":

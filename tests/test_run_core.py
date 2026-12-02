@@ -14,6 +14,7 @@ from .test_ponzi_rosca import ROOT, build
 
 PACK = (ROOT / "docs/dac-ta/goi-ponzi.yaml", ROOT / "packs/ponzi/code.py")
 SETUP = rc.load_setup([PACK], ROOT / "packs/ponzi/policy.yaml", ROOT / "packs/ponzi/g.yaml")
+NO_G = rc.Setup(SETUP.runs, SETUP.values)
 
 
 def head(r):
@@ -75,17 +76,31 @@ def test_the_next_day_reports_only_what_it_added():
     assert [c["case_id"] for c in second["cases"]] == [c["case_id"] for c in first["cases"]]   # every case, each day
 
 
-def test_a_case_waiting_for_a_fallback_dossier_is_reported_not_fatal():
+def test_without_g_a_case_waiting_for_a_fallback_dossier_is_reported_not_fatal():
     r = blank()
     crowd(r)
     rc.install(r.b.led, SETUP)
-    run = rc.CoreRun(r.b.led, SETUP)
+    run = rc.CoreRun(r.b.led, NO_G)                                       # no g: no C1+ dossier
     first = run.day(r.b.led.clock.now_us())
     assert first["blocked"] == {}
     r.b.days(1)                                                            # the budget's deadline goes by
     second = run.day(r.b.led.clock.now_us())
     [c] = second["cases"]
     assert c["status"] == "insufficient" and second["blocked"] == {c["case_id"]: "insufficient"}
+
+
+def test_with_g_a_case_out_of_budget_reaches_people_with_the_systems_dossier():
+    r = blank()
+    crowd(r)
+    rc.install(r.b.led, SETUP)
+    run = rc.CoreRun(r.b.led, SETUP)
+    run.day(r.b.led.clock.now_us())
+    r.b.days(1)
+    out = run.day(r.b.led.clock.now_us())
+    [c] = out["cases"]
+    assert c["status"] == "under_review" and out["blocked"] == {}
+    [d] = [e["payload"] for e in r.b.led.case_events(c["case_id"]) if e["type"] == "DossierSubmitted"]
+    assert d["produced_by"] == "rule_fallback" and d["fallback_reason"] == "budget"
 
 
 def test_with_a_dossier_maker_a_failure_is_not_swallowed():

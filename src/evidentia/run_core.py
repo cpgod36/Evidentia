@@ -30,6 +30,7 @@ from .canon import content_hash, fmt_time
 from .coordinator import Coordinator
 from .decision import DecisionPolicy, Scoring
 from .detect import ANOMALY, Detection, PackRun, anomaly_definition, policy_in_force
+from .fallback import Fallback
 from .ledger import Identity, Ledger, Submission
 from .packs import Pack, detector_payloads, load_code, load_pack, payload, read_pack_file
 from .tools import Toolbox, ToolError
@@ -109,7 +110,10 @@ class CoreRun:
 
     def __post_init__(self):
         if self.co is None:
-            self.co = Coordinator(self.led, pool=list(STAFF))
+            maker = None
+            if self.setup.g is not None:                       # the system's own dossier needs C1+, so g
+                maker = Fallback(Toolbox(self.led, packs=self.setup.by_version()), self.setup.g)
+            self.co = Coordinator(self.led, pool=list(STAFF), dossier_maker=maker)
         self.detection = Detection(self.led, self.setup.runs)
         self.seen = self.led.head()["ledger_offset"]
 

@@ -27,6 +27,7 @@ HOUR_US = 3_600_000_000
 MINUTE_US = 60_000_000
 SYSTEM_AGENTS = ("core", "validator")
 RESERVE_TOOLS = ("propose_hypothesis", "submit_dossier", "draft_action")   # what the reserve still allows
+FALLBACK_STATES = ("insufficient", "fallback_delivered")                   # where the system hands in by itself
 HARMLESS = ("get_case", "get_entity")                                        # 4.Q7: they do not cut a run of errors
 ROLE_STATES = {"investigator": ("investigating", "revising"), "challenger": ("challenging",), "sealed": ("sealed_scoring",),
                "qa": ("under_review",)}
@@ -274,6 +275,9 @@ class Coordinator:
         return Submission("CaseStatusChanged", p, fmt_time(self.now()), "observed")
 
     def move(self, life: CaseLife, step_id: str, **extra) -> str:
+        prepare = getattr(self.dossier_maker, "prepare", None)
+        if prepare is not None and MACHINE.by_id[step_id].dst in FALLBACK_STATES:
+            prepare(life)                                  # C1+ writes while an agent's state still takes it (1.W12)
         self._write(life.case_id, [self._status(life, step_id, **extra)])
         return step_id
 
