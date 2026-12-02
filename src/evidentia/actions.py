@@ -15,7 +15,8 @@ no clock of its own, so every rule here is a pure function of the folded case.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import copy
+from dataclasses import dataclass, field, fields
 
 HOUR_US = 3_600_000_000
 DAY_US = 24 * HOUR_US
@@ -78,6 +79,14 @@ class Action:
     doubted_at: int | None = None        # a claim of its justification turned false, or its target left the cluster
     session: bool = False                # drafted by the core in the 48-hour escalation (9.R2)
     rejected_at: int | None = None       # the last rejection
+
+    def clone(self) -> Action:
+        """A copy whose sets are its own."""
+        c = copy.copy(self)
+        for f in fields(self):
+            if isinstance(v := getattr(self, f.name), set):
+                setattr(c, f.name, set(v))
+        return c
 
     @property
     def signers(self) -> set[str]:

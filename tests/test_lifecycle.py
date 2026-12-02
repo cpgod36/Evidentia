@@ -9,7 +9,7 @@ import pytest
 
 from evidentia.coordinator import COORD, LifePolicy
 from evidentia.ledger import Submission, WriteRejected
-from evidentia.lifecycle import ACCEPTS, ANY_OPEN, MACHINE, Machine
+from evidentia.lifecycle import ACCEPTS, ANY_OPEN, MACHINE, Machine, fold
 
 from .bank import CAT, SYS
 from .lifekit import AGENT, CHALLENGER, DAY_US, Life, human
@@ -901,3 +901,90 @@ def test_a_reviewer_who_has_read_the_dossier_is_not_replaced_after_five_days():
     L.review(min(before))
     L.b.clock.advance(seconds=9 * 86_400)
     assert L.tick() == [] and L.life.assignees == before
+
+
+# ---------- the ledger keeps the last fold (speed only: the same life as folding from the start) ----------
+
+def fresh(L):
+    """The case folded from all its events, without the kept fold."""
+    L.b.led._lives.clear()
+    return L.b.led.life(L.case)
+
+
+def test_a_kept_fold_gives_the_same_life_as_folding_from_the_start():
+    L = Life()
+    seen = []
+    for step in (lambda: None, L.to_review, lambda: L.request("act:r", "account_restriction"),
+                 lambda: L.review(min(L.life.assignees)), lambda: L.decide(min(L.life.assignees), "not_suspicious")):
+        step()
+        L.tick()
+        kept = L.b.led.life(L.case)
+        assert kept == fresh(L)
+        seen.append(kept.status)
+    assert seen[0] == "investigating" and seen[-1] == "under_review" and kept.counters["disposed"]
+
+
+def test_a_kept_fold_is_not_changed_by_its_caller():
+    L = Life()
+    L.to_review()
+    got = L.b.led.life(L.case)
+    got.status, got.assignees = "closed", set()
+    again = L.b.led.life(L.case)
+    assert again.status == "under_review" and again.assignees and again == fresh(L)
+    assert fold(L.case, []) is None
+
+
+def test_a_kept_fold_is_dropped_when_what_it_folded_is_rolled_back():
+    """A group of writes that never commits (a crash before its end) takes its events away; a fold kept from inside
+    it must not outlive them, also when the next write lands on the same offset with another id."""
+    L = Life()
+    L.to_review()
+    led = L.b.led
+    with led.group():
+        L.request("act:r", "account_restriction")
+        assert "act:r" in led.life(L.case).actions                # kept, with the event of the group
+        led.db.execute("ROLLBACK")                                  # the group is lost
+    assert "act:r" not in led.life(L.case).actions
+    led.life(L.case)
+    with led.group():
+        L.request("act:r", "account_restriction")
+        led.life(L.case)
+        led.db.execute("ROLLBACK")
+    L.request("act:q", "account_restriction")                      # same offset, another event
+    got = led.life(L.case)
+    assert "act:q" in got.actions and "act:r" not in got.actions and got == fresh(L)
+
+
+def mutables(x, path="", out=None, skip=("history[",)):
+    """Every container or plain dataclass inside x, by id, except the rows of history (never changed once written)."""
+    from dataclasses import fields, is_dataclass
+    out = {} if out is None else out
+    if any(path.startswith(f".{s}") for s in skip):
+        return out
+    if isinstance(x, (dict, list, set)) or (is_dataclass(x) and not x.__dataclass_params__.frozen):
+        out[id(x)] = path
+    items = (x.items() if isinstance(x, dict) else enumerate(x) if isinstance(x, (list, tuple)) else
+             ((f.name, getattr(x, f.name)) for f in fields(x)) if is_dataclass(x) else ())
+    for k, v in items:
+        mutables(v, f"{path}.{k}" if is_dataclass(x) else f"{path}[{k!r}]", out)
+    return out
+
+
+def test_a_clone_shares_nothing_a_fold_changes():
+    L = Life()
+    L.to_review()
+    L.request("act:r", "account_restriction")
+    u = min(L.life.assignees)
+    L.review(u)
+    L.add_people("u:4")
+    L.sign("u:4", "act:r")
+    life = L.life
+    assert life.actions and life.reviewed and life.history and life.accessed
+    twin = life.clone()
+    assert twin == life
+    shared = set(mutables(twin)) & set(mutables(life))
+    assert not shared, [mutables(twin)[i] for i in shared]
+    twin.actions["act:r"].approvals.add("u:x")
+    twin.reviewed[u].append("x")
+    twin.counters["round"] = 99
+    assert life == L.life                                                  # the original is as it was

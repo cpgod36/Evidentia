@@ -155,6 +155,7 @@ class Ledger:
         self.seed = seed
         self.gates = dict(gates or {})
         self.on_destroy: list[Callable[[str], None]] = []  # projections purge their decrypted copies here
+        self._lives: dict[str, tuple[int, str, CaseLife]] = {}  # case -> last offset folded, its id, the life
         self.db = sqlite3.connect(str(path), isolation_level=None)
         self._grouped = False
         self.db.execute("PRAGMA secure_delete=ON")
@@ -355,16 +356,32 @@ class Ledger:
     # ---------- reads by people and agents (section 5.2) ----------
 
     def life(self, case_id: str) -> CaseLife | None:
-        """The case as folded from its own events (part 4). Never cached."""
+        """The case as folded from its own events (part 4). The fold is kept and only the events after it are
+        applied next time; it is dropped when the event it ended on is no longer there (a batch rolled back) and
+        when a key is destroyed (events become unreadable). The caller gets its own copy."""
+        start, life = 0, None
+        hit = self._lives.get(case_id)
+        if hit is not None:
+            last, last_id, kept = hit
+            row = self.db.execute("SELECT id FROM events WHERE ledger_offset=?", (last,)).fetchone()
+            if row is not None and row[0] == last_id:
+                start, life = last, kept.clone()
+            else:
+                del self._lives[case_id]
         q = ",".join("?" * len(GOVERNED))
-        events = []
-        for h, c in self.db.execute(
-                "SELECT e.header, e.content FROM events e JOIN ev_case k ON k.ledger_offset = e.ledger_offset"
-                f" WHERE k.case_id=? AND e.type IN ({q}) ORDER BY e.ledger_offset", (case_id, *sorted(GOVERNED))).fetchall():
+        events, last = [], None
+        for off, h, c in self.db.execute(
+                "SELECT e.ledger_offset, e.header, e.content FROM events e JOIN ev_case k ON k.ledger_offset = e.ledger_offset"
+                f" WHERE k.case_id=? AND e.type IN ({q}) AND e.ledger_offset > ? ORDER BY e.ledger_offset",
+                (case_id, *sorted(GOVERNED), start)).fetchall():
+            last = off
             ev, _ = self._open(h, c, lambda comp: True)
             if not ev.get("locked"):
                 events.append({**ev, "actor": ev["actor"].get("id", "")})
-        return fold(case_id, events)
+        life = fold(case_id, events, life)
+        if life is not None and last is not None:
+            self._lives[case_id] = (last, self._id_at(last), life.clone())
+        return life
 
     def case_head(self, case_id: str) -> int:
         """The offset a writer to this case must name as expected (stale_case); RecordAccessed does not count (1.Q16)."""
@@ -1068,6 +1085,8 @@ class Ledger:
             gone = self.keys.expired(self.clock.now_us())
             for comp in gone:
                 self.keys.destroy(comp)
+        if gone:
+            self._lives.clear()                                 # folds may hold what is now unreadable
         for comp in gone:
             for cb in self.on_destroy:
                 cb(comp)
