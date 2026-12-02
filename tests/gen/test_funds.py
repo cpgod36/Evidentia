@@ -45,6 +45,13 @@ def test_S1_S3_funds_hold_across_weeks_and_pay_only_collected_money():
         assert sum(funds.ops.balance(f.pool) for f in funds._funds) == held
         world.advance(world.policy.end)
         assert all(funds.ops.balance(f.pool) == 0 for f in funds._funds)
+        transfers = {e["payload"]["transfer_id"]: e["payload"] for e in ledger.scan(type_="TransferInitiated")}
+        for index, fund in enumerate(funds._funds):
+            for week in (1, 3):
+                transfer = world.ids.ref("transfer", world.ids.ref("group-payment", f"fund-out/{index}/{week}"))
+                if transfer in transfers:
+                    assert transfers[transfer]["to_ref"] == world.residents[fund.recipient].account
+                    assert transfers[transfer]["from_ref"] == world.residents[fund.host].account
         assert len(ledger.scan(type_="AccountOpened")) == 21
         assert ledger.verify_chain()
         postings = ledger.scan(type_="PostingRecorded")

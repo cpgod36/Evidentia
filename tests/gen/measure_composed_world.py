@@ -17,7 +17,9 @@ from evidentia.ledger import Ledger
 from evidentia_gen import SimulatedClock
 from evidentia_gen.background import WEEK, BackgroundPopulation, load_background_policy
 from evidentia_gen.commerce import load_commerce_policy
+from evidentia_gen.funds import FundBackground, load_fund_policy
 from evidentia_gen.population import load_population_composition
+from evidentia_gen.profiles import load_profile_policy, load_world_configuration
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -34,13 +36,15 @@ def source_hashes():
         "src/evidentia_gen/commerce.py", "src/evidentia_gen/commerce.yaml",
         "src/evidentia_gen/population.py", "src/evidentia_gen/operations.py",
         "src/evidentia_gen/__init__.py", "src/evidentia_gen/clock.py", "src/evidentia_gen/seed.py",
+        "src/evidentia_gen/funds.py", "src/evidentia_gen/funds.yaml", "src/evidentia_gen/groups.py",
+        "src/evidentia_gen/profiles.py",
         "src/evidentia/ledger.py", "src/evidentia/catalog.py", "src/evidentia/canon.py",
         "docs/dac-ta/danh-muc-su-kien.yaml", "docs/dac-ta/kich-ban.yaml", "uv.lock",
     )}
 
 
 def measure(output, *, seed=31, weeks=None, storage="memory", group_appends=False,
-            policy=None, composition=None, commerce=None):
+            policy=None, composition=None, commerce=None, fund_policy=None, world_profile=None):
     """Bộ thu kiểm thử; không phải API dựng thế giới cho giao diện."""
     policy = policy or load_background_policy()
     composition = composition or load_population_composition(REPO / "docs/dac-ta/kich-ban.yaml",
@@ -98,6 +102,7 @@ def measure(output, *, seed=31, weeks=None, storage="memory", group_appends=Fals
     try:
         mark = perf_counter()
         world = BackgroundPopulation(seed, ledger, policy, composition=composition, commerce=commerce)
+        funds = FundBackground(world, fund_policy) if fund_policy is not None else None
         generation_seconds += perf_counter() - mark
         customers = {resident.account for resident in world.residents}
         baseline = parse_time(policy.baseline_start)
@@ -185,6 +190,10 @@ def measure(output, *, seed=31, weeks=None, storage="memory", group_appends=Fals
         for row in checkpoints:
             row["event_counts"] = {name: row["event_counts"].get(name, 0) for name in sorted(counts)}
         report = {"status": "complete", "seed": seed, "seed_use": "tuning_only", "storage": storage,
+                  "world_profile": world_profile,
+                  "fund_count": len(funds._funds) if funds is not None else 0,
+                  "fund_policy": asdict(fund_policy) if fund_policy is not None else None,
+                  "funds_held_at_end": sum(funds.ops.balance(f.pool) for f in funds._funds) if funds else 0,
                   "weeks": weeks, "generator_version": policy.version, "commerce_version": commerce.version,
                   "population": policy.population, "individuals": composition.individuals,
                   "shops": composition.shops, "startups": composition.startups,
@@ -238,9 +247,15 @@ def main():
     parser.add_argument("--weeks", type=int)
     parser.add_argument("--storage", choices=("memory", "sqlite"), default="memory")
     parser.add_argument("--group-appends", action="store_true", help="Gom commit bằng Ledger.group; giữ SQLite mặc định")
+    parser.add_argument("--profile", choices=("full", "demo"))
+    parser.add_argument("--include-funds", action="store_true")
     args = parser.parse_args()
+    spec = REPO / "docs/dac-ta/kich-ban.yaml"
+    policy = load_profile_policy(spec, args.profile) if args.profile else None
+    composition = load_world_configuration(spec, args.profile).composition if args.profile else None
     report = measure(args.output, seed=args.seed, weeks=args.weeks, storage=args.storage,
-                     group_appends=args.group_appends)
+                     group_appends=args.group_appends, policy=policy, composition=composition,
+                     fund_policy=load_fund_policy() if args.include_funds else None, world_profile=args.profile)
     print(json.dumps({"complete": True, "events": report["events_total"], "output": str(args.output)}), flush=True)
 
 

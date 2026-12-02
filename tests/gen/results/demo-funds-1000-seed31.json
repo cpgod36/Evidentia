@@ -1,0 +1,1095 @@
+{
+  "status": "complete",
+  "seed": 31,
+  "seed_use": "tuning_only",
+  "storage": "sqlite",
+  "world_profile": "demo",
+  "fund_count": 3,
+  "fund_policy": {
+    "version": 1,
+    "count_key": "L7_quy_nhom",
+    "members_min": 3,
+    "members_max": 6,
+    "contribution": 10000,
+    "collect_day": 5,
+    "pay_day": 6,
+    "pay_period_weeks": 2
+  },
+  "funds_held_at_end": 0,
+  "weeks": 20,
+  "generator_version": 5,
+  "commerce_version": 1,
+  "population": 1000,
+  "individuals": 969,
+  "shops": 30,
+  "startups": 1,
+  "checkpoints": [
+    {
+      "phase": "setup",
+      "week": 0,
+      "start": "2025-01-05T00:00:00.000000Z",
+      "end_exclusive": "2026-01-05T00:00:00.000000Z",
+      "events_added": 6981,
+      "event_counts": {
+        "AccountOpened": 1001,
+        "BusinessProfileDeclared": 31,
+        "BusinessProfileVerified": 31,
+        "DeviceBound": 1000,
+        "InboundTransferReceived": 375,
+        "KYCVerified": 1000,
+        "MerchantOnboarded": 30,
+        "OnboardingPointRegistered": 12,
+        "PartyRegistered": 1001,
+        "PostingRecorded": 750,
+        "SessionStarted": 1375,
+        "TransferCompleted": 375,
+        "TransferInitiated": 0
+      },
+      "events_total": 6981,
+      "head": {
+        "ledger_offset": 6981,
+        "hash": "1f3fa7121d960d2c119d3854706cf4646f54f776fe5ff77b68257ab1dc247d9a",
+        "recorded_at": "2025-12-31T23:41:17.521421Z"
+      },
+      "file_bytes": {
+        "world.db": 9797632,
+        "world.db-journal": 46608,
+        "world.db.keys": 32768
+      },
+      "checkpoint_committed": false,
+      "customers_active_before": 0,
+      "customers_active_during": 0,
+      "customers_debit_before": 0,
+      "customers_debit_during": 0,
+      "elapsed_seconds": 2.159446399891749
+    },
+    {
+      "phase": "week",
+      "week": 1,
+      "start": "2026-01-05T00:00:00.000000Z",
+      "end_exclusive": "2026-01-12T00:00:00.000000Z",
+      "events_added": 18880,
+      "event_counts": {
+        "AccountOpened": 0,
+        "BusinessProfileDeclared": 0,
+        "BusinessProfileVerified": 0,
+        "DeviceBound": 0,
+        "InboundTransferReceived": 625,
+        "KYCVerified": 0,
+        "MerchantOnboarded": 0,
+        "OnboardingPointRegistered": 0,
+        "PartyRegistered": 0,
+        "PostingRecorded": 7552,
+        "SessionStarted": 3776,
+        "TransferCompleted": 3776,
+        "TransferInitiated": 3151
+      },
+      "events_total": 25861,
+      "head": {
+        "ledger_offset": 25861,
+        "hash": "8a04beffa80bf9de15619cb4503b2c29cf5385d81fa10c3eed819a408a681c6e",
+        "recorded_at": "2026-01-10T00:00:00.000019Z"
+      },
+      "file_bytes": {
+        "world.db": 41259008,
+        "world.db-journal": 46608,
+        "world.db.keys": 32768
+      },
+      "checkpoint_committed": false,
+      "customers_active_before": 1000,
+      "customers_active_during": 0,
+      "customers_debit_before": 1000,
+      "customers_debit_during": 0,
+      "elapsed_seconds": 16.82925229985267
+    },
+    {
+      "phase": "week",
+      "week": 2,
+      "start": "2026-01-12T00:00:00.000000Z",
+      "end_exclusive": "2026-01-19T00:00:00.000000Z",
+      "events_added": 18880,
+      "event_counts": {
+        "AccountOpened": 0,
+        "BusinessProfileDeclared": 0,
+        "BusinessProfileVerified": 0,
+        "DeviceBound": 0,
+        "InboundTransferReceived": 661,
+        "KYCVerified": 0,
+        "MerchantOnboarded": 0,
+        "OnboardingPointRegistered": 0,
+        "PartyRegistered": 0,
+        "PostingRecorded": 7552,
+        "SessionStarted": 3776,
+        "TransferCompleted": 3776,
+        "TransferInitiated": 3115
+      },
+      "events_total": 44741,
+      "head": {
+        "ledger_offset": 44741,
+        "hash": "714646ef33e228bf0d7af80cda8dbcf77068bbd1ec6ae7fefc4b854b46609695",
+        "recorded_at": "2026-01-18T00:00:00.000005Z"
+      },
+      "file_bytes": {
+        "world.db": 72540160,
+        "world.db-journal": 46608,
+        "world.db.keys": 32768
+      },
+      "checkpoint_committed": false,
+      "customers_active_before": 1000,
+      "customers_active_during": 0,
+      "customers_debit_before": 1000,
+      "customers_debit_during": 0,
+      "elapsed_seconds": 33.10880559985526
+    },
+    {
+      "phase": "week",
+      "week": 3,
+      "start": "2026-01-19T00:00:00.000000Z",
+      "end_exclusive": "2026-01-26T00:00:00.000000Z",
+      "events_added": 19160,
+      "event_counts": {
+        "AccountOpened": 0,
+        "BusinessProfileDeclared": 0,
+        "BusinessProfileVerified": 0,
+        "DeviceBound": 0,
+        "InboundTransferReceived": 633,
+        "KYCVerified": 0,
+        "MerchantOnboarded": 0,
+        "OnboardingPointRegistered": 0,
+        "PartyRegistered": 0,
+        "PostingRecorded": 7664,
+        "SessionStarted": 3832,
+        "TransferCompleted": 3832,
+        "TransferInitiated": 3199
+      },
+      "events_total": 63901,
+      "head": {
+        "ledger_offset": 63901,
+        "hash": "26cc970d744e6c29e3f3e7d0607afce7f29e2a19d13531341fd1c68fd3690d2d",
+        "recorded_at": "2026-01-24T00:00:00.000023Z"
+      },
+      "file_bytes": {
+        "world.db": 104304640,
+        "world.db-journal": 46608,
+        "world.db.keys": 32768
+      },
+      "checkpoint_committed": false,
+      "customers_active_before": 1000,
+      "customers_active_during": 0,
+      "customers_debit_before": 1000,
+      "customers_debit_during": 0,
+      "elapsed_seconds": 48.989384199958295
+    },
+    {
+      "phase": "week",
+      "week": 4,
+      "start": "2026-01-26T00:00:00.000000Z",
+      "end_exclusive": "2026-02-02T00:00:00.000000Z",
+      "events_added": 18965,
+      "event_counts": {
+        "AccountOpened": 0,
+        "BusinessProfileDeclared": 0,
+        "BusinessProfileVerified": 0,
+        "DeviceBound": 0,
+        "InboundTransferReceived": 649,
+        "KYCVerified": 0,
+        "MerchantOnboarded": 0,
+        "OnboardingPointRegistered": 0,
+        "PartyRegistered": 0,
+        "PostingRecorded": 7586,
+        "SessionStarted": 3793,
+        "TransferCompleted": 3793,
+        "TransferInitiated": 3144
+      },
+      "events_total": 82866,
+      "head": {
+        "ledger_offset": 82866,
+        "hash": "09bd305ef9bf69382340aee29d98a9710f8335b482b1604b948e94fbdb8a1acf",
+        "recorded_at": "2026-02-01T00:00:00.000005Z"
+      },
+      "file_bytes": {
+        "world.db": 135790592,
+        "world.db-journal": 46608,
+        "world.db.keys": 32768
+      },
+      "checkpoint_committed": false,
+      "customers_active_before": 1000,
+      "customers_active_during": 0,
+      "customers_debit_before": 1000,
+      "customers_debit_during": 0,
+      "elapsed_seconds": 66.14492969983257
+    },
+    {
+      "phase": "week",
+      "week": 5,
+      "start": "2026-02-02T00:00:00.000000Z",
+      "end_exclusive": "2026-02-09T00:00:00.000000Z",
+      "events_added": 19055,
+      "event_counts": {
+        "AccountOpened": 0,
+        "BusinessProfileDeclared": 0,
+        "BusinessProfileVerified": 0,
+        "DeviceBound": 0,
+        "InboundTransferReceived": 625,
+        "KYCVerified": 0,
+        "MerchantOnboarded": 0,
+        "OnboardingPointRegistered": 0,
+        "PartyRegistered": 0,
+        "PostingRecorded": 7622,
+        "SessionStarted": 3811,
+        "TransferCompleted": 3811,
+        "TransferInitiated": 3186
+      },
+      "events_total": 101921,
+      "head": {
+        "ledger_offset": 101921,
+        "hash": "7b974899240f5f9a607ac82e57e022f37d608938e879e8be28f4e3ad30f85680",
+        "recorded_at": "2026-02-07T00:00:00.000023Z"
+      },
+      "file_bytes": {
+        "world.db": 167309312,
+        "world.db-journal": 46608,
+        "world.db.keys": 32768
+      },
+      "checkpoint_committed": false,
+      "customers_active_before": 1000,
+      "customers_active_during": 0,
+      "customers_debit_before": 1000,
+      "customers_debit_during": 0,
+      "elapsed_seconds": 81.56945910002105
+    },
+    {
+      "phase": "week",
+      "week": 6,
+      "start": "2026-02-09T00:00:00.000000Z",
+      "end_exclusive": "2026-02-16T00:00:00.000000Z",
+      "events_added": 19200,
+      "event_counts": {
+        "AccountOpened": 0,
+        "BusinessProfileDeclared": 0,
+        "BusinessProfileVerified": 0,
+        "DeviceBound": 0,
+        "InboundTransferReceived": 661,
+        "KYCVerified": 0,
+        "MerchantOnboarded": 0,
+        "OnboardingPointRegistered": 0,
+        "PartyRegistered": 0,
+        "PostingRecorded": 7680,
+        "SessionStarted": 3840,
+        "TransferCompleted": 3840,
+        "TransferInitiated": 3179
+      },
+      "events_total": 121121,
+      "head": {
+        "ledger_offset": 121121,
+        "hash": "efe297cc39c8f6bacb2d99bfe94e5e66682bb4aee56a22cb6c7a50c3de626aee",
+        "recorded_at": "2026-02-15T00:00:00.000005Z"
+      },
+      "file_bytes": {
+        "world.db": 199127040,
+        "world.db-journal": 46608,
+        "world.db.keys": 32768
+      },
+      "checkpoint_committed": false,
+      "customers_active_before": 1000,
+      "customers_active_during": 0,
+      "customers_debit_before": 1000,
+      "customers_debit_during": 0,
+      "elapsed_seconds": 98.21503279986791
+    },
+    {
+      "phase": "week",
+      "week": 7,
+      "start": "2026-02-16T00:00:00.000000Z",
+      "end_exclusive": "2026-02-23T00:00:00.000000Z",
+      "events_added": 18690,
+      "event_counts": {
+        "AccountOpened": 0,
+        "BusinessProfileDeclared": 0,
+        "BusinessProfileVerified": 0,
+        "DeviceBound": 0,
+        "InboundTransferReceived": 633,
+        "KYCVerified": 0,
+        "MerchantOnboarded": 0,
+        "OnboardingPointRegistered": 0,
+        "PartyRegistered": 0,
+        "PostingRecorded": 7476,
+        "SessionStarted": 3738,
+        "TransferCompleted": 3738,
+        "TransferInitiated": 3105
+      },
+      "events_total": 139811,
+      "head": {
+        "ledger_offset": 139811,
+        "hash": "d64583e29300a6a3578906990c0f4043b7b247b0925964fbc6440428a59ccd18",
+        "recorded_at": "2026-02-21T00:00:00.000023Z"
+      },
+      "file_bytes": {
+        "world.db": 230072320,
+        "world.db-journal": 46608,
+        "world.db.keys": 32768
+      },
+      "checkpoint_committed": false,
+      "customers_active_before": 1000,
+      "customers_active_during": 0,
+      "customers_debit_before": 1000,
+      "customers_debit_during": 0,
+      "elapsed_seconds": 114.07231620000675
+    },
+    {
+      "phase": "week",
+      "week": 8,
+      "start": "2026-02-23T00:00:00.000000Z",
+      "end_exclusive": "2026-03-02T00:00:00.000000Z",
+      "events_added": 19220,
+      "event_counts": {
+        "AccountOpened": 0,
+        "BusinessProfileDeclared": 0,
+        "BusinessProfileVerified": 0,
+        "DeviceBound": 0,
+        "InboundTransferReceived": 649,
+        "KYCVerified": 0,
+        "MerchantOnboarded": 0,
+        "OnboardingPointRegistered": 0,
+        "PartyRegistered": 0,
+        "PostingRecorded": 7688,
+        "SessionStarted": 3844,
+        "TransferCompleted": 3844,
+        "TransferInitiated": 3195
+      },
+      "events_total": 159031,
+      "head": {
+        "ledger_offset": 159031,
+        "hash": "b28cae7bd220f4b8167320e6e9ad2694b13147678c23c16976f3ec74128c33e3",
+        "recorded_at": "2026-03-01T00:00:00.000005Z"
+      },
+      "file_bytes": {
+        "world.db": 261812224,
+        "world.db-journal": 46608,
+        "world.db.keys": 32768
+      },
+      "checkpoint_committed": false,
+      "customers_active_before": 1000,
+      "customers_active_during": 0,
+      "customers_debit_before": 1000,
+      "customers_debit_during": 0,
+      "chain_valid": true,
+      "elapsed_seconds": 132.10124819981866
+    },
+    {
+      "phase": "week",
+      "week": 9,
+      "start": "2026-03-02T00:00:00.000000Z",
+      "end_exclusive": "2026-03-09T00:00:00.000000Z",
+      "events_added": 18895,
+      "event_counts": {
+        "AccountOpened": 0,
+        "BusinessProfileDeclared": 0,
+        "BusinessProfileVerified": 0,
+        "DeviceBound": 0,
+        "InboundTransferReceived": 625,
+        "KYCVerified": 0,
+        "MerchantOnboarded": 0,
+        "OnboardingPointRegistered": 0,
+        "PartyRegistered": 0,
+        "PostingRecorded": 7558,
+        "SessionStarted": 3779,
+        "TransferCompleted": 3779,
+        "TransferInitiated": 3154
+      },
+      "events_total": 177926,
+      "head": {
+        "ledger_offset": 177926,
+        "hash": "3652724f2ca7208959b5d9991b3d8c81e248a6efd1035c028f7df5119c144540",
+        "recorded_at": "2026-03-07T00:00:00.000023Z"
+      },
+      "file_bytes": {
+        "world.db": 293212160,
+        "world.db-journal": 46608,
+        "world.db.keys": 32768
+      },
+      "checkpoint_committed": false,
+      "customers_active_before": 1000,
+      "customers_active_during": 1000,
+      "customers_debit_before": 1000,
+      "customers_debit_during": 1000,
+      "elapsed_seconds": 148.3433592999354
+    },
+    {
+      "phase": "week",
+      "week": 10,
+      "start": "2026-03-09T00:00:00.000000Z",
+      "end_exclusive": "2026-03-16T00:00:00.000000Z",
+      "events_added": 19325,
+      "event_counts": {
+        "AccountOpened": 0,
+        "BusinessProfileDeclared": 0,
+        "BusinessProfileVerified": 0,
+        "DeviceBound": 0,
+        "InboundTransferReceived": 661,
+        "KYCVerified": 0,
+        "MerchantOnboarded": 0,
+        "OnboardingPointRegistered": 0,
+        "PartyRegistered": 0,
+        "PostingRecorded": 7730,
+        "SessionStarted": 3865,
+        "TransferCompleted": 3865,
+        "TransferInitiated": 3204
+      },
+      "events_total": 197251,
+      "head": {
+        "ledger_offset": 197251,
+        "hash": "d92163f4ad7731ffa9000007d697e2cbd82e15a9900959ff7e243f5e47f54081",
+        "recorded_at": "2026-03-15T00:00:00.000005Z"
+      },
+      "file_bytes": {
+        "world.db": 325181440,
+        "world.db-journal": 46608,
+        "world.db.keys": 32768
+      },
+      "checkpoint_committed": false,
+      "customers_active_before": 1000,
+      "customers_active_during": 1000,
+      "customers_debit_before": 1000,
+      "customers_debit_during": 1000,
+      "elapsed_seconds": 161.29457459994592
+    },
+    {
+      "phase": "week",
+      "week": 11,
+      "start": "2026-03-16T00:00:00.000000Z",
+      "end_exclusive": "2026-03-23T00:00:00.000000Z",
+      "events_added": 19325,
+      "event_counts": {
+        "AccountOpened": 0,
+        "BusinessProfileDeclared": 0,
+        "BusinessProfileVerified": 0,
+        "DeviceBound": 0,
+        "InboundTransferReceived": 633,
+        "KYCVerified": 0,
+        "MerchantOnboarded": 0,
+        "OnboardingPointRegistered": 0,
+        "PartyRegistered": 0,
+        "PostingRecorded": 7730,
+        "SessionStarted": 3865,
+        "TransferCompleted": 3865,
+        "TransferInitiated": 3232
+      },
+      "events_total": 216576,
+      "head": {
+        "ledger_offset": 216576,
+        "hash": "3a5b7efc41b2d0643491b7da25068586ce6d0a1c4a64ef9e7cc6bb6707f24c7b",
+        "recorded_at": "2026-03-21T00:00:00.000023Z"
+      },
+      "file_bytes": {
+        "world.db": 357289984,
+        "world.db-journal": 46608,
+        "world.db.keys": 32768
+      },
+      "checkpoint_committed": false,
+      "customers_active_before": 1000,
+      "customers_active_during": 1000,
+      "customers_debit_before": 1000,
+      "customers_debit_during": 1000,
+      "elapsed_seconds": 168.3374248999171
+    },
+    {
+      "phase": "week",
+      "week": 12,
+      "start": "2026-03-23T00:00:00.000000Z",
+      "end_exclusive": "2026-03-30T00:00:00.000000Z",
+      "events_added": 19220,
+      "event_counts": {
+        "AccountOpened": 0,
+        "BusinessProfileDeclared": 0,
+        "BusinessProfileVerified": 0,
+        "DeviceBound": 0,
+        "InboundTransferReceived": 649,
+        "KYCVerified": 0,
+        "MerchantOnboarded": 0,
+        "OnboardingPointRegistered": 0,
+        "PartyRegistered": 0,
+        "PostingRecorded": 7688,
+        "SessionStarted": 3844,
+        "TransferCompleted": 3844,
+        "TransferInitiated": 3195
+      },
+      "events_total": 235796,
+      "head": {
+        "ledger_offset": 235796,
+        "hash": "5866a41a3a2926b332066d7160e08461ab857d64bddc7fa15a48a315cdec9c52",
+        "recorded_at": "2026-03-29T00:00:00.000005Z"
+      },
+      "file_bytes": {
+        "world.db": 389128192,
+        "world.db-journal": 46608,
+        "world.db.keys": 32768
+      },
+      "checkpoint_committed": false,
+      "customers_active_before": 1000,
+      "customers_active_during": 1000,
+      "customers_debit_before": 1000,
+      "customers_debit_during": 1000,
+      "elapsed_seconds": 175.14190859999508
+    },
+    {
+      "phase": "week",
+      "week": 13,
+      "start": "2026-03-30T00:00:00.000000Z",
+      "end_exclusive": "2026-04-06T00:00:00.000000Z",
+      "events_added": 18835,
+      "event_counts": {
+        "AccountOpened": 0,
+        "BusinessProfileDeclared": 0,
+        "BusinessProfileVerified": 0,
+        "DeviceBound": 0,
+        "InboundTransferReceived": 625,
+        "KYCVerified": 0,
+        "MerchantOnboarded": 0,
+        "OnboardingPointRegistered": 0,
+        "PartyRegistered": 0,
+        "PostingRecorded": 7534,
+        "SessionStarted": 3767,
+        "TransferCompleted": 3767,
+        "TransferInitiated": 3142
+      },
+      "events_total": 254631,
+      "head": {
+        "ledger_offset": 254631,
+        "hash": "56a986363c2a7c9dc8a8d0adbe9473625e7ebddc260ff8b77850b7dea274c97c",
+        "recorded_at": "2026-04-04T00:00:00.000023Z"
+      },
+      "file_bytes": {
+        "world.db": 420274176,
+        "world.db-journal": 46608,
+        "world.db.keys": 32768
+      },
+      "checkpoint_committed": false,
+      "customers_active_before": 1000,
+      "customers_active_during": 1000,
+      "customers_debit_before": 1000,
+      "customers_debit_during": 1000,
+      "elapsed_seconds": 186.10724449995905
+    },
+    {
+      "phase": "week",
+      "week": 14,
+      "start": "2026-04-06T00:00:00.000000Z",
+      "end_exclusive": "2026-04-13T00:00:00.000000Z",
+      "events_added": 19375,
+      "event_counts": {
+        "AccountOpened": 0,
+        "BusinessProfileDeclared": 0,
+        "BusinessProfileVerified": 0,
+        "DeviceBound": 0,
+        "InboundTransferReceived": 661,
+        "KYCVerified": 0,
+        "MerchantOnboarded": 0,
+        "OnboardingPointRegistered": 0,
+        "PartyRegistered": 0,
+        "PostingRecorded": 7750,
+        "SessionStarted": 3875,
+        "TransferCompleted": 3875,
+        "TransferInitiated": 3214
+      },
+      "events_total": 274006,
+      "head": {
+        "ledger_offset": 274006,
+        "hash": "3a2a78c7627b5396895b78a1c6cb1a2ee4b04c7293007b301105faeae0a0a762",
+        "recorded_at": "2026-04-12T00:00:00.000005Z"
+      },
+      "file_bytes": {
+        "world.db": 452296704,
+        "world.db-journal": 46608,
+        "world.db.keys": 32768
+      },
+      "checkpoint_committed": false,
+      "customers_active_before": 1000,
+      "customers_active_during": 1000,
+      "customers_debit_before": 1000,
+      "customers_debit_during": 1000,
+      "elapsed_seconds": 203.0076682998333
+    },
+    {
+      "phase": "week",
+      "week": 15,
+      "start": "2026-04-13T00:00:00.000000Z",
+      "end_exclusive": "2026-04-20T00:00:00.000000Z",
+      "events_added": 18850,
+      "event_counts": {
+        "AccountOpened": 0,
+        "BusinessProfileDeclared": 0,
+        "BusinessProfileVerified": 0,
+        "DeviceBound": 0,
+        "InboundTransferReceived": 633,
+        "KYCVerified": 0,
+        "MerchantOnboarded": 0,
+        "OnboardingPointRegistered": 0,
+        "PartyRegistered": 0,
+        "PostingRecorded": 7540,
+        "SessionStarted": 3770,
+        "TransferCompleted": 3770,
+        "TransferInitiated": 3137
+      },
+      "events_total": 292856,
+      "head": {
+        "ledger_offset": 292856,
+        "hash": "34a2821010d737193f7f0c7eef19de2950c279d58b2f28634cd4fa10693a4071",
+        "recorded_at": "2026-04-18T00:00:00.000023Z"
+      },
+      "file_bytes": {
+        "world.db": 483508224,
+        "world.db-journal": 46608,
+        "world.db.keys": 32768
+      },
+      "checkpoint_committed": false,
+      "customers_active_before": 1000,
+      "customers_active_during": 1000,
+      "customers_debit_before": 1000,
+      "customers_debit_during": 1000,
+      "elapsed_seconds": 217.85181339993142
+    },
+    {
+      "phase": "week",
+      "week": 16,
+      "start": "2026-04-20T00:00:00.000000Z",
+      "end_exclusive": "2026-04-27T00:00:00.000000Z",
+      "events_added": 19210,
+      "event_counts": {
+        "AccountOpened": 0,
+        "BusinessProfileDeclared": 0,
+        "BusinessProfileVerified": 0,
+        "DeviceBound": 0,
+        "InboundTransferReceived": 649,
+        "KYCVerified": 0,
+        "MerchantOnboarded": 0,
+        "OnboardingPointRegistered": 0,
+        "PartyRegistered": 0,
+        "PostingRecorded": 7684,
+        "SessionStarted": 3842,
+        "TransferCompleted": 3842,
+        "TransferInitiated": 3193
+      },
+      "events_total": 312066,
+      "head": {
+        "ledger_offset": 312066,
+        "hash": "b91ff0a5157e8e405eee326a902e373a3bc38e58f3194e8cfe6a4ee94daf7098",
+        "recorded_at": "2026-04-26T00:00:00.000005Z"
+      },
+      "file_bytes": {
+        "world.db": 515354624,
+        "world.db-journal": 46608,
+        "world.db.keys": 32768
+      },
+      "checkpoint_committed": false,
+      "customers_active_before": 1000,
+      "customers_active_during": 1000,
+      "customers_debit_before": 1000,
+      "customers_debit_during": 1000,
+      "elapsed_seconds": 233.17956870002672
+    },
+    {
+      "phase": "week",
+      "week": 17,
+      "start": "2026-04-27T00:00:00.000000Z",
+      "end_exclusive": "2026-05-04T00:00:00.000000Z",
+      "events_added": 19055,
+      "event_counts": {
+        "AccountOpened": 0,
+        "BusinessProfileDeclared": 0,
+        "BusinessProfileVerified": 0,
+        "DeviceBound": 0,
+        "InboundTransferReceived": 625,
+        "KYCVerified": 0,
+        "MerchantOnboarded": 0,
+        "OnboardingPointRegistered": 0,
+        "PartyRegistered": 0,
+        "PostingRecorded": 7622,
+        "SessionStarted": 3811,
+        "TransferCompleted": 3811,
+        "TransferInitiated": 3186
+      },
+      "events_total": 331121,
+      "head": {
+        "ledger_offset": 331121,
+        "hash": "56920402fa0cc34fcda5d7fdfcff0b10ef99fbac635c99416074fb2ed3ea4a3b",
+        "recorded_at": "2026-05-02T00:00:00.000023Z"
+      },
+      "file_bytes": {
+        "world.db": 547012608,
+        "world.db-journal": 46608,
+        "world.db.keys": 32768
+      },
+      "checkpoint_committed": false,
+      "customers_active_before": 1000,
+      "customers_active_during": 1000,
+      "customers_debit_before": 1000,
+      "customers_debit_during": 1000,
+      "elapsed_seconds": 248.0944999998901
+    },
+    {
+      "phase": "week",
+      "week": 18,
+      "start": "2026-05-04T00:00:00.000000Z",
+      "end_exclusive": "2026-05-11T00:00:00.000000Z",
+      "events_added": 19350,
+      "event_counts": {
+        "AccountOpened": 0,
+        "BusinessProfileDeclared": 0,
+        "BusinessProfileVerified": 0,
+        "DeviceBound": 0,
+        "InboundTransferReceived": 661,
+        "KYCVerified": 0,
+        "MerchantOnboarded": 0,
+        "OnboardingPointRegistered": 0,
+        "PartyRegistered": 0,
+        "PostingRecorded": 7740,
+        "SessionStarted": 3870,
+        "TransferCompleted": 3870,
+        "TransferInitiated": 3209
+      },
+      "events_total": 350471,
+      "head": {
+        "ledger_offset": 350471,
+        "hash": "b3e466456ad62c3d6e376d62f1cd958338f04a0bc00f81f806a8a465d61cc4a9",
+        "recorded_at": "2026-05-10T00:00:00.000005Z"
+      },
+      "file_bytes": {
+        "world.db": 579039232,
+        "world.db-journal": 46608,
+        "world.db.keys": 32768
+      },
+      "checkpoint_committed": false,
+      "customers_active_before": 1000,
+      "customers_active_during": 1000,
+      "customers_debit_before": 1000,
+      "customers_debit_during": 1000,
+      "elapsed_seconds": 263.788156399969
+    },
+    {
+      "phase": "week",
+      "week": 19,
+      "start": "2026-05-11T00:00:00.000000Z",
+      "end_exclusive": "2026-05-18T00:00:00.000000Z",
+      "events_added": 18735,
+      "event_counts": {
+        "AccountOpened": 0,
+        "BusinessProfileDeclared": 0,
+        "BusinessProfileVerified": 0,
+        "DeviceBound": 0,
+        "InboundTransferReceived": 633,
+        "KYCVerified": 0,
+        "MerchantOnboarded": 0,
+        "OnboardingPointRegistered": 0,
+        "PartyRegistered": 0,
+        "PostingRecorded": 7494,
+        "SessionStarted": 3747,
+        "TransferCompleted": 3747,
+        "TransferInitiated": 3114
+      },
+      "events_total": 369206,
+      "head": {
+        "ledger_offset": 369206,
+        "hash": "bc2e35f3b608bac5a304a4f56b3d4de9fbe8bd42a54a88bef7fcddd5391d4a2c",
+        "recorded_at": "2026-05-16T00:00:00.000023Z"
+      },
+      "file_bytes": {
+        "world.db": 610017280,
+        "world.db-journal": 46608,
+        "world.db.keys": 32768
+      },
+      "checkpoint_committed": false,
+      "customers_active_before": 1000,
+      "customers_active_during": 1000,
+      "customers_debit_before": 1000,
+      "customers_debit_during": 1000,
+      "elapsed_seconds": 279.14945779996924
+    },
+    {
+      "phase": "week",
+      "week": 20,
+      "start": "2026-05-18T00:00:00.000000Z",
+      "end_exclusive": "2026-05-25T00:00:00.000000Z",
+      "events_added": 18945,
+      "event_counts": {
+        "AccountOpened": 0,
+        "BusinessProfileDeclared": 0,
+        "BusinessProfileVerified": 0,
+        "DeviceBound": 0,
+        "InboundTransferReceived": 649,
+        "KYCVerified": 0,
+        "MerchantOnboarded": 0,
+        "OnboardingPointRegistered": 0,
+        "PartyRegistered": 0,
+        "PostingRecorded": 7578,
+        "SessionStarted": 3789,
+        "TransferCompleted": 3789,
+        "TransferInitiated": 3140
+      },
+      "events_total": 388151,
+      "head": {
+        "ledger_offset": 388151,
+        "hash": "2ac371bb13e4a1a711661028c9ee03e49f803776df9e96439bc41bd22d8f6c0f",
+        "recorded_at": "2026-05-24T00:00:00.000005Z"
+      },
+      "file_bytes": {
+        "world.db": 641339392,
+        "world.db-journal": 46608,
+        "world.db.keys": 32768
+      },
+      "checkpoint_committed": false,
+      "customers_active_before": 1000,
+      "customers_active_during": 1000,
+      "customers_debit_before": 1000,
+      "customers_debit_during": 1000,
+      "chain_valid": true,
+      "elapsed_seconds": 299.67360009998083
+    }
+  ],
+  "event_counts": {
+    "AccountOpened": 1001,
+    "BusinessProfileDeclared": 31,
+    "BusinessProfileVerified": 31,
+    "DeviceBound": 1000,
+    "InboundTransferReceived": 13215,
+    "KYCVerified": 1000,
+    "MerchantOnboarded": 30,
+    "OnboardingPointRegistered": 12,
+    "PartyRegistered": 1001,
+    "PostingRecorded": 153218,
+    "SessionStarted": 77609,
+    "TransferCompleted": 76609,
+    "TransferInitiated": 63394
+  },
+  "events_total": 388151,
+  "final_head": {
+    "ledger_offset": 388151,
+    "hash": "2ac371bb13e4a1a711661028c9ee03e49f803776df9e96439bc41bd22d8f6c0f",
+    "recorded_at": "2026-05-24T00:00:00.000005Z"
+  },
+  "chain_valid": true,
+  "all_balances_and_sequences_match": true,
+  "customers_never_overdraw": true,
+  "all_events_world": true,
+  "generation_seconds": 280.8165978998877,
+  "audit_seconds": 18.665418799733743,
+  "group_appends": true,
+  "group_commit_seconds": 0.5545171999838203,
+  "sqlite_settings": {
+    "journal_mode": "delete",
+    "synchronous": 2,
+    "secure_delete": 1
+  },
+  "files_sha256": {
+    "src/evidentia_gen/background.py": "f351583e22eca9f063d89d85001fbbe605bcc39b65f2c6a5f3ac1d6679bf3312",
+    "src/evidentia_gen/background.yaml": "9bf539c08daaefce5f9bf448893c48a0f749249be242d2e9d99d2a79fe0b902a",
+    "src/evidentia_gen/commerce.py": "d52baae36e47cc9c8f6e696e801415662070058be5289ba779fe9647279b522f",
+    "src/evidentia_gen/commerce.yaml": "f749223d1b8021437d9358b7bf42e748a9110145dbb6d7b9329a289e6fe4a6ce",
+    "src/evidentia_gen/population.py": "85e30a2ca69dab2dff84f11c48ebb8a39a16e1370725474d902701b9a0a4a58e",
+    "src/evidentia_gen/operations.py": "1119bfca365b200a0be30701f4be7a35601c697dc92a6cb9e28e1fbebc4619b0",
+    "src/evidentia_gen/__init__.py": "21b082822addbc7b36a12734c96996313b38485e9272c8f2f5f38980ae9a793f",
+    "src/evidentia_gen/clock.py": "086bb1417ff03cbf9cb59333b32327dbde71015c361da94eb9b64a375dbc77dd",
+    "src/evidentia_gen/seed.py": "688c4d407faec5afc46e4ddf42d281b5ddd74af03206ef0e1132db5c1324701c",
+    "src/evidentia_gen/funds.py": "d7eabf4c7cad73b687f71ceb90aaf29d0bdffd296c9b1e98c5a3714a6f743d0b",
+    "src/evidentia_gen/funds.yaml": "0e4947d0248488625586b1e2ececb541afae2b4832d13b2f84e04bd2d0a79dfe",
+    "src/evidentia_gen/groups.py": "e1cc645293012f2f4c9d1eca88f890d1487e410d7d1136274ab6c55b81bc0d2d",
+    "src/evidentia_gen/profiles.py": "15aac84d691e5b306d16148023ac27d2f23f22289c9f2b827408e2cdb89e33e6",
+    "src/evidentia/ledger.py": "6c15a068e44848f8fbc21d2de8d3e6dc2e7599a648911ce1e6595c894cfea99c",
+    "src/evidentia/catalog.py": "f45f01112290287f49627ef37f7fe804950ac553254350b3c4e0a7005837e9bc",
+    "src/evidentia/canon.py": "d197db2a76cae2cc493c2abc39995a2978fe8bccea9e8f267bd1301ec70219f8",
+    "docs/dac-ta/danh-muc-su-kien.yaml": "1631a1317164497151661a44252870dd5788f65df0716dbc9ebca94d0660e5ab",
+    "docs/dac-ta/kich-ban.yaml": "0410ad953913b0d4fdc85f0831f675a3879e85ea871e06b11b7090b935283d0e",
+    "uv.lock": "94d0adfd5c76a91d30742498eee0f8e22429f93353f6d05b56491424d3053148"
+  },
+  "collector_sha256": "16f0b50479b9c558d21c17e92b3bfc8b1434977d87863a6e8ce8f37e9822195c",
+  "runtime": {
+    "python": "3.12.16",
+    "sqlite": "3.54.1",
+    "cryptography": "50.0.2",
+    "pyyaml": "6.0.4"
+  },
+  "policy_snapshot": {
+    "background": {
+      "version": 5,
+      "population": 1000,
+      "background_weeks": 8,
+      "scenario_weeks": 12,
+      "baseline_start": "2026-01-05T00:00:00.000000Z",
+      "currency": "VND",
+      "fx_source": "unit_vnd",
+      "onboarding_points": [
+        {
+          "kind": "digital",
+          "weight": 100,
+          "channel": "app",
+          "parent": null
+        },
+        {
+          "kind": "branch",
+          "weight": 25,
+          "channel": "branch",
+          "parent": null
+        },
+        {
+          "kind": "branch",
+          "weight": 15,
+          "channel": "branch",
+          "parent": null
+        },
+        {
+          "kind": "branch",
+          "weight": 8,
+          "channel": "branch",
+          "parent": null
+        },
+        {
+          "kind": "agent",
+          "weight": 12,
+          "channel": "agent",
+          "parent": 1
+        },
+        {
+          "kind": "agent",
+          "weight": 8,
+          "channel": "agent",
+          "parent": 1
+        },
+        {
+          "kind": "agent",
+          "weight": 5,
+          "channel": "agent",
+          "parent": 2
+        },
+        {
+          "kind": "agent",
+          "weight": 3,
+          "channel": "agent",
+          "parent": 3
+        },
+        {
+          "kind": "staff",
+          "weight": 5,
+          "channel": "branch",
+          "parent": 1
+        },
+        {
+          "kind": "staff",
+          "weight": 3,
+          "channel": "branch",
+          "parent": 2
+        },
+        {
+          "kind": "staff",
+          "weight": 2,
+          "channel": "agent",
+          "parent": 4
+        },
+        {
+          "kind": "staff",
+          "weight": 1,
+          "channel": "agent",
+          "parent": 5
+        }
+      ],
+      "external_sources": 16,
+      "opening_min_days": 90,
+      "opening_max_days": 365,
+      "income_min": 200000,
+      "income_max": 2000000,
+      "income_step": 10000,
+      "income_profiles": [
+        {
+          "weight": 4,
+          "period_weeks": 1
+        },
+        {
+          "weight": 3,
+          "period_weeks": 2
+        },
+        {
+          "weight": 3,
+          "period_weeks": 4
+        }
+      ],
+      "spend_min_numerator": 3,
+      "spend_max_numerator": 6,
+      "payments_min": 2,
+      "payments_max": 4,
+      "payment_spacing_seconds": 14400,
+      "spend_denominator": 5,
+      "cash_chance_numerator": 1,
+      "cash_chance_denominator": 5,
+      "cash_share_numerator": 1,
+      "cash_share_denominator": 5,
+      "inflow_jitter_days": 3,
+      "spend_min_delay_seconds": 900,
+      "spend_max_delay_seconds": 86400,
+      "cash_delay_seconds": 1800
+    },
+    "composition": {
+      "population": 1000,
+      "shops": 30,
+      "startups": 1,
+      "declared_individuals": 900,
+      "groups": [
+        [
+          "L1_hui_thuong",
+          2
+        ],
+        [
+          "L2_hui_bo_tham",
+          1
+        ],
+        [
+          "L5_hui_nhieu_day",
+          1
+        ],
+        [
+          "L7_quy_nhom",
+          3
+        ],
+        [
+          "L8_tu_thien",
+          1
+        ]
+      ],
+      "version": 1
+    },
+    "commerce": {
+      "version": 1,
+      "shop_mcc": "5411",
+      "shop_activity": "retail",
+      "startup_activity": "software_services",
+      "shop_channel": "store",
+      "startup_channel": "other",
+      "volume_min": 10000000,
+      "volume_max": 100000000,
+      "volume_step": 1000000,
+      "revenue_period_weeks": 4,
+      "shopping_numerator": 3,
+      "shopping_denominator": 5,
+      "supplier_numerator": 1,
+      "supplier_denominator": 2,
+      "payroll_numerator": 1,
+      "payroll_denominator": 4,
+      "payout_delay_seconds": 3600,
+      "verifier_count": 4,
+      "external_client_count": 16,
+      "supplier_count": 32
+    }
+  },
+  "weekly_count_basis": "append counts in half-open simulation weeks; pre-baseline setup separate",
+  "limits": [
+    "No core clustering or model evaluation; no forbidden core algorithms imported",
+    "Tuning seed, not held-out evaluation",
+    "Grouped checkpoints are uncommitted until group exit; final report follows commit and reopen",
+    "No claim of full-scale database/key byte equality; compare head hashes separately"
+  ],
+  "file_bytes": {
+    "world.db": 641572864,
+    "world.db.keys": 32768
+  },
+  "database_bytes": 641572864,
+  "persisted_head_matches": true,
+  "elapsed_seconds": 300.4392656998243
+}

@@ -324,7 +324,7 @@ spec = "docs/dac-ta/kich-ban.yaml"
 policy = load_profile_policy(spec, "demo")
 clock = SimulatedClock(policy.setup_start)
 ledger = Ledger(":memory:", institution_id="inst:synthetic", ledger_kind="synthetic", clock=clock, seed=b"31")
-world = build_background(31, ledger, specification=spec)  # mặc định demo, nguồn nội bộ tại setup_start
+world = build_background(31, ledger, specification=spec)  # mặc định demo và quỹ nhóm, tại setup_start
 with ledger.group():
     world.advance(policy.scenario_start)  # đủ tám tuần nền
 ledger.db.close()
@@ -436,3 +436,24 @@ Việc gắn là tùy chọn rõ ràng; chưa bật mặc định trong bộ d�
 hụi/bỏ thăm/từ thiện và chưa kết luận rằng lõi nhận đúng các nhóm này. Nhóm được biểu diễn bằng dòng
 tiền lặp; chưa giả lập thêm điện thoại/điểm mở chung để tạo quan hệ quen biết. Chưa có phục hồi trạng thái
 sau khởi động lại hoặc restate sau đính chính/hoàn tiền từ ngoài lớp thao tác quỹ.
+
+### Đo demo có quỹ nhóm
+
+Bộ dựng `build_background(..., include_funds=True)` gắn quỹ trước khi tiến thời gian; cờ phải là boolean.
+Số quỹ lấy từ cơ cấu đã co: demo 3, full 30 với đặc tả hiện tại. Không co số người của kịch bản.
+CLI phép đo có thể tái lập đủ 20 tuần ra tệp mới:
+
+```console
+uv run python -m tests.gen.measure_composed_world --profile demo --include-funds --weeks 20 --seed 31 --storage sqlite --group-appends --output luu-tru/demo-funds
+```
+
+Bộ thu ghi cấu hình profile/quỹ, số quỹ, tổng tiền giữ cuối lượt, số đếm từng loại từng tuần, hash nguồn
+và hash cuối. Kiểm lại toàn bộ tiền/thứ tự bút toán, chuỗi hash, đóng rồi mở lại tệp. Bằng chứng demo có
+quỹ được báo riêng; báo cáo full 32 tuần trước đây không có dòng tiền quỹ và vẫn là bản chụp lịch sử.
+
+Lượt demo có quỹ ngày 02/12/2026, seed31 tinh chỉnh: 388.151 sự kiện, tệp 641.572.864 byte,
+300,44 giây (có kiểm thử khác chạy đồng thời). Ba quỹ nhận 238 khoản góp, chi30 khoản, tổng2.380.000 đồng
+vào và ra cân ở từng quỹ; cuối lượt giữ0. Số dư/thứ tự bút toán và chuỗi hash đạt; đóng/mở lại khớp head.
+[Báo cáo demo có quỹ](../../tests/gen/results/demo-funds-1000-seed31.json) và
+[đối chiếu hoạt động quỹ](../../tests/gen/results/demo-funds-activity-seed31.json).
+Đây chưa phải phép đo RAM hoặc lượt full32tuần có quỹ; không thay bằng chứng so byte quy mô nhỏ.

@@ -7,6 +7,7 @@ import yaml
 
 from .background import BackgroundPopulation, load_background_policy
 from .commerce import load_commerce_policy
+from .funds import FundBackground, load_fund_policy
 from .population import PopulationComposition
 
 
@@ -62,9 +63,15 @@ def load_profile_policy(specification: str | Path, profile: str = "demo"):
     return replace(policy, **{name: getattr(configuration, name) for name in fields})
 
 
-def build_background(seed, ledger, *, specification: str | Path, profile: str = "demo") -> BackgroundPopulation:
+def build_background(seed, ledger, *, specification: str | Path, profile: str = "demo",
+                     include_funds: bool = True) -> BackgroundPopulation:
     """Tạo nguồn ở setup_start; caller tiến đồng hồ bằng advance. Không dựng ca giả."""
+    if type(include_funds) is not bool:
+        raise ValueError("include_funds must be boolean")
     configuration = load_world_configuration(specification, profile)
     policy = load_profile_policy(specification, profile)
-    return BackgroundPopulation(seed, ledger, policy, composition=configuration.composition,
-                                commerce=load_commerce_policy())
+    world = BackgroundPopulation(seed, ledger, policy, composition=configuration.composition,
+                                 commerce=load_commerce_policy())
+    if include_funds:
+        FundBackground(world, load_fund_policy())
+    return world
