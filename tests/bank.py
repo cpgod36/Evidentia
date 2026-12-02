@@ -20,7 +20,7 @@ class Bank:
     def __init__(self, hours: float = 1):
         self.clock = SimClock(T0)
         self.led = Ledger(":memory:", institution_id="inst:a", ledger_kind="synthetic", clock=self.clock, catalog=CAT,
-                          registry=registry_for(CAT), seed=b"t")
+                          registry=registry_for(CAT) | {"purpose_category": {"r1", "mua_hang", "bong_da", "luong"}}, seed=b"t")
         self.hours = hours
         self.bal: dict[str, int] = {}
         self.seq: dict[str, int] = {}
@@ -92,7 +92,7 @@ class Bank:
             "currency": "VND", "amount_base": amount, "fx_source": "par", "value_date": date or self.now()[:10],
             "posting_seq": s, "balance_after": self.bal[acc]}, "observed", None)
 
-    def pay(self, frm, to, amount, tid=None, rail="internal", e2e=None, date=None, hold=False, gap=False):
+    def pay(self, frm, to, amount, tid=None, rail="internal", e2e=None, date=None, hold=False, gap=False, purpose=None, text=None):
         """Move money. Ends without an account here are outside the bank and are balanced on the nostro account."""
         self.n += 1
         tid = tid or f"t:{self.n}"
@@ -105,7 +105,8 @@ class Bank:
         else:
             rail = rail if to in self.bal or rail != "internal" else "interbank_fast"
             evs = [("TransferInitiated", {"transfer_id": tid, "rail": rail, "from_ref": frm, "to_ref": to, "amount": amount,
-                                          "currency": "VND", "end_to_end_id": e2e or (f"e:{tid}" if rail == "interbank_fast" else None)},
+                                          "currency": "VND", "end_to_end_id": e2e or (f"e:{tid}" if rail == "interbank_fast" else None),
+                                          "purpose_category": purpose, "purpose_text": text},
                     "observed", None)]
             if not hold:
                 evs.append(("TransferCompleted", {"transfer_id": tid, "completed_at": self.now()}, "observed", None))
