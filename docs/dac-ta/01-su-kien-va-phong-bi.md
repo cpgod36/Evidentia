@@ -87,6 +87,7 @@ Những nhóm sau **phải** nằm trong một lô:
 
 - `corrects_id` luôn trỏ về bản gốc, kể cả khi đính chính lần thứ hai. Tại `as_of(T)`, bản có offset lớn nhất trong các bản ≤ T thắng.
 - `occurred_at` là thời điểm đúng của sự việc, có thể khác bản gốc.
+- Khi khóa của loại sự kiện (`key` trong danh mục, không tính `occurred_at`) chỉ có một trường, bản đính chính giữ nguyên trường đó (1.Q18). Muốn đổi định danh thì ghi sự kiện mới hoặc sự kiện chuyên dụng. Sự kiện quan hệ có từ hai trường khóa (như `DeviceBound`) được đổi một đầu.
 - Chỉ bên gửi có cùng `source.system` với bản gốc được đính chính.
 - Với họ `control` và `audit`, đính chính chỉ là **chú giải**: hiện cho người đọc, nhưng máy trạng thái, bộ đếm (K, lượt override, vòng hỏi lại, trần) và việc đếm người duyệt vẫn dùng bản gốc. Nếu không, sửa một `ActionRejected` là một cách duyệt trộm. Muốn đổi hiệu lực thật thì dùng sự kiện chuyên dụng: `ActionRevoked`, `EntityResolutionRevised`, `TransferReversed`.
 
@@ -288,6 +289,7 @@ Bốn quyết định thêm khi xây tầng ghi (đã duyệt 02/12):
 | **1.Q15** | Phần đầu trả cho người không mở được thì bỏ `compartment` và `release` | Mã vụ, mã cảnh báo và người duyệt lộ ra ở phần đầu |
 | **1.Q16** | `RecordAccessed` không tính vào `stale_case` | Mở xem hồ sơ làm người khác ký bị từ chối |
 | **1.Q17** | Người trực đọc mục được giao, dưới tên giả, có `RecordAccessed{queue_ref}` | Không ai đọc được cảnh báo để loại, hay yêu cầu để duyệt |
+| **1.Q18** | Đính chính không đổi được trường khóa khi khóa chỉ có một trường (không tính `occurred_at`); sự kiện quan hệ thì được | Đổi `party_id` hay `account_id` qua đính chính thì thực thể cũ biến mất, mọi sự kiện trỏ tới nó bị treo. Đổi một đầu của `DeviceBound` thì không thực thể nào mất, và 2.T20 cần nó |
 
 ## 9. Tham số
 
@@ -350,3 +352,4 @@ Test tình huống:
 | 1.T32 | Người không được giao vụ đọc một sự kiện của vụ | Không thấy mã vụ, mã cảnh báo hay người duyệt ở phần đầu |
 | 1.T33 | Người thứ hai mở hồ sơ giữa lúc người thứ nhất đọc và ký | Người thứ nhất vẫn ký được |
 | 1.T34 | Người trực đọc: mục được giao; mục không được giao; mục do chính mình yêu cầu; mục đã quyết hoặc đã vào vụ; mất kết nối kho lúc ghi `RecordAccessed` | Chỉ mục đầu trả dữ liệu, chủ thể là tên giả; bốn ca sau không trả gì |
+| 1.T35 | Đính chính một sự kiện thế giới khóa một trường, đổi trường đó (ví dụ `PartyRegisteredCorrected` đổi `party_id`); đính chính chỉ đổi `occurred_at`; `DeviceBoundCorrected` đổi `device_id` | Cái đầu bị từ chối `W1`; hai cái sau ghi được |

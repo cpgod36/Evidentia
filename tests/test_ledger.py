@@ -143,6 +143,51 @@ def test_correction_by_another_system_is_refused():
     assert led.append([fix], SYS)[0]["ledger_offset"] == 2
 
 
+WORLD_KEYED = sorted(n for n, e in load_catalog().events.items()
+                     if e.family == "world" and len([k for k in e.key if k != "occurred_at"]) == 1)
+
+
+@pytest.mark.parametrize("name", WORLD_KEYED)
+def test_T35_Q18_a_correction_keeps_the_key_of_its_original(name):
+    """Renaming what the original identifies would leave every event that points to it hanging."""
+    spec = CAT.events[name]
+    led = new_ledger(CAT)
+    sub, who = minimal_submission(led, spec)
+    orig = led.append([sub], who)[0]["id"]
+    field = next(k for k in spec.key if k != "occurred_at")
+    fix = Submission(f"{name}Corrected", dict(sub.payload) | {"corrects_id": orig, "correction_reason": "typo"},
+                     sub.occurred_at, sub.assertion, derived_from=sub.derived_from, confidence=sub.confidence)
+    fix.payload[field] = str(sub.payload[field]) + "x"
+    with pytest.raises(WriteRejected) as e:
+        led.append([fix], who)
+    assert e.value.code == "W1"
+    fix.payload[field] = sub.payload[field]
+    assert led.get(led.append([fix], who)[0]["id"])["type"] == f"{name}Corrected"
+
+
+def test_T35_Q18_a_relation_may_move_one_end():
+    """DeviceBound (account_id, device_id): the account was on another phone all along (2.T20)."""
+    spec = CAT.events["DeviceBound"]
+    assert WORLD_KEYED and "DeviceBound" not in WORLD_KEYED and "PartyRegistered" in WORLD_KEYED
+    led = new_ledger(CAT)
+    sub, who = minimal_submission(led, spec)
+    orig = led.append([sub], who)[0]["id"]
+    fix = Submission("DeviceBoundCorrected", dict(sub.payload) | {"corrects_id": orig, "correction_reason": "wrong",
+                                                                  "device_id": "dev:other"}, sub.occurred_at, sub.assertion)
+    assert led.get(led.append([fix], who)[0]["id"])["payload"]["device_id"] == "dev:other"
+
+
+def test_T35_Q18_occurred_at_may_change_in_a_correction():
+    spec = CAT.events["KYCVerified"]
+    led = new_ledger(CAT)
+    sub, who = minimal_submission(led, spec)
+    orig = led.append([sub], who)[0]["id"]
+    later = fmt_time(parse_time(sub.occurred_at) + 1)
+    fix = Submission("KYCVerifiedCorrected", dict(sub.payload) | {"corrects_id": orig, "correction_reason": "time"},
+                     later, sub.assertion)
+    assert led.get(led.append([fix], who)[0]["id"])["occurred_at"] == later
+
+
 def test_W15_one_start_event_per_transfer():
     spec = CAT.events["TransferInitiated"]
     led = new_ledger(CAT)

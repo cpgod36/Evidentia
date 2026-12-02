@@ -26,6 +26,7 @@ FAMILIES = ("technical", "identity", "onboarding", "coordinated_flow")
 WEIGHTS = {"technical": 11, "identity": 22, "onboarding": 7, "coordinated_flow": 13}   # tenths, never negative
 # raw score (tenths) -> c in thousandths; non-decreasing, straight lines between points
 CALIBRATION = ((0, 0), (7, 300), (11, 480), (14, 560), (21, 700), (26, 800), (33, 890), (37, 925), (50, 970), (66, 995))
+POINT_KINDS = frozenset({"branch", "agent", "staff"})        # 2.2: a digital opening is not a shared point
 ONBOARDING_RARITY = ((Fraction(99, 100), 3), (Fraction(97, 100), 2), (Fraction(9, 10), 1))
 
 
@@ -105,6 +106,9 @@ class Resolver:
         self.opened: list[int] = []
         for a, v in sorted(world.accounts.items()):
             if v["account_type"] == "internal":
+                continue
+            if world.points.get(v["onboarding_point_id"], {}).get("point_kind") not in POINT_KINDS:
+                self.opened.append(v["at"])
                 continue
             self.by_point[v["onboarding_point_id"]].append((v["at"], a, v["holder_party_id"]))
             self.opened.append(v["at"])
