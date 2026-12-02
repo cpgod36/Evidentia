@@ -256,6 +256,33 @@ def test_W11_internal_account_cannot_be_opened_for_an_individual():
         ledger.db.close()
 
 
+def test_S4_onboarding_options_are_schema_checked_and_part_of_retry_identity():
+    ledger, _, ops = source()
+    try:
+        root = ops.onboarding_point("root", kind="branch")
+        child = ops.onboarding_point("child", kind="staff", parent=root)
+        party = ops.party("person")
+        account = ops.account("person", party, child, channel="branch")
+        head = ledger.head()
+        assert ops.onboarding_point("child", kind="staff", parent=root) == child
+        assert ops.account("person", party, child, channel="branch") == account
+        assert ledger.head() == head
+        with pytest.raises(ValueError, match="different inputs"):
+            ops.onboarding_point("child", kind="agent", parent=root)
+        with pytest.raises(ValueError, match="different inputs"):
+            ops.account("person", party, child, channel="app")
+        with pytest.raises(WriteRejected):
+            ops.onboarding_point("bad", kind="unknown")
+        with pytest.raises(WriteRejected):
+            ops.account("bad", party, root, channel="unknown")
+        assert ledger.head() == head
+        ops.onboarding_point("bad", kind="agent", parent=root)
+        ops.account("bad", party, root, channel="agent")
+        assert ledger.verify_chain()
+    finally:
+        ledger.db.close()
+
+
 def run_world(path, cuts, *, seed=17):
     ledger, clock, ops = source(path, seed)
     try:

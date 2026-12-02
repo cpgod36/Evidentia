@@ -112,12 +112,25 @@ sự kiện từ YAML, tính nguyên tử khi bị từ chối và tính ghi m�
 `background.py` bổ sung `BackgroundPopulation` và `load_background_policy()`. Chính sách khởi điểm
 trong `background.yaml` có phiên bản: mặc định 10.000 khách, 8 tuần nền và tiếp tục sinh hoạt trong
 24 tuần dành cho kịch bản. Đây là nền chung; chưa dựng các nhóm hụi/shop/quỹ của bảng `background`
-trong `kich-ban.yaml`. Cao đã chốt ở issue #3: hụi/quỹ là số nhóm/dây, shop/startup là tổ chức;
-thành viên rút từ 9.000 người và được tham gia nhiều nhóm. Tham số riêng đặt trong gói bộ sinh,
-có phiên bản; số nào đã có trong `kich-ban.yaml` phải đọc từ đó, không sửa đặc tả.
+trong `kich-ban.yaml`. Cao đã xác nhận cách hiểu số nhóm và cho phép đặt tham số riêng có phiên bản
+ở [issue #3](https://github.com/cpgod36/evidentia/issues/3#issuecomment-7338750987).
 
 Mỗi khách có ngày mở được xáo theo seed trước giai đoạn nền, chủ thể, tài khoản, KYC và thiết bị riêng.
-Theo tuần, khách mở phiên, nạp từ một nguồn ngoài, chi cho một khách khác và có thể rút tiền mặt.
+Phiên đăng nhập đầu tiên được ghi ngay lúc mở tài khoản, dùng thiết bị và IP xáo theo seed của khách.
+Từ phiên bản 2, chính sách thay 32 điểm số đồng đều bằng một điểm số, ba chi nhánh, bốn đại lý và bốn
+nhân viên. Trọng số chọn điểm là số nguyên trong YAML, khác nhau giữa các điểm; trọng số không phải
+chỉ tiêu số khách cố định. Đại lý và nhân viên có điểm cha đăng ký trước; kênh mở tài khoản cũng đọc
+từ cấu hình. Đây là lựa chọn phân bố ban đầu, chưa được hiệu chỉnh theo kết quả phát hiện.
+`Operations.onboarding_point(..., kind=..., parent=...)` và `account(..., channel=...)` dùng chung
+cho nền và các ca; kiểu điểm và kênh hợp lệ vẫn do danh mục YAML của sổ kiểm.
+Phiên bản 3 thêm các nhịp thu nhập 1, 2 và 4 tuần, chọn theo trọng số trong YAML; số tiền quy theo tuần
+ổn định theo người. Mỗi kỳ nhận gộp thu nhập của chu kỳ. Ngày nhận trong tuần cũng ổn định theo người.
+Mỗi tuần lập 2–4 khoản chi cho các khách khác nhau (giới hạn bởi dân số), cùng khả năng rút tiền mặt.
+Ngân sách chi thay đổi theo tuần, có thể vượt thu nhập quy theo tuần để dùng tiền tích lũy; mỗi khoản
+được chặn ở số dư hiện có. Tuần không nhận thu nhập vẫn có sinh hoạt từ tiền tích lũy và tiền nhận.
+Khoản chi không đủ tiền có thể bị giảm hoặc không phát sinh; số tiền lần thử đầu được giữ khi ghi lỗi
+rồi thử lại. Các tỷ lệ chỉ dùng số nguyên và Fraction. Chưa có shop hay nền nhóm chuyên biệt; đây là
+bước đa dạng hóa sinh hoạt cá nhân trước khi ghép đúng dân số trong kich-ban.yaml.
 Thời điểm, người nhận, mức tiền và lựa chọn rút được suy từ HMAC; không dùng giờ máy hay random toàn cục.
 Mức tiền, tỷ lệ, độ trễ, số điểm mở và số nguồn ngoài đều đọc từ chính sách, không viết cứng trong hàm.
 Đây là phân bố nền do Long chọn ban đầu, chưa hiệu chỉnh theo dữ liệu thật hay bộ phát hiện.
@@ -141,6 +154,9 @@ Lịch chỉ lập các thao tác của tuần khi đồng hồ đến tuần đ
 
 `tests/gen/test_background.py` kiểm ngày mở, KYC/thiết bị, mọi khách đều giao dịch trước và sau thời điểm 0,
 cân bằng bút toán, không âm ví khách, không lộ namespace chọn ca, chia nhỏ `advance`, và byte tệp SQLite/khóa.
+Các test bổ sung kiểm phiên tại ngày mở trước giao dịch nền, điểm cha, kênh mở, lựa chọn theo trọng số
+và tính ghi một lần khi thử lại. Seed 31 chỉ dùng kiểm thử/tinh chỉnh, không dùng làm seed báo cáo
+giữ lại theo 10.S6.
 
 Lượt kiểm quy mô ngày 02/12/2026, seed 31, chính sách mặc định: 10.000 khách, 823.002 sự kiện ở cuối
 8 tuần nền, 921.282 sự kiện sau thêm 1 tuần. Toàn bộ 10.000 khách có giao dịch ở cả hai giai đoạn;
@@ -148,7 +164,7 @@ chuỗi hash hợp lệ ở cả hai mốc, không phát sự kiện ngoài họ
 [Báo cáo quy mô và hash mã/chính sách](../../tests/gen/results/background-10000-seed31.json).
 Lượt này dùng `Ledger(":memory:")`; lượt ghi tệp đã dừng vì I/O chậm. Chưa xác nhận hiệu năng ghi
 tệp ở quy mô này. Bằng chứng so byte SQLite và tệp khóa là các test quy mô nhỏ, được ghi riêng.
-Báo cáo này là bản chụp phần nền trong PR #13; không phải lượt chạy lại 10.000 khách với các thao tác mới.
+Báo cáo quy mô trên là bản chụp phiên bản 1 trong PR #13; chưa chạy lại 10.000 khách với phiên bản 3.
 
 Chưa có K1–K14, nhóm nền chuyên biệt, bộ cài lỗi, xuất đáp án, hồi phục trạng thái nguồn sau khởi động lại
 hay điều khiển từ giao diện. Chưa công bố `build_world` hoặc `inject` dạng giả để tránh bị hiểu là đã thực hiện

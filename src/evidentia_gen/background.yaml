@@ -1,20 +1,41 @@
 # Chính sách nền khởi điểm của bộ sinh, chưa phải cấu hình K1–K14.
-version: 1
+version: 3
 population: 10000
 background_weeks: 8
 scenario_weeks: 24
 baseline_start: "2026-01-05T00:00:00.000000Z"
 currency: VND
 fx_source: unit_vnd
-onboarding_points: 32
+onboarding_points:
+  - {kind: digital, weight: 100, channel: app}
+  - {kind: branch, weight: 25, channel: branch}
+  - {kind: branch, weight: 15, channel: branch}
+  - {kind: branch, weight: 8, channel: branch}
+  - {kind: agent, weight: 12, channel: agent, parent: 1}
+  - {kind: agent, weight: 8, channel: agent, parent: 1}
+  - {kind: agent, weight: 5, channel: agent, parent: 2}
+  - {kind: agent, weight: 3, channel: agent, parent: 3}
+  - {kind: staff, weight: 5, channel: branch, parent: 1}
+  - {kind: staff, weight: 3, channel: branch, parent: 2}
+  - {kind: staff, weight: 2, channel: agent, parent: 4}
+  - {kind: staff, weight: 1, channel: agent, parent: 5}
 external_sources: 16
 opening_min_days: 90
 opening_max_days: 365
 income_min: 200000
 income_max: 2000000
 income_step: 10000
-spend_numerator: 1
-spend_denominator: 3
+# Thu nhập quy theo tuần; chu kỳ trả khác nhau, chi có thể dùng tiền tích lũy.
+income_profiles:
+  - {weight: 4, period_weeks: 1}
+  - {weight: 3, period_weeks: 2}
+  - {weight: 3, period_weeks: 4}
+spend_min_numerator: 3
+spend_max_numerator: 6
+spend_denominator: 5
+payments_min: 2
+payments_max: 4
+payment_spacing_seconds: 14400
 cash_chance_numerator: 1
 cash_chance_denominator: 5
 cash_share_numerator: 1

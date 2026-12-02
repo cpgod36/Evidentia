@@ -1,6 +1,8 @@
 """Dân số nền phải có đời sống trước và trong ca, không chỉ tồn tại để mang nhãn."""
 
+from collections import Counter
 from dataclasses import replace
+from unittest.mock import patch
 
 import pytest
 from hypothesis import given, settings
@@ -9,12 +11,12 @@ from hypothesis import strategies as st
 from evidentia.canon import canonical, parse_time
 from evidentia.ledger import Ledger
 from evidentia_gen import SimulatedClock
-from evidentia_gen.background import DAY, WEEK, BackgroundPopulation, load_background_policy
+from evidentia_gen.background import DAY, WEEK, BackgroundPopulation, OnboardingPolicy, load_background_policy
 
 
 def small_policy():
     return replace(load_background_policy(), population=8, background_weeks=2, scenario_weeks=2,
-                   onboarding_points=3, external_sources=2)
+                   external_sources=2)
 
 
 def background(path=":memory:", seed=31, policy=None):
@@ -126,7 +128,7 @@ def test_T2_background_database_and_keys_are_byte_identical(tmp_path):
 
 @pytest.mark.parametrize("change", [
     {"population": True}, {"population": 1}, {"income_step": 0}, {"income_min": -1},
-    {"opening_min_days": 0}, {"opening_max_days": 1}, {"spend_numerator": 0},
+    {"opening_min_days": 0}, {"opening_max_days": 1}, {"spend_min_numerator": 0},
     {"cash_chance_denominator": 0}, {"cash_share_numerator": 0}, {"spend_max_delay_seconds": 7 * 86400},
     {"spend_min_delay_seconds": 1.5}, {"currency": ""},
 ])
@@ -150,3 +152,80 @@ def test_S7_population_stops_at_scenario_zero_and_rejects_past_or_beyond_horizon
         assert ledger.head() == head
     finally:
         ledger.db.close()
+
+
+def test_S3_opening_has_session_device_and_ip_before_any_background_payment():
+    ledger, population = background()
+    try:
+        population.advance(parse_time(population.policy.baseline_start) - 1)
+        events = ledger.scan()
+        assert not any(e["type"] == "PostingRecorded" for e in events)
+        openings = {e["payload"]["account_id"]: e for e in events if e["type"] == "AccountOpened"}
+        sessions = [e for e in events if e["type"] == "SessionStarted"]
+        assert len(sessions) == len(population.residents)
+        for resident in population.residents:
+            session, = [e for e in sessions if e["payload"]["account_id"] == resident.account]
+            assert session["occurred_at"] == openings[resident.account]["occurred_at"]
+            assert session["payload"]["device_id"] == resident.device
+            assert session["payload"]["ip_id"].startswith("id:")
+        assert ledger.verify_chain()
+    finally:
+        ledger.db.close()
+
+
+def test_S3_onboarding_has_one_digital_point_hierarchy_and_unequal_popularity():
+    policy = replace(small_policy(), population=512)
+    ledger, population = background(policy=policy)
+    try:
+        population.advance(parse_time(policy.baseline_start) - 1)
+        events = ledger.scan()
+        points = [e["payload"] for e in events if e["type"] == "OnboardingPointRegistered"]
+        assert Counter(p["point_kind"] for p in points) == {"digital": 1, "branch": 3, "agent": 4, "staff": 4}
+        configs = {point["onboarding_point_id"]: config for point, config in zip(points, policy.onboarding_points)}
+        for point, config in zip(points, policy.onboarding_points):
+            expected = points[config.parent]["onboarding_point_id"] if config.parent is not None else None
+            assert point.get("parent_point_id") == expected
+        accounts = {resident.account for resident in population.residents}
+        openings = [e["payload"] for e in events if e["type"] == "AccountOpened"
+                    and e["payload"]["account_id"] in accounts]
+        counts = Counter(p["onboarding_point_id"] for p in openings)
+        assert sum(counts.values()) == policy.population
+        assert counts[points[0]["onboarding_point_id"]] > 2 * counts[points[1]["onboarding_point_id"]]
+        assert counts[points[1]["onboarding_point_id"]] > counts[points[-1]["onboarding_point_id"]]
+        assert all(p["opened_channel"] == configs[p["onboarding_point_id"]].channel for p in openings)
+    finally:
+        ledger.db.close()
+
+
+@pytest.mark.parametrize("draw, expected", [(0, 0), (1, 1), (3, 1), (4, 2), (9, 2)])
+def test_S8_onboarding_weight_intervals_cover_each_integer_once(draw, expected):
+    points = (OnboardingPolicy("digital", 1, "app"), OnboardingPolicy("branch", 3, "branch"),
+              OnboardingPolicy("agent", 6, "agent", parent=1))
+    ledger, population = background(policy=replace(small_policy(), onboarding_points=points))
+    try:
+        with patch.object(population, "_number", return_value=draw):
+            population._onboard(0)
+        opening = next(e["payload"] for e in ledger.scan() if e["type"] == "AccountOpened"
+                       and e["payload"]["account_id"] == population.residents[0].account)
+        assert opening["onboarding_point_id"] == population._points[expected]
+    finally:
+        ledger.db.close()
+
+
+@pytest.mark.parametrize("points", [
+    (), 3, ("digital",),
+    (OnboardingPolicy("branch", 1, "branch"),),
+    (OnboardingPolicy("digital", 1, "app"), OnboardingPolicy("digital", 1, "web")),
+    (OnboardingPolicy("digital", 1, "app", parent=0),),
+    (OnboardingPolicy("digital", 1, "app"), OnboardingPolicy("agent", 1, "agent", parent=2)),
+])
+def test_S8_invalid_onboarding_topology_is_rejected(points):
+    with pytest.raises(ValueError):
+        replace(small_policy(), onboarding_points=points)
+
+
+@pytest.mark.parametrize("change", [{"weight": 0}, {"weight": True}, {"weight": 1.5},
+                                    {"parent": -1}, {"parent": True}, {"channel": ""}, {"kind": ""}])
+def test_S8_invalid_onboarding_parameters_are_rejected(change):
+    with pytest.raises(ValueError):
+        replace(OnboardingPolicy("digital", 1, "app"), **change)
