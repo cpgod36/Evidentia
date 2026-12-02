@@ -127,16 +127,18 @@ class Operations:
         self._party_kinds[ref] = kind
         return ref
 
-    def onboarding_point(self, key: str) -> str:
-        if old := self._existing("point", key, {}):
+    def onboarding_point(self, key: str, *, kind: str = "digital", parent: str | None = None) -> str:
+        values = {"kind": kind, "parent": parent}
+        if old := self._existing("point", key, values):
             return old
         ref = self.ids.ref("point", key)
-        return self._record("point", key, {}, [("OnboardingPointRegistered", {
-            "onboarding_point_id": ref, "point_kind": "digital",
+        return self._record("point", key, values, [("OnboardingPointRegistered", {
+            "onboarding_point_id": ref, "point_kind": kind,
+            **({"parent_point_id": parent} if parent is not None else {}),
         })], ref)
 
-    def account(self, key: str, party: str, point: str, *, kind: str = "wallet") -> str:
-        values = {"party": party, "point": point, "kind": kind}
+    def account(self, key: str, party: str, point: str, *, kind: str = "wallet", channel: str = "app") -> str:
+        values = {"party": party, "point": point, "kind": kind, "channel": channel}
         if old := self._existing("account", key, values):
             return old
         if kind == "internal" and self._party_kinds.get(party) != "organization":
@@ -144,7 +146,7 @@ class Operations:
         ref = self.ids.ref("account", key)
         self._record("account", key, values, [("AccountOpened", {
             "account_id": ref, "account_type": kind, "holder_party_id": party,
-            "currency": self.policy.currency, "opened_channel": "app", "onboarding_point_id": point,
+            "currency": self.policy.currency, "opened_channel": channel, "onboarding_point_id": point,
         })], ref)
         self._accounts[ref] = _Account(internal=kind == "internal", holder=party, kind=kind)
         return ref
