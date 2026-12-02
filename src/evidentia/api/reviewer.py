@@ -29,6 +29,7 @@ from ..ledger import Identity, Ledger, Submission, WriteRejected
 from ..tools import Toolbox
 from ..whatif import WhatIfRefused
 from ..whatif import what_if as read_without
+from .demo import Clock, WorldControl
 
 OUTCOMES = ("suspicious_report", "monitor", "not_suspicious")
 LEGIT = frozenset({"look_alike", "novel_legit"})
@@ -58,6 +59,9 @@ class Trial:
     people: dict[str, str]                 # trial role -> person id on this ledger
     seed: bytes                            # shuffles the conclusions per person (12.H2)
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)   # one call at a time on this world
+    world: WorldControl | None = None      # the generator behind a demo world (section 4.1); None: no panel
+    model: str | None = None               # the model new agent sessions use (12.C4)
+    clock: Clock = field(default_factory=Clock)
 
 
 def num(value: int, unit: str, ref: str) -> dict:

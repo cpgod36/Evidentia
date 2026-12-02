@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from evidentia import dossier as ds
 from evidentia.api import Trial, create_app
 from evidentia.api import reviewer as rv
+from evidentia.api.demo import DemoPolicy
 from evidentia.ledger import WriteRejected
 
 from .lifekit import human
@@ -90,7 +91,7 @@ def test_O1_each_session_has_its_own_world():
         worlds.append(trial()[0])
         return worlds[-1]
 
-    app = create_app(make)
+    app = create_app(make, DemoPolicy(demo_sessions_max=2))              # the spec's 1 would refuse the second
     a, b = (TestClient(app, base_url="https://testserver") for _ in range(2))
     a.post("/api/sessions")
     b.post("/api/sessions")
