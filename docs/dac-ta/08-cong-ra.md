@@ -126,8 +126,8 @@ Hệ số `k_vụ` = exp(U) với U lấy đều trên [ln 0,2; ln 5] từ HMAC(
 
 | Toán tử | Đổi ngược |
 | --- | --- |
-| `≥` | Cận dưới của khoảng làm tròn, chia k, làm tròn xuống |
-| `≤` | Cận trên của khoảng làm tròn, chia k, làm tròn lên |
+| `≥` | Cận dưới của khoảng làm tròn, chia k, làm tròn lên |
+| `≤` | Cận trên của khoảng làm tròn, chia k, làm tròn xuống |
 | `in[a,b]` | Nới cả hai đầu |
 | `=` trên tiền | Không cho phép từ model ngoài; trả lỗi lược đồ kèm gợi ý dùng `in` |
 
