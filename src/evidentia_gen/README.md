@@ -432,7 +432,7 @@ with ledger.group():
     world.advance(world.policy.end)
 ```
 
-Việc gắn là tùy chọn rõ ràng; chưa bật mặc định trong bộ dựng profile hoặc bộ đo cũ. Không dựng hộ
+`build_background` mặc định `include_funds=True`, opt-out bằng `False`; bộ đo cũ giữ cờ `--include-funds`. Không dựng hộ
 hụi/bỏ thăm/từ thiện và chưa kết luận rằng lõi nhận đúng các nhóm này. Nhóm được biểu diễn bằng dòng
 tiền lặp; chưa giả lập thêm điện thoại/điểm mở chung để tạo quan hệ quen biết. Chưa có phục hồi trạng thái
 sau khởi động lại hoặc restate sau đính chính/hoàn tiền từ ngoài lớp thao tác quỹ.
@@ -491,3 +491,11 @@ Hai pha cùng hash ở 388.151 sự kiện. [Báo cáo RAM](../../tests/gen/resu
 Tiến trình mới nhưng cache tệp OS có thể còn ấm. Chưa đo lõi/API, Linux cgroup hoặc nhiều phiên cùng lúc,
 nên không kết luận máy chủ 1 GB đủ RAM. Checkpoint chỉ mở lại đúng artifact nền; không dùng checkpoint cũ
 cho sổ đã tiến xa hơn và không cam kết phục hồi ở bất kỳ ngày nào.
+
+### Kết quả RAM sau cập nhật main
+
+[Báo cáo RAM sau cập nhật main](../../tests/gen/results/demo-memory-rebased-seed31.json): demo 1000 / 20 tuần, build
+peak working set 167.256.064 byte (~159,51 MiB), mở lại + daily 184.381.440 byte (~175,84 MiB), restore 3,81 giây, cuối
+388.151 events / hash `2ac371bb13e4a1a711661028c9ee03e49f803776df9e96439bc41bd22d8f6c0f` khớp hai pha. Đây là đo lại vì
+`ledger.py` đổi, số Windows riêng nguồn, chưa gồm core/API/server; có test chạy đồng thời nên thời gian không cô lập.
+Báo cáo cũ giữ nguyên như lịch sử.
