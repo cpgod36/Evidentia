@@ -25,6 +25,7 @@ from .people import CLEAR, conflict, order, pick, pool_of
 from .world import DAY_US, World
 
 RECEIPT = "Đã ghi nhận."
+WEAK = frozenset({"human_request", "victim_report"})
 ROLE = "approver"
 PURPOSE = "approve_request"
 NO_PROOF = {"pool_hash": "0" * 64, "seed_commitment": "0" * 64, "index": 0, "excluded": []}
@@ -38,10 +39,15 @@ class IntakePolicy:
     repeat_days: int = 90             # same person, same cluster
     order_days: int = 90              # 7.Q9: a new request on the cluster continues the old order
     basis_audit_rate: Fraction = Fraction(1, 10)
+    weak_cooloff: int = 7             # 2.4, 7.Q14
+    reports_direct: int = 5           # 2.2
+    report_window: int = 90           # 2.2: independent reports are counted over 90 days
+    account_age_days: int = 90        # 2.2: a reporter's account is 90 days old when they report
 
     @classmethod
     def of(cls, values: dict) -> IntakePolicy:
-        kw: dict = {k: int(values[k]) for k in ("signal_window", "requests_per_month") if k in values}
+        kw: dict = {k: int(values[k]) for k in ("signal_window", "requests_per_month", "weak_cooloff",
+                                                "reports_direct") if k in values}
         if "basis_audit_rate" in values:
             kw["basis_audit_rate"] = Fraction(values["basis_audit_rate"])
         return cls(**kw)
@@ -317,36 +323,63 @@ class Intake:
         """Approved: nothing when the cluster has an unclosed case already; otherwise open with a signal, sealed
         without one."""
         k = self.cluster(req)
-        busy = self._unclosed(k)
-        if "open" in busy:
+        if "open" in self.unclosed(k):
             self.done.add(decision["id"])
+            return "busy"
+        sig = has_signal(self.led, k, self.co.now(), self.requester_drop(req), self.packs, self.params,
+                         self.settings, self.policy.signal_window)
+        q = req["payload"]
+        got = self.open_case("human_request", decision["id"], k, q["scope"], "open" if sig else "sealed",
+                             "case:" + q["request_id"], q["request_id"])
+        if got == "busy":
+            self.done.add(decision["id"])
+        return got
+
+    def open_case(self, kind: str, trigger_ref: str, k: str, scope: dict, mode: str, case_id: str, why: str
+                  ) -> str | None:
+        """Open a case on cluster k at its current version. A sealed case waits out the cool-off of a weak trigger
+        (2.4) and is not opened beside another unclosed sealed case (4.Q11). A case the population caps refuse
+        waits with an alarm; it is not dropped."""
+        busy = self.unclosed(k)
+        if mode in busy:
             return "busy"
         now = self.co.now()
-        sig = has_signal(self.led, k, now, self.requester_drop(req), self.packs, self.params, self.settings,
-                         self.policy.signal_window)
-        mode = "open" if sig else "sealed"
-        if mode in busy:
-            self.done.add(decision["id"])
-            return "busy"
-        q = req["payload"]
+        if mode == "sealed" and now < self.cooling_until(k):          # only weak triggers come here
+            return "cooling"
         clusters = recorded_clusters(self.led, self.led.head()["ledger_offset"])
-        ver = clusters[k].version if k in clusters else int(q["subject_refs"][0].split("@", 1)[1])
-        case_id = "case:" + q["request_id"].split(":", 1)[-1]
-        p = {"case_id": case_id, "trigger_kind": "human_request", "trigger_ref": decision["id"],
-             "subject_cluster_ref": f"{k}@{ver}", "scope": q["scope"],
-             "budget": self.co.budget_for("human_request", "normal", now), "priority": "1", "read_mode": mode,
-             "policy_version": self._policy_version(), "key_ref": f"key:{case_id}"}
+        ver = clusters[k].version if k in clusters else 1
+        p = {"case_id": case_id, "trigger_kind": kind, "trigger_ref": trigger_ref, "subject_cluster_ref": f"{k}@{ver}",
+             "scope": scope, "budget": self.co.budget_for(kind, "normal", now), "priority": "1", "read_mode": mode,
+             "policy_version": self.policy_version(), "key_ref": f"key:{case_id}"}
         try:
             self.led.append([Submission("CaseOpened", p, fmt_time(now), "observed")], COORD, {case_id: 0})
         except WriteRejected as e:
             if e.code != "G":
                 raise
-            self.co.alarms.append({"kind": "request_waits", "request_id": q["request_id"], "why": e.detail})
+            self.co.alarms.append({"kind": "trigger_waits", "trigger": why, "why": e.detail})
             return None
         self.co.tick(case_id)
         return mode
 
-    def _unclosed(self, cluster: str) -> set[str]:
+    def cooling_until(self, k: str) -> int:
+        """2.4: a sealed run of a weak trigger on k that ended below the threshold holds new weak sealed runs for
+        weak_cooloff days. Below the threshold = closed unread with nobody drawn to approve."""
+        until = 0
+        for e in self.led.scan(1, None, "CaseOpened"):
+            p = e.get("payload")
+            if p is None or p["read_mode"] != "sealed" or p["trigger_kind"] not in WEAK:
+                continue
+            if cluster_of(p["subject_cluster_ref"]) != k:
+                continue
+            evs = self.led.case_events(p["case_id"])
+            closed = [x for x in evs if x["type"] == "CaseClosed"]
+            drawn = any(x["type"] == "ConflictCheckPerformed" and (x.get("payload") or {}).get("purpose") == "approve"
+                        for x in evs)
+            if closed and not drawn and (closed[-1].get("payload") or {}).get("close_reason") == "scored_unread":
+                until = max(until, parse_time(closed[-1]["recorded_at"]) + self.policy.weak_cooloff * DAY_US)
+        return until
+
+    def unclosed(self, cluster: str) -> set[str]:
         modes = set()
         for e in self.led.scan(1, None, "CaseOpened"):
             p = e.get("payload")
@@ -357,7 +390,7 @@ class Intake:
                 modes.add(p["read_mode"])
         return modes
 
-    def _policy_version(self) -> str:
+    def policy_version(self) -> str:
         from .detect import policy_in_force
         off = self.led.head()["ledger_offset"]
         return policy_in_force(self.led, off, self.co.now())[0] or "policy:1"
