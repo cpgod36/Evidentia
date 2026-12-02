@@ -75,7 +75,8 @@ def test_3_C5_a_result_shows_its_largest_rows_by_money_each_with_its_handle(w):
     rows = w.gate.rows_of(w.case)
     mine = [h for h in rows if h.startswith("ev_") and h in {Toolbox.handle(got["step_id"], i) for i in range(500)}]
     assert len(mine) > pr.PROMPT_ROWS
-    segs = w.rt.prompt.result(w.case, got["step_id"])
+    named, *segs = w.rt.prompt.result(w.case, got["step_id"])
+    assert named.template_id == "returns.step"
     assert len(segs) == pr.PROMPT_ROWS and {s.template_id for s in segs} == {"rows.flow"}
     shown = [s.values[-1].ref for s in segs]
     assert all(s.values[-1].column == "handle" for s in segs)
@@ -87,7 +88,7 @@ def test_3_C5_a_result_shows_its_largest_rows_by_money_each_with_its_handle(w):
 
 def test_8_2_indicators_go_as_states(w):
     got = run_tool(w, "score_typology", typology_id="ponzi")
-    segs = w.rt.prompt.result(w.case, got["step_id"])
+    _, *segs = w.rt.prompt.result(w.case, got["step_id"])
     assert {s.template_id for s in segs} == {"indicators.state"} and len(segs) == 8
     assert "Indicator ponzi:I1 is " in text_of(w, segs)
 
@@ -98,7 +99,8 @@ def test_8_2_indicators_go_as_states(w):
     ("get_entity", {"ref": "acc:nobody"}, "returns.call")])
 def test_8_2_a_call_with_nothing_to_show_says_why(w, tool, params, want):
     got = run_tool(w, tool, **params)
-    assert [s.template_id for s in w.rt.prompt.result(w.case, got["step_id"])] == [want]
+    named = [] if want == "returns.call" else ["returns.step"]                    # a failed call has no rows to cite
+    assert [s.template_id for s in w.rt.prompt.result(w.case, got["step_id"])] == [*named, want]
 
 
 def test_8_2_an_answer_that_called_nothing_says_so(w):
@@ -109,7 +111,7 @@ def test_8_2_an_answer_that_called_nothing_says_so(w):
 def test_8_G3_a_row_the_gate_would_refuse_is_left_out_not_the_whole_send(w, monkeypatch):
     got = run_tool(w, "growth_curve")
     full = w.rt.prompt.result(w.case, got["step_id"])
-    bad = full[0].values[-1].ref
+    bad = full[1].values[-1].ref
     real = w.gate.value
 
     def value(case_id, kind, v):
@@ -117,7 +119,7 @@ def test_8_G3_a_row_the_gate_would_refuse_is_left_out_not_the_whole_send(w, monk
             raise Refused("not_projectable")
         return real(case_id, kind, v)
     monkeypatch.setattr(w.gate, "value", value)
-    assert w.rt.prompt.result(w.case, got["step_id"]) == full[1:]
+    assert w.rt.prompt.result(w.case, got["step_id"]) == [full[0], *full[2:]]
 
 
 def test_8_G3_a_result_with_no_row_that_fits_is_hidden(w, monkeypatch):
@@ -141,7 +143,8 @@ def test_8_E1_each_answer_is_followed_by_what_it_gave_and_old_results_are_droppe
     segs = w.rt._segments(w.case, session, "investigator")
     echoes = [i for i, s in enumerate(segs) if not isinstance(s, Segment)]
     after = [segs[i + 1].template_id for i in echoes]
-    assert after == ["returns.dropped"] * (4 - KEEP_RESULTS) + ["rows.period"] * KEEP_RESULTS
+    assert after == ["returns.dropped"] * (4 - KEEP_RESULTS) + ["returns.step"] * KEEP_RESULTS
+    assert [segs[i + 2].template_id for i in echoes[-KEEP_RESULTS:]] == ["rows.period"] * KEEP_RESULTS
     roles = [m.role for m in w.model.seen[-1]]
     assert roles[0] == roles[-1] == "user" and all(a != b for a, b in itertools.pairwise(roles))
 
@@ -206,7 +209,7 @@ def test_3_C5_with_more_rows_than_shown_the_largest_by_money_are_kept_in_their_o
                                                          "count": 1, "round_share": "0"})
             for i, a in enumerate(amounts)}
     monkeypatch.setattr(w.gate, "rows_of", lambda case_id: rows)
-    shown = [s.values[-1].ref for s in w.rt.prompt.result(w.case, got["step_id"])]
+    shown = [s.values[-1].ref for s in w.rt.prompt.result(w.case, got["step_id"])[1:]]
     assert shown == [Toolbox.handle(got["step_id"], i) for i in (1, 2, 3)]                # 9, 5, 7 in place order
 
 

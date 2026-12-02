@@ -129,7 +129,7 @@ def test_9_1_3_amount_at_risk_is_the_packs_harm_of_the_case(w):
 @pytest.mark.parametrize(("harm", "want"), [({"E_victim": 5, "E_other": 9}, 5), ({"E_victim": 0, "E_other": 9}, 9)])
 def test_9_1_3_E_victim_first_E_other_when_there_is_none(w, monkeypatch, harm, want):
     monkeypatch.setattr(SETUP.runs["ponzi@1"].code, "harm", lambda view: harm)
-    maker = w.run.co.dossier_maker
+    maker = w.run.co.dossier_maker.fb
     off = w.led.head()["ledger_offset"]
     assert maker._amounts(w.case, {"hypothesis_kind": "typology", "id": "ponzi"}, off)[0] == want
     assert maker._amounts(w.case, {"hypothesis_kind": "unclassified", "id": "unclassified"}, off)[0] == 0
@@ -140,7 +140,7 @@ def test_9_1_3_inflow_7d_counts_the_last_seven_days_less_circulating_money(w):
     w.r.b.days(1)
     w.r.b.pay("acc:fresh", "acc:boss", 7_000_000)                         # never got money from the cluster
     w.r.b.days(1)
-    maker = w.run.co.dossier_maker
+    maker = w.run.co.dossier_maker.fb
     top = {"hypothesis_kind": "typology", "id": "ponzi"}
     off = w.led.head()["ledger_offset"]
     got = maker._amounts(w.case, top, off)[1]
@@ -154,7 +154,7 @@ def test_9_1_3_inflow_7d_counts_the_last_seven_days_less_circulating_money(w):
 
 
 def test_9_1_3_with_no_typology_on_top_there_is_no_front_page_choice(w):
-    maker = w.run.co.dossier_maker
+    maker = w.run.co.dossier_maker.fb
     assert maker._decisive({"hypothesis_kind": "unclassified", "id": "unclassified"}, {}, None) == ([], [])
 
 
@@ -190,13 +190,13 @@ def test_prepare_does_nothing_outside_an_agents_state(w):
     life = w.led.life(w.case).clone()
     life.status = "under_review"
     before = w.led.head()["ledger_offset"]
-    w.run.co.dossier_maker.prepare(life)
+    w.run.co.dossier_maker.fb.prepare(life)
     assert w.led.head()["ledger_offset"] == before
 
 
 def test_without_the_C1_package_the_dossier_is_not_made(w):
     with pytest.raises(RuntimeError, match="not prepared"):
-        w.run.co.dossier_maker._validator_step(w.case)
+        w.run.co.dossier_maker.fb._validator_step(w.case)
 
 
 # ---------- not_run (C5, 4.Q12) ----------
@@ -205,13 +205,13 @@ def test_Q12_not_run_hands_in_the_investigators_dossier_again(w):
     w.next_day()
     d = w.dossier()
     life = w.led.life(w.case)
-    again = w.run.co.dossier_maker(life, "not_run")
+    again = w.run.co.dossier_maker.fb(life, "not_run")
     assert again == d | {"version": d["version"] + 1, "challenge_status": "not_run"}
 
 
 def test_Q12_not_run_needs_a_dossier(w):
     with pytest.raises(RuntimeError, match="investigator"):
-        w.run.co.dossier_maker(w.led.life(w.case), "not_run")
+        w.run.co.dossier_maker.fb(w.led.life(w.case), "not_run")
 
 
 # ---------- 1.W11: what the system may propose ----------
@@ -231,32 +231,32 @@ def test_W11_the_system_proposes_only_c1_top_with_no_statement(w, bad):
 
 def test_4_5_3_matching_takes_the_same_kind_only(w):
     w.propose(hypothesis_kind="typology", typology_id="ponzi")
-    maker = w.run.co.dossier_maker
+    maker = w.run.co.dossier_maker.fb
     assert maker._matching(w.case, {"hypothesis_kind": "typology", "id": "ponzi"}) == "hyp:agent"
     assert maker._matching(w.case, {"hypothesis_kind": "no_match", "id": "no_match"}) is None
 
 
 def test_4_5_3_matching_takes_the_same_typology_only(w):
     w.propose(hypothesis_kind="typology", typology_id="ponzi")
-    assert w.run.co.dossier_maker._matching(w.case, {"hypothesis_kind": "typology", "id": "hui"}) is None
+    assert w.run.co.dossier_maker.fb._matching(w.case, {"hypothesis_kind": "typology", "id": "hui"}) is None
 
 
 def test_4_5_3_matching_takes_the_latest_hypothesis(w):
     w.propose(hypothesis_kind="typology", typology_id="ponzi")
     w.propose(hypothesis_id="hyp:agent2", hypothesis_kind="typology", typology_id="ponzi")
-    assert w.run.co.dossier_maker._matching(w.case, {"hypothesis_kind": "typology", "id": "ponzi"}) == "hyp:agent2"
+    assert w.run.co.dossier_maker.fb._matching(w.case, {"hypothesis_kind": "typology", "id": "ponzi"}) == "hyp:agent2"
 
 
 def test_4_5_3_in_challenging_the_core_proposes_nothing(w):
     life = w.led.life(w.case).clone()
     life.status = "challenging"
-    w.run.co.dossier_maker.prepare(life)
+    w.run.co.dossier_maker.fb.prepare(life)
     assert w.events("HypothesisProposed") == [] and len(w.events("AgentStepRecorded")) == 1
 
 
 def test_4_5_3_from_challenging_the_dossier_keeps_the_investigators_hypothesis(w, monkeypatch):
     w.next_day()
-    maker = w.run.co.dossier_maker
+    maker = w.run.co.dossier_maker.fb
     monkeypatch.setattr(maker, "_last_dossier", lambda case_id: {"version": 1, "top_hypothesis": "hyp:inv"})
     monkeypatch.setattr(maker, "_matching", lambda case_id, top: None)
     life = w.led.life(w.case).clone()
@@ -268,7 +268,7 @@ def test_4_5_3_from_challenging_the_dossier_keeps_the_investigators_hypothesis(w
 
 
 def test_3_C8_the_dossier_cites_the_latest_validator_report(w):
-    maker = w.run.co.dossier_maker
+    maker = w.run.co.dossier_maker.fb
     maker.prepare(w.led.life(w.case))
     maker.prepare(w.led.life(w.case))
     steps = [e["payload"]["step_id"] for e in w.events("AgentStepRecorded")]
@@ -276,13 +276,13 @@ def test_3_C8_the_dossier_cites_the_latest_validator_report(w):
 
 
 def test_Q12_not_run_sets_the_challenge_status(w, monkeypatch):
-    maker = w.run.co.dossier_maker
+    maker = w.run.co.dossier_maker.fb
     monkeypatch.setattr(maker, "_last_dossier", lambda case_id: {"version": 2, "challenge_status": "run"})
     assert maker(w.led.life(w.case), "not_run") == {"version": 3, "challenge_status": "not_run"}
 
 
 def test_9_1_3_supports_are_ordered_by_w_not_by_place(w):
-    maker = w.run.co.dossier_maker
+    maker = w.run.co.dossier_maker.fb
     off = w.led.head()["ledger_offset"]
     sit = fb.situation(maker.tb, w.case, off, maker.g)
     board = {f"ponzi:I{i}": "met" if i in (4, 5, 6, 7) else "failed" for i in range(1, 9)}   # I6: w 0.3, rest 0.4
@@ -294,7 +294,7 @@ def test_3_4_2_a_leaf_with_no_coverage_saw_everything(w, monkeypatch):
     board = types.SimpleNamespace(rows=[{"indicator_id": "ponzi:I1", "coverage": None},
                                         {"indicator_id": "ponzi:I2", "coverage": "1/2"}])
     monkeypatch.setattr(fb, "boards", lambda tb, case_id, offset: [board])
-    rows = w.run.co.dossier_maker._rows(w.case, 0)
+    rows = w.run.co.dossier_maker.fb._rows(w.case, 0)
     assert [r["coverage"] for r in rows] == ["1", "1/2"]
 
 

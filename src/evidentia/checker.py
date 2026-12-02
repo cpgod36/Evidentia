@@ -184,7 +184,7 @@ class Checker:
         params = {"kind": kind, "claims": claims, "typology_id": typology_id, "look_alike_id": look_alike_id, "explains": explains}
         step = self._record(agent_id, agent_version, case_id, "propose_hypothesis", params, {"verdicts": out}, phase)
         if not claims or any(v.state != TRUE for v in verdicts):
-            return {"written": False, "verdicts": out, "charged": agent_id not in SYSTEM_AGENTS}
+            return {"written": False, "verdicts": out, "charged": agent_id not in SYSTEM_AGENTS, "step_id": step["step_id"]}
         hid = "hyp:" + content_hash([case_id, step["step_id"]])[:24]
         now = fmt_time(self.tools.led.clock.now_us())
         p = {"hypothesis_id": hid, "case_id": case_id, "statement_template": statement_template, "hypothesis_kind": kind}
@@ -202,7 +202,8 @@ class Checker:
             self.tools.led.append(subs, self._who(agent_id), {case_id: self._last(case_id)})
         except WriteRejected as e:
             raise ToolError("infra", e.code) from e
-        return {"written": True, "hypothesis_id": hid, "verdicts": out, "charged": agent_id not in SYSTEM_AGENTS}
+        return {"written": True, "hypothesis_id": hid, "verdicts": out, "charged": agent_id not in SYSTEM_AGENTS,
+                "step_id": step["step_id"]}
 
     def request_scope_change(self, *, agent_id: str, agent_version: str, case_id: str, added: list[dict], reason: str,
                              phase: str = "investigating") -> dict:
