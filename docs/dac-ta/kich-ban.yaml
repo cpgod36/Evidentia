@@ -6,6 +6,10 @@
 
 version: 1
 
+profiles:   # cỡ thế giới (10.S9). Bảng background là cỡ full; demo co theo population, làm tròn xuống, tối thiểu 1
+  full: {population: 10000, background_weeks: 8, scenario_weeks: 24}
+  demo: {population: 1000, background_weeks: 8, scenario_weeks: 12}
+
 every_scenario:   # sự kiện mọi kịch bản có cảnh báo đều sinh
   - [PartyRegistered, KYCVerified, AccountOpened, OnboardingPointRegistered, DeviceBound, SessionStarted]
   - [TransferInitiated, TransferCompleted, PostingRecorded, InboundTransferReceived]
