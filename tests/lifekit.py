@@ -104,7 +104,8 @@ class Life:
     def dossier_payload(self, version, challenge_status="run", produced_by="agent", fallback_reason=None, drafts=()):
         p = {"dossier_id": f"dos:{self.case}", "case_id": self.case, "version": version, "top_hypothesis": self.hyps()[-1],
              "validator_report": self.last_step(), "draft_action_ids": list(drafts), "challenge_status": challenge_status,
-             "produced_by": produced_by, "fallback_reason": fallback_reason}
+             "produced_by": produced_by, "fallback_reason": fallback_reason,
+             "flags": []}                                  # a plain dossier; the catalogue's first flag drops claims
         if self.verdicts:                                   # (c1, agent) kinds of the top hypothesis
             for name, kind in zip(("c1_verdict", "agent_verdict"), self.verdicts, strict=True):
                 p[name] = {"top": {"hypothesis_kind": kind, "id": f"h:{kind}"}, "ranking": [f"h:{kind}"]}

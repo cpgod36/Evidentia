@@ -286,14 +286,15 @@ def test_H2_the_order_reaches_the_screen():
 # ---------- 12.H3, 12.T5: the second person reads on their own ----------
 
 def second_person(t: Trial, c: Case) -> str:
-    """u:1 signs a clearing that needs two people, then a second person is put on the case."""
+    """A clearing of this dossier needs two people, so the coordinator drew a second one before anyone signed;
+    u:1 signs first."""
     cl = client(t)
     b = body(cl, reviewed={"outcome": "rejected", "reason_codes": ["r:own-reason-1"], "questions": ["câu hỏi riêng"]},
              disposition={"outcome": "not_suspicious", "rationale": "lý do riêng của người một"})
     assert cl.post("/api/cases/case:1/review", json=b).status_code == 200
-    c.life.add_people("u:2")                                             # as the draw of a second person would
-    t.people["reviewer_2"] = "u:2"
-    return "u:2"
+    (second,) = c.b.led.life("case:1").assignees - {"u:1"}
+    t.people["reviewer_2"] = second
+    return second
 
 
 def test_T5_the_second_person_does_not_see_the_first_ones_review():
@@ -379,7 +380,7 @@ def test_dashboard_labels_follow_the_agent_verdict(kind, label):
 
 
 def test_dashboard_lists_the_cases_of_the_person_with_numbers_and_refs():
-    t, c = trial()
+    t, c = trial(Case(challenge_status="run"))                          # one person may clear it: one on the case
     cl = client(t)
     got = cl.get("/api/dashboard").json()
     assert got["pending"]["value"] == 1

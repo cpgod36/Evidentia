@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 
 from . import actions as act
+from . import approvals
 from .canon import fmt_time, parse_time
 from .ledger import Identity, Ledger, Submission
 from .lifecycle import DAY_US, MACHINE, CaseLife, business_days_after
@@ -473,6 +474,8 @@ class Coordinator:
             return step
         if self._short_of_signers(life):
             return self._redraw(life, keep=life.assignees)                 # 9.A8, 4.Q14: signers come from the case
+        if self._short_for_clearing(life):
+            return self._redraw(life, keep=life.assignees)                 # 7 section 6, from the dossier alone
         if not life.counters["disposed"]:
             d = life.disposition()
             if d is not None:
@@ -567,6 +570,15 @@ class Coordinator:
             if not any(h["step"] == "U6" and h["at"] >= due for h in life.history):
                 return self._redraw(life, keep=life.assignees)
         return None
+
+    def _short_for_clearing(self, life: CaseLife) -> bool:
+        """Part 7 section 6: clearing this dossier (`not_suspicious`, `monitor`) needs two people, and only one is on
+        the case. Read from the latest dossier alone, never from what anyone signed, so a second person coming says
+        nothing about the first one's conclusion (9 section 3.3)."""
+        if life.counters["disposed"] or len(life.assignees) >= 2:
+            return False
+        dossier, ambiguous = approvals.case_state(self.led, life.case_id)
+        return dossier is not None and approvals.risky_clear(dossier, ambiguous)
 
     def _short_of_signers(self, life: CaseLife) -> bool:
         """A pending action that the people on the case can no longer decide: too few of them left who may sign it
