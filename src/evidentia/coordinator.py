@@ -13,9 +13,10 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from fractions import Fraction
 
-from .canon import content_hash, fmt_time, hmac_hex, parse_time
+from .canon import fmt_time, parse_time
 from .ledger import Identity, Ledger, Submission
 from .lifecycle import DAY_US, MACHINE, CaseLife, business_days_after
+from .people import CLEAR, DrawPolicy, Staff, conflict, left_out, order, pick, pool_of
 
 COORD = Identity("coordinator", "coordinator", "core")
 SYSTEM = Identity("system", "core", "core")
@@ -79,8 +80,14 @@ def counting_return(p: dict) -> bool:
 
 class Coordinator:
     def __init__(self, ledger: Ledger, *, pool: list[str] = (), policy: LifePolicy = LifePolicy(), seed_key: bytes = b"draw",
-                 dossier_maker: Callable[[CaseLife, str], dict] | None = None):
-        self.led, self.policy, self.pool, self.seed_key = ledger, policy, list(pool), seed_key
+                 dossier_maker: Callable[[CaseLife, str], dict] | None = None, staff: list[Staff] | None = None,
+                 draws: DrawPolicy | None = None, shared_id_max: int = 5):
+        """`seed_key` is the period's seed, held by the audit role (5.1). `staff` are the people who may be drawn;
+        a plain `pool` of ids is people who declared no account here."""
+        self.led, self.policy, self.seed_key = ledger, policy, seed_key
+        self.staff = list(staff) if staff is not None else [Staff(u) for u in pool]
+        self.pool = sorted(s.id for s in self.staff)
+        self.draws, self.shared_id_max = draws or DrawPolicy(), shared_id_max
         self.dossier_maker = dossier_maker
         self.alarms: list[dict] = []
         self.leases: dict[tuple[str, str], tuple[str, int]] = {}
@@ -273,29 +280,54 @@ class Coordinator:
 
     # ---------- people (section 2.2; draws are part 7) ----------
 
-    def eligible(self, life: CaseLife, exclude: set[str] = frozenset()) -> tuple[list[str], list[str]]:
-        linked = {e["payload"]["checked_refs"][0] for e in self.led.case_events(life.case_id)
-                  if e["type"] == "ConflictCheckPerformed" and e["payload"]["result"] != "clear"}
-        out = sorted((linked | set(exclude)) & set(self.pool))
-        return [u for u in sorted(self.pool) if u not in out], out
+    def eligible(self, life: CaseLife, exclude: set[str] = frozenset(), role: str = "reviewer"
+                 ) -> tuple[list[str], list[str]]:
+        """5.1 and 5.2: the pool for the role, and who of it is left out of this case."""
+        off = self.led.head()["ledger_offset"]
+        pool = pool_of(self.led, self.staff, role, off, self.draws)
+        out = left_out(self.led, life.case_id, off, self.now(), self.draws.exclusion_days) | set(exclude)
+        return [u for u in pool if u not in out], sorted(out & set(pool))
 
-    def draw(self, life: CaseLife, n: int, exclude: set[str] = frozenset()) -> tuple[list[str], dict] | None:
-        """n people by a committed seed, or None when fewer than 2 are eligible (the case waits and an alarm goes off)."""
-        pool, out = self.eligible(life, exclude | life.assignees)
-        if len(pool) + len(life.assignees & set(pool)) < 2 or len(pool) < n:
-            self.alarms.append({"kind": "reviewer_pool_too_small", "case_id": life.case_id, "eligible": len(pool)})
+    def _conflict(self, life: CaseLife, person: str) -> tuple[str, list[str]]:
+        """5.3, run when a person comes up in the order. A failing tool is `unknown`."""
+        from .network import Cluster, recorded_clusters
+        from .world import World
+        try:
+            off = self.led.head()["ledger_offset"]
+            cl = recorded_clusters(self.led, off).get(life.cluster) or Cluster(life.cluster, 0, ())
+            staff = next(s for s in self.staff if s.id == person)
+            return conflict(World(self.led, off), staff, cl, self.now(), self.shared_id_max, self.draws.link_days)
+        except Exception:                                                  # noqa: BLE001 - any failure is unknown
+            return "unknown", []
+
+    def draw(self, life: CaseLife, n: int, exclude: set[str] = frozenset(), purpose: str = "review"
+             ) -> tuple[list[str], dict, list[Submission]] | None:
+        """n people in the fixed order of (seed, purpose, case), skipping whoever is left out or not clear on the
+        conflict check. None when fewer than pool_min are eligible: the case waits and an alarm goes off (7.T31)."""
+        eligible, out = self.eligible(life, exclude | life.assignees)
+        everyone = sorted(set(eligible) | set(out))
+        left = set(out)
+        checks: list[Submission] = []
+        chosen: list[str] = []
+        kind = "approve" if purpose == "approve" else "assign"
+        for u in order(self.seed_key, purpose, life.case_id, eligible):
+            if len(chosen) >= max(n, self.draws.pool_min):                    # enough people are eligible
+                break
+            result, links = self._conflict(life, u)
+            checks.append(Submission("ConflictCheckPerformed", {
+                "check_id": f"chk:{life.case_id}:{len(life.history)}:{purpose}:{u}", "purpose": kind,
+                "case_id": life.case_id, "checked_refs": [u], "result": result, "link_refs": links},
+                fmt_time(self.now()), "observed"))
+            (left.add if result != CLEAR else chosen.append)(u)
+        got = pick(self.seed_key, purpose, life.case_id, everyone, left, n, self.draws.pool_min)
+        if got is None:
+            self.alarms.append({"kind": "reviewer_pool_too_small", "case_id": life.case_id,
+                                "eligible": len(set(everyone) - left)})
             return None
-        salt = f"{life.case_id}|{len(life.history)}".encode()
-        order = sorted(pool, key=lambda u: hmac_hex(self.seed_key, salt + b"|" + u.encode()))
-        chosen = order[:n]
-        proof = {"pool_hash": content_hash(pool), "seed_commitment": hmac_hex(self.seed_key, salt),
-                 "index": pool.index(chosen[0]), "excluded": out}
-        return chosen, proof
+        return got[0], got[1], checks
 
-    def _checks(self, life: CaseLife, people: list[str], purpose: str) -> list[Submission]:
-        return [Submission("ConflictCheckPerformed", {
-            "check_id": f"chk:{life.case_id}:{len(life.history)}:{u}", "purpose": purpose, "case_id": life.case_id,
-            "checked_refs": [u], "result": "clear", "link_refs": []}, fmt_time(self.now()), "observed") for u in people]
+    def _redraws(self, life: CaseLife) -> int:
+        return sum(1 for h in life.history if h["step"] == "U6")
 
     # ---------- the loop ----------
 
@@ -382,9 +414,8 @@ class Coordinator:
         drawn = self.draw(life, 1)
         if drawn is None:
             return None
-        people, proof = drawn
-        self._write(life.case_id, [*self._checks(life, people, "assign"),
-                                   self._status(life, step_id, assignees=people, draw_proof=proof)])
+        people, proof, checks = drawn
+        self._write(life.case_id, [*checks, self._status(life, step_id, assignees=people, draw_proof=proof)])
         return step_id
 
     def _in_submitted(self, life: CaseLife) -> str | None:
@@ -439,12 +470,16 @@ class Coordinator:
         return self._close(life)
 
     def _redraw(self, life: CaseLife, keep: set[str], replace: bool = False) -> str | None:
+        if replace and self._redraws(life) >= self.draws.redraw_max:            # 5.1: the audit looks at it
+            alarm = {"kind": "redraw_max", "case_id": life.case_id, "redraws": self._redraws(life) + 1}
+            if alarm not in self.alarms:
+                self.alarms.append(alarm)
         drawn = self.draw(life, len(life.assignees) if replace else 1)
         if drawn is None:
             return None
-        people, proof = drawn
-        self._write(life.case_id, [*self._checks(life, people, "assign"),
-                                   self._status(life, "U6", assignees=sorted(set(keep) | set(people)), draw_proof=proof)])
+        people, proof, checks = drawn
+        self._write(life.case_id, [*checks, self._status(life, "U6", assignees=sorted(set(keep) | set(people)),
+                                                          draw_proof=proof)])
         return "U6"
 
     def _close(self, life: CaseLife) -> str | None:
@@ -511,12 +546,10 @@ class Coordinator:
             return self._close_sealed(life) if kind != "deferred" else None   # deferred waits for the next period
         if kind == "deferred" and harm < self.policy.harm_high:
             return None
-        pool, _ = self.eligible(life)
-        if len(pool) < 2:
-            self.alarms.append({"kind": "reviewer_pool_too_small", "case_id": case_id, "eligible": len(pool)})
+        drawn = self.draw(life, 2, purpose="approve")
+        if drawn is None:
             return None
-        people = sorted(pool, key=lambda u: hmac_hex(self.seed_key, f"{case_id}|approve|{u}".encode()))[:2]
-        self._write(case_id, self._checks(life, people, "approve"))
+        self._write(case_id, drawn[2])
         return None
 
     def _close_sealed(self, life: CaseLife) -> str:
