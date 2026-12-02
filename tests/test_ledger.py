@@ -12,7 +12,7 @@ from evidentia.canon import fmt_time, parse_time
 from evidentia.catalog import load_catalog
 from evidentia.ledger import Identity, Ledger, SimClock, Submission, WriteRejected
 
-from .support import BIG, T0, minimal_submission, new_ledger, registry_for
+from .support import BIG, T0, access, minimal_submission, new_ledger, registry_for
 
 CAT = load_catalog()
 SYS = Identity("system", "core", "sys-system")
@@ -67,15 +67,16 @@ def test_T10_resending_a_whole_batch_with_in_batch_references():
 def test_two_reviewers_of_one_dossier_version_do_not_collide():
     led = new_ledger(CAT)
     sub, _ = minimal_submission(led, CAT.events["DossierReviewed"])
-    a = led.append([sub], Identity("human", "u:a", "ui"), BIG)
-    b = led.append([sub], Identity("human", "u:b", "ui"), BIG)
+    access(led, "case:1", "human:2")
+    a = led.append([sub], Identity("human", "human:1", "ui"), BIG)
+    b = led.append([sub], Identity("human", "human:2", "ui"), BIG)
     assert a[0]["id"] != b[0]["id"] and "duplicate" not in b[0]
 
 
 def test_same_fact_from_another_person_is_not_a_resend():
     led = new_ledger(CAT)
     sub, _ = minimal_submission(led, CAT.events["ActionApproved"])
-    led.append([sub], Identity("human", "u:a", "ui"), BIG)
+    led.append([sub], Identity("human", "human:1", "ui"), BIG)
     with pytest.raises(WriteRejected) as e:
         led.append([sub], Identity("human", "u:b", "ui"), BIG)
     assert e.value.code == "conflict"

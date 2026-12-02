@@ -11,7 +11,9 @@ T0 = "2026-01-05T08:00:00.000000Z"
 
 
 def registry_for(cat: Catalog) -> dict[str, set[str]]:
-    return {name: {"r1"} for name in cat.registry_lists}
+    reg = {name: {"r1"} for name in cat.registry_lists}
+    reg["action_kind"] |= {"suspicious_activity_report"}
+    return reg
 
 
 def minimal_value(t: T):
@@ -201,12 +203,50 @@ def ready_case(led: Ledger, spec: EventSpec, p: dict, who: Identity) -> None:
         if target is not None:
             walk(led, case_id, target)
     life = led.life(case_id)
+    if name in ON_DOSSIER - {"RecordAccessed", "ActionRequested"} and who.kind == "human":
+        access(led, case_id, who.id)
+    if name in ACTION_GROUP:
+        ready_action(led, case_id, name, p, who)
     if name == "DispositionRecorded":
         p["decided_by"] = who.id
-        rv = {"dossier_id": life.dossier[0], "version": life.dossier[1], "outcome": "approved", "reason_codes": [],
+        rv = {"dossier_id": life.dossier[0], "version": life.dossier[1], "outcome": "approved", "reason_codes": ["c1"],
               "review_seconds": 1}
         led.append([Submission("DossierReviewed", rv, T0, "attested")], who, BIG)
     if name == "DossierReviewed":
         p["dossier_id"], p["version"] = life.dossier
     if name == "CaseBudgetGranted":
         p["round"] = life.counters["more"] + 1
+
+
+def access(led: Ledger, case_id: str, reader: str) -> None:
+    """RecordAccessed of a person on the latest dossier, for reading and for signing (9.D1, 9.A8)."""
+    life = led.life(case_id)
+    ev = next(e for e in reversed(led.case_events(case_id)) if e["type"] == "DossierSubmitted"
+              and (e["payload"]["dossier_id"], e["payload"]["version"]) == life.dossier)
+    for purpose in ("review", "approve_action"):
+        p = {"case_id": case_id, "reader": reader, "refs": [ev["id"]], "purpose": purpose}
+        led.append([Submission("RecordAccessed", p, T0, "observed")], Identity("system", "core", "sys-system"), BIG)
+
+
+def ready_action(led: Ledger, case_id: str, name: str, p: dict, who: Identity) -> None:
+    """The action an action event names, in the state that event needs (part 9 section 2.3)."""
+    life = led.life(case_id)
+    aid = p["action_id"]
+    core = Identity("system", "core", "sys-system")
+    if name == "ReportFiled" and aid in life.actions and life.actions[aid].kind != "suspicious_activity_report":
+        aid = p["action_id"] = aid + ":report"           # the action the refs made is not a report
+    if aid not in life.actions:
+        kind = "suspicious_activity_report" if name == "ReportFiled" else "r1"
+        rq = {"action_id": aid, "case_id": case_id, "dossier_id": life.dossier[0], "action_kind": kind,
+              "target_ref": "id:1", "justification": [], "approvals_required": "1", "produced_by": "rule_fallback"}
+        led.append([Submission("ActionRequested", rq, T0, "observed")], core, BIG)
+    for field in ("approved_by", "rejected_by", "revoked_by"):
+        if field in p:
+            p[field] = who.id
+    if name in ("ActionRevoked", "ReportFiled") and not led.life(case_id).actions[aid].approvals:
+        other = Identity("human", "human:2", "sys-human")
+        access(led, case_id, other.id)
+        led.append([Submission("ActionApproved", {"action_id": aid, "approved_by": other.id}, T0, "attested")], other, BIG)
+    if name == "ActionRevoked" and led.life(case_id).actions[aid].executed is None:
+        ex = {"action_id": aid, "executed_at": T0, "result": "done", "release_ref": "id:1"}
+        led.append([Submission("ActionExecuted", ex, T0, "observed")], core, BIG)

@@ -92,12 +92,20 @@ class World:
             self.assign(c, ["u:close"])
             life = self.led.life(f"case:{c}")
         who = Identity("human", min(life.assignees), "ui")
+        self.access(c, who.id)
         self.put("DossierReviewed", {"dossier_id": f"dos:{c}", "version": 0}, who, "attested")
         self.put("DispositionRecorded", {"disposition_id": f"disp:{c}", "case_id": f"case:{c}", "decided_by": who.id,
                                          "approvals_required": "1"}, who, "attested")
         self.move(c, "U4")
         self.put("CaseClosed", {"case_id": f"case:{c}", "key_ref": f"key:case:{c}", "close_reason": "disposition",
                                 "disposition_id": f"disp:{c}", "retention_until": self.now(keep)}, COORD)
+
+    def access(self, c, u, purposes=("review", "approve_action")):
+        """What the ledger writes when a person opens the latest dossier of a case (9.D1, 9.A8)."""
+        dos = [e for e in self.led.case_events(f"case:{c}") if e["type"] == "DossierSubmitted"][-1]
+        for purpose in purposes:
+            self.put("RecordAccessed", {"case_id": f"case:{c}", "reader": u, "refs": [dos["id"]], "purpose": purpose},
+                     Identity("system", "core", "core"))
 
     def pass_days(self, n):
         self.clock.advance(seconds=n * DAY)
@@ -259,7 +267,8 @@ def test_events_without_case_id_fall_into_the_case_of_their_entity():
                                "validator_report": "step:1"}, SYS if "system" in CAT.events["DossierSubmitted"].by else AGENT)
     w.move("A", "C1")
     w.move("A", "S1", assignees=["u:1"], draw_proof=DRAW)
-    w.put("DossierReviewed", {"dossier_id": "dos:1", "version": 1}, Identity("human", "u:1", "ui"))
+    w.access("A", "u:1")
+    w.put("DossierReviewed", {"dossier_id": "dos:1", "version": 0}, Identity("human", "u:1", "ui"))
     assert comps(w.led.scan()[-1]) == {"case:case:A"}
 
 
@@ -287,7 +296,8 @@ def test_T13_dossier_and_its_drafts_point_at_each_other_in_one_batch():
     w.put("HypothesisProposed", {"hypothesis_id": "hyp:1", "case_id": "case:A"}, AGENT)
     w.step("A", 1)
     drafts = [Submission("ActionRequested", minimal_payload(CAT.events["ActionRequested"]) | {
-        "action_id": f"act:{i}", "case_id": "case:A", "dossier_id": "dos:1"}, w.now(), "observed") for i in (1, 2)]
+        "action_id": f"act:{i}", "case_id": "case:A", "dossier_id": "dos:1", "target_ref": f"acc:{i}"}, w.now(), "observed")
+              for i in (1, 2)]
     w.move("A", "I1")
     w.put("DossierSubmitted", {"dossier_id": "dos:1", "case_id": "case:A", "draft_action_ids": ["act:1", "act:2"],
                                "top_hypothesis": "hyp:1", "validator_report": "step:1"}, AGENT, batch_with=drafts)
@@ -548,6 +558,9 @@ def test_T12_unassigned_people_get_headers_only(data):
 
 def submit_action(w, need="2"):
     w.case("A", w.alert(1), people=["u:1"])           # under review, with dossier dos:A
+    w.redraw("A", ["u:1", "u:2"])                      # two signers, each with the dossier open (9.A8)
+    w.access("A", "u:1")
+    w.access("A", "u:2")
     w.put("ActionRequested", {"action_id": "act:1", "case_id": "case:A", "dossier_id": "dos:A", "approvals_required": need}, SYS)
 
 
@@ -561,9 +574,10 @@ def test_W9_action_needs_approvals_from_different_people():
     approve(1)
     with pytest.raises(WriteRejected) as e:
         w.put("ActionExecuted", {"action_id": "act:1"}, SYS)
-    assert e.value.code == "W9"
+    assert e.value.code == "W12"                      # the action is not approved yet (9.A7), before the release (W9)
     # the same person under another name in the payload does not count twice
-    w.put("ActionApproved", {"action_id": "act:1", "approved_by": "u:x"}, Identity("human", "u:1", "ui"))
+    with pytest.raises(WriteRejected):
+        w.put("ActionApproved", {"action_id": "act:1", "approved_by": "u:x"}, Identity("human", "u:1", "ui"))
     with pytest.raises(WriteRejected):
         w.put("ActionExecuted", {"action_id": "act:1"}, SYS)
     approve(2)
