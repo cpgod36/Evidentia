@@ -1,0 +1,96 @@
+# The reference types of this pack (part 6 section 7). Each is a recipe of the core's money parts
+# (src/evidentia/refset.py); a range [low, high] is drawn once per cluster from its seed.
+# Amounts are in units of 1,000 dong. Online rings, pump-and-dump and the adversarial world are not here (6.Q10).
+
+types:
+  # ---------- suspect side ----------
+  P1:   # weekly interest
+    side: suspect
+    parts:
+      - investors: {joins: [2, 5], grow: [0, 1], deposit: [5000, 20000], rate: [8, 15], lag: 1}
+      - skim: {share: [10, 30], from: [2, 5]}
+  P2:   # principal and interest after a lock
+    side: suspect
+    parts:
+      - investors: {joins: [2, 5], grow: [0, 1], deposit: [10000, 30000], rate: [8, 12], lock: [3, 6]}
+      - skim: {share: [10, 30], from: [2, 5]}
+  P3:   # paying in again
+    side: suspect
+    parts:
+      - investors: {joins: [2, 4], deposit: [5000, 20000], rate: [8, 12], lag: 1, top_up_every: [2, 4],
+                    top_up: [30, 80]}
+      - skim: {share: [10, 30], from: [2, 5]}
+  P4:   # dressed as a rotating ring: a premium over the pot, new rings to pay it
+    side: suspect
+    parts:
+      - ring: {legs: [10, 15], level: [1000, 3000], premium: [3, 15], every: [1, 3], rings: 20}
+      - skim: {share: [5, 15], from: [3, 6]}
+  P5:   # interest through a sham supplier
+    side: suspect
+    parts:
+      - investors: {joins: [2, 5], deposit: [5000, 20000], rate: [8, 15], lag: 1, via: 1}
+      - skim: {share: [10, 30], from: [2, 5]}
+  P6:   # slow growth
+    side: suspect
+    parts:
+      - investors: {joins: [1, 2], deposit: [5000, 20000], rate: [3, 6], lag: [2, 3]}
+      - skim: {share: [5, 15], from: [4, 8]}
+  P7:   # the operator has not taken anything yet
+    side: suspect
+    parts:
+      - investors: {joins: [2, 5], grow: [0, 1], deposit: [5000, 20000], rate: [8, 15], lag: 1}
+  P8:   # beside a real shop
+    side: suspect
+    parts:
+      - investors: {joins: [2, 4], deposit: [5000, 20000], rate: [8, 12], lag: 1}
+      - shop: {buyers: [5, 15], spend: [200, 500], supplier: [40, 60]}
+      - skim: {share: [10, 30], from: [2, 5]}
+  P9:   # beside a real ring
+    side: suspect
+    parts:
+      - investors: {joins: [2, 4], deposit: [5000, 20000], rate: [8, 12], lag: 1}
+      - ring: {legs: [8, 12], level: [1000, 2000], fee: [2, 4]}
+      - skim: {share: [10, 30], from: [2, 5]}
+
+  # ---------- legitimate side ----------
+  L1:   # plain ring
+    side: legit
+    parts:
+      - ring: {legs: [8, 15], level: [1000, 5000], fee: [0, 3]}
+  L2:   # bidding ring
+    side: legit
+    parts:
+      - ring: {kind: bid, legs: [8, 15], level: [1000, 5000], discount: [10, 20], fee: [0, 3]}
+  L3:   # the operator holds the first leg as a guarantee
+    side: legit
+    parts:
+      - ring: {legs: [8, 15], level: [1000, 5000], op_first: 1, fee: [2, 4]}
+  L4:   # a leg stops after it won
+    side: legit
+    parts:
+      - ring: {legs: [8, 15], level: [1000, 5000], stops: [3, 8], fee: [0, 3]}
+  L5:   # several rings
+    side: legit
+    parts:
+      - ring: {legs: [8, 12], level: [1000, 5000], every: [2, 4], rings: [2, 4], fee: [0, 3]}
+  L6:   # a startup paying dividends from a real margin
+    side: legit
+    parts:
+      - investors: {joins: [3, 6], until: 1, deposit: [20000, 50000], rate: [1, 3], lag: [2, 4]}
+      - shop: {buyers: [10, 30], spend: [300, 800], supplier: [40, 60], verified: 1}
+  L7:   # a group fund
+    side: legit
+    parts:
+      - fund: {members: [8, 20], monthly: [500, 2000], vendors: [50, 80], payout_every: [4, 8]}
+  L8:   # a charity
+    side: legit
+    parts:
+      - charity: {donors: [10, 40], gift: [100, 500], beneficiaries: [3, 10], share: [70, 95]}
+  L9:   # a small shop
+    side: legit
+    parts:
+      - shop: {buyers: [10, 30], spend: [50, 300], supplier: [50, 70], verified: 1}
+  L10:  # members in several rings
+    side: legit
+    parts:
+      - ring: {legs: [8, 12], level: [1000, 3000], every: [1, 2], rings: [3, 5], shared: 1, fee: [0, 3]}
