@@ -170,6 +170,25 @@ class Toolbox:
             return {"step_id": step_id, "status": "error", "error_class": err.error_class, "error": err.code, "charged": charged}
         return self._view(step_id, tool, params, rows, meta, offset, version, out_hash, s_max, charged)
 
+    def record_model_call(self, *, agent_id: str, agent_version: str, case_id: str, phase: str, prompt_hmac: str,
+                          tokens_in: int, tokens_out: int, status: str, error_class: str | None, output_hash: str,
+                          gate_seq: int | None, model: str) -> str:
+        """The pseudo-tool model_call (4.Q1): the tokens of one turn, the HMAC of its prompt under the case key, the
+        gate line it went out on (8.L4), and which provider and model answered (8.D5). Not a tool call."""
+        offset = self.led.head()["ledger_offset"]
+        params = {"model": model}
+        payload = {"step_id": self._step_id(case_id, "model_call", params, offset), "case_id": case_id, "phase": phase,
+                   "agent_id": agent_id, "agent_version": agent_version, "tool": "model_call", "tool_version": 1,
+                   "input": self.encode(params), "at_ledger_offset": offset, "projection_version": 0,
+                   "status": status, "output_hash": output_hash, "duration_ms": 0, "tokens_in": tokens_in,
+                   "tokens_out": tokens_out, "prompt_hmac": prompt_hmac}
+        if error_class is not None:
+            payload["error_class"] = error_class
+        if gate_seq is not None:
+            payload["gate_seq"] = gate_seq
+        self._record(payload, agent_id)
+        return payload["step_id"]
+
     def _offset(self, as_of: int | str | None) -> int:
         if as_of is None:
             return self.led.head()["ledger_offset"]          # 3.C2: end of the latest batch

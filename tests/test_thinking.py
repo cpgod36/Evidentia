@@ -224,7 +224,8 @@ def test_8_E6_the_thinking_never_leaves_the_gate_in_what_it_returns(w):
     sig = opaque(40)
     g, _ = gate(w, [readable("Suy nghĩ riêng."), sig])
     got = go(g, SYSTEM)
-    assert set(got) == {"decision", "text", "reply", "gate_seq", "prompt_hmac", "provider", "model"}
+    assert set(got) == {"decision", "text", "reply", "gate_seq", "prompt_hmac", "reply_hmac", "provider", "model",
+                        "tokens_in", "tokens_out"}
     assert got["reply"] == "answer 1" and "Suy nghĩ" not in repr(got) and sig.data.hex() not in repr(got)
     later = go(g, SYSTEM, Echo(0))
     assert "Suy nghĩ" not in later["text"]                       # it rides beside the prompt, never inside it
