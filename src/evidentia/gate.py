@@ -17,11 +17,13 @@ The transport is called as transport(text, provider); talking to the provider's 
 
 from __future__ import annotations
 
+import hmac
+import os
 from dataclasses import dataclass, field
 
 from cryptography.exceptions import InvalidTag
 
-from .canon import fmt_time
+from .canon import fmt_time, hmac_hex
 from .catalog import T
 from .claims import TOOL_ROWS
 from .compart import case_of
@@ -41,6 +43,22 @@ PUBLIC_CONSTANTS = {"PolicyVersionActivated": "values"}      # 8.P6: shown by na
 NEVER = frozenset({"ExternalEventPublished"})                  # 8.P7
 GATE_DENIALS = 5                                               # policy.gate_denials (8.L5)
 ECHO = "assistant_echo"
+ECHO_THINKING = "echo_thinking"
+OPAQUE_MAX = 64 * 1024                                         # policy.echo_opaque_max_bytes, per turn (8.E2)
+
+
+@dataclass(frozen=True)
+class Block:
+    """One piece of a model's thinking: readable text, or opaque (a signature, encrypted text). Bytes as received."""
+    kind: str                              # readable | opaque
+    data: bytes
+
+
+@dataclass(frozen=True)
+class Reply:
+    """What the transport hands back: the answer and the thinking that came with it (8.E1)."""
+    text: str
+    thinking: tuple[Block, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -73,7 +91,9 @@ class Session:
     case_id: str
     role: str = ""
     provider: Provider | None = None
-    replies: list[str] = field(default_factory=list)
+    replies: list[Reply] = field(default_factory=list)
+    marks: list[tuple[str, ...]] = field(default_factory=list)     # HMAC of each thinking block, as received
+    secret: bytes = field(default_factory=lambda: os.urandom(32), repr=False)   # in memory only, dies with it
     inside: bool = False
     denials: int = 0
     stopped: bool = False
@@ -164,23 +184,62 @@ class Gate:
             s.inside = True
             return self._deny(s, case_id, segments, verdict.code, verdict.scope == "all", text=text, parts=parts,
                               scanner={"block": verdict.code})
-        seq = self._write(s, case_id, segments, text, parts, "pass", "sent")
+        thinking = self.thinking(s, segments)
+        hit = self._check_thinking(s, case_id, thinking)
+        if hit:                                                       # 8.E3: never cut, never mend; drop the echo
+            s.inside = True
+            return self._deny(s, case_id, segments, hit, hit == "echo_thinking_changed", text=text, parts=parts,
+                              scanner={"block": hit}, thinking=thinking)
+        seq = self._write(s, case_id, segments, text, parts, "pass", "sent", thinking)
         if seq is None:                                              # 8.G6: no line, no send
             return self._deny(s, case_id, segments, "log_failed", alarm=True, logged=False)
         try:
-            reply = self.transport(text, s.provider)
+            got = self.transport(text, s.provider, thinking=tuple((t, b) for t, _, b in thinking))
         except Exception:                                             # noqa: BLE001 - the agent sees only infra
             return {"decision": "failed", "code": "provider_error", "error_class": "infra", "gate_seq": seq}
+        reply = got if isinstance(got, Reply) else Reply(str(got))
         s.replies.append(reply)
-        return {"decision": "sent", "text": text, "reply": reply, "gate_seq": seq,
+        s.marks.append(tuple(_mark(s, b) for b in reply.thinking))
+        return {"decision": "sent", "text": text, "reply": reply.text, "gate_seq": seq,      # 8.E6: no thinking
                 "prompt_hmac": mac(self.key_of(case_id), text), "provider": s.provider.name,
                 "model": s.provider.model}
 
+    # ---------- thinking in assistant_echo (section 2.1) ----------
+
+    def thinking(self, s: Session, segments) -> list[tuple[int, int, Block]]:
+        """The thinking blocks that go back with the echoes of this send: (turn, block number, block), turn by turn
+        in the order the turns were echoed, each turn's blocks in the order they came."""
+        return [(g.turn, j, b) for g in segments if isinstance(g, Echo) for j, b in enumerate(s.replies[g.turn].thinking)]
+
+    def _check_thinking(self, s: Session, case_id: str, thinking) -> str:
+        """8.E2: a block is the one the provider returned (HMAC kept in the session's memory); the opaque blocks of a
+        turn are within policy.echo_opaque_max_bytes; a readable block passes the scanner as echo."""
+        limit = int(self.policy()[1].get("echo_opaque_max_bytes", OPAQUE_MAX))
+        opaque: dict[int, int] = {}
+        secrets = None
+        for turn, j, b in thinking:
+            if not hmac.compare_digest(_mark(s, b), s.marks[turn][j]):
+                return "echo_thinking_changed"
+            if b.kind == "opaque":
+                opaque[turn] = opaque.get(turn, 0) + len(b.data)
+                if opaque[turn] > limit:
+                    return "echo_opaque_too_big"
+                continue
+            try:
+                text = b.data.decode()
+            except UnicodeDecodeError:
+                return "echo_thinking_unreadable"
+            secrets = self.secrets(case_id) if secrets is None else secrets
+            verdict = scan(text, [Part("echo", text, seg=0)], secrets)
+            if not verdict.ok:
+                return f"thinking_{verdict.code}"
+        return ""
+
     def _deny(self, s: Session, case_id: str, segments, code: str, alarm: bool = False, *, text=None, parts=(),
-              scanner="not_run", logged=True) -> dict:
+              scanner="not_run", logged=True, thinking=()) -> dict:
         if alarm:
             self.alarms.append(code)
-        if logged and self._write(s, case_id, segments, text, parts, scanner, {"denied": code}) is None:
+        if logged and self._write(s, case_id, segments, text, parts, scanner, {"denied": code}, thinking) is None:
             self.alarms.append("log_failed")
         s.denials += 1
         if s.denials >= int(self.policy()[1].get("gate_denials", GATE_DENIALS)) and not s.stopped:     # 8.L5
@@ -194,7 +253,7 @@ class Gate:
         head = self.led.head()["ledger_offset"]
         return policy_in_force(self.led, head, offset_time(self.led, head))
 
-    def _write(self, s: Session, case_id: str, segments, text, parts, scanner, decision) -> int | None:
+    def _write(self, s: Session, case_id: str, segments, text, parts, scanner, decision, thinking=()) -> int | None:
         """One line, written before the transport is called. The refs and every HMAC are under the case key; the
         content itself is not kept (8.L1, 8.L2). Returns the line's seq, or None when it could not be written."""
         try:
@@ -212,6 +271,10 @@ class Gate:
                             "values": [[v.kind, v.ref, v.column] if isinstance(v, Value) else None for v in seg.values]}
                 segs.append({"kind": kind, "refs_enc": enc_refs(key, seq, i, refs),
                              "content_hmac": None if texts[i] is None else mac(key, texts[i])})
+            for turn, j, b in thinking:                               # 8.E4: an HMAC and a size, no content
+                segs.append({"kind": ECHO_THINKING, "refs_enc": enc_refs(key, seq, len(segs), {"turn": turn,
+                                                                                               "block": j}),
+                             "content_hmac": hmac_hex(key, b.data), "bytes": len(b.data)})
             head = self.led.head()["ledger_offset"]
             version, _ = self.policy()
             line = {"seq": seq, "at": fmt_time(offset_time(self.led, head)), "channel": self.channel,
@@ -219,7 +282,7 @@ class Gate:
                     "template_versions": sorted({f"{g.template_id}@{APP_VERSION}" for g in segments
                                                  if isinstance(g, Segment)}),
                     "segments": segs, "content_hmac": None if text is None else mac(key, text),
-                    "bytes": 0 if text is None else len(text.encode()),
+                    "bytes": 0 if text is None else len(text.encode()) + sum(len(b.data) for _, _, b in thinking),
                     "tokens": 0 if text is None else tokens_of(text), "scanner": scanner, "decision": decision}
             return self.log.append(line)
         except Exception:                                             # noqa: BLE001 - any failure means no send
@@ -236,7 +299,7 @@ class Gate:
                 continue
             out = {"case_id": c, "matched": 0, "echo": 0, "mismatch": [], "not_built": []}
             for i, (sg, r) in enumerate(zip(line["segments"], refs, strict=True)):
-                if sg["kind"] == ECHO:
+                if sg["kind"] in (ECHO, ECHO_THINKING):
                     out["echo"] += 1
                 elif sg["content_hmac"] is None:
                     out["not_built"].append(i)
@@ -259,13 +322,17 @@ class Gate:
 
     def build(self, case_id: str, s: Session, segments) -> tuple[str, list[Part]]:
         parts: list[Part] = []
+        last = -1
         for i, seg in enumerate(segments):
             if i:
                 parts.append(Part("sep", SEP))
             if isinstance(seg, Echo):
                 if not 0 <= seg.turn < len(s.replies):
                     raise Refused("unknown_turn")
-                parts.append(Part("echo", s.replies[seg.turn], seg=i))
+                if seg.turn <= last:                                  # 8.E1: in order, each turn once
+                    raise Refused("echo_order")
+                last = seg.turn
+                parts.append(Part("echo", s.replies[seg.turn].text, seg=i))
                 continue
             t = TEMPLATES.get(seg.template_id)
             if t is None:
@@ -450,3 +517,7 @@ def _seg_texts(parts, n: int) -> list[str]:
         if p.where != "sep":
             out[p.seg] += p.text
     return out
+
+
+def _mark(s: Session, b: Block) -> str:
+    return hmac_hex(s.secret, b.kind.encode() + b"\x1f" + b.data)

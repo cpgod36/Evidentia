@@ -137,7 +137,7 @@ def test_8_T19_a_log_that_cannot_be_written_sends_nothing(w):
 def test_8_G6_the_line_is_in_the_log_before_the_transport_is_called(w):
     b, tb, _, _, keys = w
     seen = []
-    g = AutoGate(b.led, tb, keys, lambda text, _: seen.append(len(g.log.lines(AUDIT))) or "ok")
+    g = AutoGate(b.led, tb, keys, lambda text, _, **__: seen.append(len(g.log.lines(AUDIT))) or "ok")
     g.send(session="s1", case_id="case:1", segments=[SYSTEM])
     g.send(session="s1", case_id="case:1", segments=[SYSTEM])
     assert seen == [1, 2]
@@ -168,7 +168,7 @@ def test_8_L5_a_denied_send_is_logged_with_why(w):
 
 def test_8_L5_a_scanner_block_is_logged_with_its_code_and_the_hmac_of_what_was_built(w):
     _, _, g, _, _ = w
-    g.transport = lambda text, _: "call 0901112223"
+    g.transport = lambda text, _, **__: "call 0901112223"
     g.send(session="s1", case_id="case:1", segments=[SYSTEM])
     g.send(session="s1", case_id="case:1", segments=[SYSTEM, Echo(0)])
     ln = lines(g)[1]
@@ -187,7 +187,7 @@ def test_8_L5_a_send_with_no_session_is_logged_too(w):
 def test_8_G6_a_provider_that_fails_after_the_line_was_written_is_an_infra_error(w):
     _, _, g, _, _ = w
 
-    def down(text, provider):
+    def down(text, provider, **_):
         raise ConnectionError("reset")
     g.transport = down
     got = g.send(session="s1", case_id="case:1", segments=[SYSTEM])
@@ -199,7 +199,7 @@ def test_8_G6_a_provider_that_fails_after_the_line_was_written_is_an_infra_error
 
 def test_8_L2_size_is_counted_in_bytes(w):
     _, _, g, _, _ = w
-    g.transport = lambda text, _: "đã xem xong"
+    g.transport = lambda text, _, **__: "đã xem xong"
     g.send(session="s1", case_id="case:1", segments=[SYSTEM])
     g.send(session="s1", case_id="case:1", segments=[Echo(0)])
     ln = lines(g)[1]
