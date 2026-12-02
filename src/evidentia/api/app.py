@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException
 
 from . import reviewer as rv
-from .demo import Clock, DemoPolicy, WorldRefused
+from .demo import Clock, DemoPolicy, WorldRefused, catch_up
 from .reviewer import ROLES, ApiError, Trial
 
 COOKIE = "sid"
@@ -124,7 +124,10 @@ class Sessions:
             if got is None:
                 raise ApiError(401, "no_session")
             self.seen[sid] = self.now()
-            return got[0], got[1]
+            trial, role = got
+        with trial.lock:                                                  # a running world moves on (10.S7)
+            catch_up(trial, self.now(), self.policy)
+        return trial, role
 
     def replace(self, sid: str, trial: Trial) -> None:
         """A rebuilt world for the same viewer; the role stays when the new world has it."""
@@ -261,8 +264,12 @@ def _panel_routes(app: FastAPI, sessions: Sessions, rebuild: Callable[[str, str,
     def clock(body: ClockBody, sid: str | None = Cookie(default=None)):
         trial, _ = sessions.get(sid)
         with trial.lock:
-            panel(trial)
-            trial.clock = Clock(running=body.running, speed=body.speed)
+            panel(trial)                                                 # `get` already caught up at the old speed
+            c = trial.clock
+            c.since = sessions.now() if body.running and not c.running else c.since
+            c.running, c.speed = body.running, body.speed
+            if not c.running:
+                c.since, c.carry = None, 0                               # a pause forgets the part of a day
             return world_view(trial)
 
     @app.post("/api/world/incidents")

@@ -19,6 +19,7 @@ import hashlib
 import hmac
 import sqlite3
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from .. import approvals, flowmap
@@ -62,6 +63,7 @@ class Trial:
     world: WorldControl | None = None      # the generator behind a demo world (section 4.1); None: no panel
     model: str | None = None               # the model new agent sessions use (12.C4)
     clock: Clock = field(default_factory=Clock)
+    step: Callable[[int], None] | None = None   # one pass of the core at the end of a simulated day (section 4.1)
 
 
 def num(value: int, unit: str, ref: str) -> dict:
