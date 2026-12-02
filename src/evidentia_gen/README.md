@@ -169,7 +169,7 @@ tệp ở quy mô này. Bằng chứng so byte SQLite và tệp khóa là các t
 Báo cáo quy mô trên là bản chụp phiên bản 1 trong PR #13; chưa chạy lại 10.000 khách với phiên bản 3.
 
 Chưa có K1–K14, dòng tiền hụi/quỹ, bộ cài lỗi, xuất đáp án, hồi phục trạng thái nguồn sau khởi động lại
-hay điều khiển từ giao diện. Chưa công bố `build_world` hoặc `inject` dạng giả để tránh bị hiểu là đã thực hiện
+hay điều khiển từ giao diện. Mốc nền có khôi phục giới hạn được mô tả ở mục checkpoint bên dưới. Chưa công bố `build_world` hoặc `inject` dạng giả để tránh bị hiểu là đã thực hiện
 hợp đồng đầy đủ. Các lớp nền ở đây chưa thay ba lối vào của hợp đồng PR #7; các bước sau mới nối chúng.
 
 ### Lệch pha thu nhập (phiên bản 4)
@@ -457,3 +457,37 @@ vào và ra cân ở từng quỹ; cuối lượt giữ0. Số dư/thứ tự b�
 [Báo cáo demo có quỹ](../../tests/gen/results/demo-funds-1000-seed31.json) và
 [đối chiếu hoạt động quỹ](../../tests/gen/results/demo-funds-activity-seed31.json).
 Đây chưa phải phép đo RAM hoặc lượt full32tuần có quỹ; không thay bằng chứng so byte quy mô nhỏ.
+
+## Lưu mốc nền và đo RAM khi mở lại
+
+`checkpoint.save_checkpoint` chỉ hỗ trợ cuối giai đoạn nền đã commit, tại `scenario_start - 1`, cho nguồn
+full/demo mặc định có/không quỹ. Không hỗ trợ kịch bản, hụi, callback tùy chỉnh hoặc mốc ngày bất kỳ.
+Nó lưu trạng thái nguồn JSON có phiên bản (tài khoản, giao dịch, khóa thử lại, quỹ), không lưu khóa mã hóa
+hoặc mã Python. Đường dẫn phải mới. Tệp chứa trạng thái tổng hợp nội bộ; giữ ngoài kho và ngoài API người xem.
+
+`resume_background(database, checkpoint, expected_sha256=..., specification=...)` yêu cầu SHA từ manifest
+tin cậy, cặp SQLite/khóa mặc định đã có, cùng mã nguồn/danh mục/chính sách và đúng head của mốc đã lưu.
+Kiểm chuỗi hash và đối chiếu số dư/sequence với bút toán cuối trước khi trả nguồn. Lịch tương lai được dựng
+lại từ seed/chính sách, không phát lại toàn bộ tám tuần hoặc deserialize closure/pickle. Caller đóng
+`world.ops.writer.ledger.db` khi xong; không coi checksum là xác thực một manifest do người lạ cung cấp.
+
+```console
+uv run python -m tests.gen.measure_memory --output luu-tru/demo-memory
+```
+
+Bộ đo Windows dùng tiến trình mới cho mỗi pha: dựng demo đủ 20 tuần và lưu mốc 8 tuần; sau đó mở bản 8 tuần
+và tiến 84 ngày tới hết 20 tuần. Mốc được sao chép cùng cặp SQLite/khóa khi writer duy nhất đã commit.
+Pha mở lại kiểm hash cuối phải bằng pha dựng liên tục. Tệp report chỉ có complete khi cả hai pha đạt.
+Thư mục kết quả phải mới; không commit tệp SQLite/khóa/checkpoint lớn.
+
+Số RAM là peak working set và peak commit của riêng tiến trình theo
+[GetProcessMemoryInfo](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex).
+Không dùng tracemalloc/cỡ tệp để suy RAM, không coi đây là đo Linux cgroup hoặc toàn bộ máy chủ 1 GB.
+Chưa đo phần lõi phát hiện/API/giao diện. Thời gian có kiểm thử khác chạy đồng thời, không so hiệu năng có cô lập.
+
+Kết quả seed 31 ngày 02/12/2026: peak working set khi dựng 159,36 MiB, mở lại và tiến 84 ngày 175,28 MiB;
+peak commit tương ứng 147,67 và 163,97 MiB. Khôi phục 2,14 giây; advance ngày median 1,55 giây, p95 3,36 giây.
+Hai pha cùng hash ở 388.151 sự kiện. [Báo cáo RAM](../../tests/gen/results/demo-memory-seed31.json).
+Tiến trình mới nhưng cache tệp OS có thể còn ấm. Chưa đo lõi/API, Linux cgroup hoặc nhiều phiên cùng lúc,
+nên không kết luận máy chủ 1 GB đủ RAM. Checkpoint chỉ mở lại đúng artifact nền; không dùng checkpoint cũ
+cho sổ đã tiến xa hơn và không cam kết phục hồi ở bất kỳ ngày nào.
