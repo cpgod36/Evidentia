@@ -555,6 +555,16 @@ def _personal(view: View, bk: Book, pos: dict, cov) -> Value:
     return Value(_share_of_in(bk, outs), {"payouts": len(bk.out)}, cov)
 
 
+def harm(view: View) -> dict:
+    """Section 2 of part 6. E_victim: what depositors that pass the independent-payer standard lost (paid more than
+    they got back). E_other: the rest of the inflow of unlinked payers. Positions are after circulating money."""
+    pos = view.positions()
+    indep = set(view.independent_payers())
+    victim = sum(-x["net"] for u, x in pos.items() if x["depositor"] and x["net"] < 0 and u in indep)
+    inflow = sum(x["paid"] for x in pos.values() if not x["linked"])
+    return {"E_victim": victim, "E_other": max(0, inflow - victim)}
+
+
 def measure(view: View, days: int | None = None) -> dict:
     """Every predicate the pack defines (`ponzi:*`), on one cluster at the view's date. The core's own measures
     (period_balance, new_payer_series, count_distinct, net_winners) are not here."""
