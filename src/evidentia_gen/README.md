@@ -231,3 +231,35 @@ kiểm thử khác chạy đồng thời, không dùng để so hiệu năng. B�
 Chạy lại bộ thu bằng `uv run python -m tests.gen.measure_composed_world --output luu-tru/world-v5-seed31`.
 Thư mục đầu ra phải mới; có thể truyền `--seed` để kiểm tra seed tinh chỉnh khác. Bộ thu không gọi model,
 không đọc thuật toán gom cụm và không thay đồng hồ giả lập bằng giờ máy.
+
+### Đo theo tuần và đối chiếu tính tất định
+
+Bộ thu tách giai đoạn mở tài khoản/thu nhập trước nền thành `setup` (tuần 0), sau đó đếm từng loại
+sự kiện trong mỗi tuần mô phỏng nửa mở. Vì vậy tuần 1 không bị cộng thêm các sự kiện mở tài khoản.
+Mỗi dòng báo cáo có khoảng thời gian, số tăng, tổng tích lũy và hash đầu sổ. Các loại không xuất hiện
+trong tuần có số 0. Thời gian sinh và thời gian kiểm lại sổ được ghi riêng.
+
+Hai tiến trình độc lập, đủ 10.000 khách, seed 31, một tuần đều có 257.545 sự kiện và cùng hash cuối
+`1121e0a3049fd768bad3da758a6c0b14aada286ab78a7872c8d3ec46282ca828`.
+Setup có 69.190 sự kiện; tuần 1 có 188.355, gồm 75.342 bút toán, 37.671 phiên, 37.671 hoàn tất,
+31.325 khởi tạo chuyển khoản và 6.346 nhận tiền ngoài. Đây là sự kiện, không phải 188.355 giao dịch.
+[Lượt A](../../tests/gen/results/composed-repeat-10000-seed31-a.json) và
+[lượt B](../../tests/gen/results/composed-repeat-10000-seed31-b.json) giữ metadata/hash nguồn và kết quả từng mốc.
+Đây là bằng chứng giống hash ở đủ quy mô, không khẳng định mọi byte tệp SQLite/khóa ở đủ quy mô giống nhau.
+
+```console
+uv run python -m tests.gen.measure_composed_world --weeks 1 --seed 31 --output luu-tru/repeat-a
+uv run python -m tests.gen.measure_composed_world --weeks 1 --seed 31 --output luu-tru/repeat-b
+uv run python -m tests.gen.measure_composed_world --weeks 32 --seed 31 --storage sqlite --sqlite-profile wal-normal --output luu-tru/world-32w
+```
+
+`--storage sqlite` ghi trực tiếp vào `world.db` và `world.db.keys`; đóng rồi mở lại để xác nhận hash đã lưu.
+Mặc định giữ cấu hình SQLite của lõi. Profile tùy chọn `wal-normal` chỉ đổi `main.journal_mode=WAL` và
+`main.synchronous=NORMAL` trong bộ thu, không đổi mã lõi, `Ledger.append`, ranh giới giao dịch hay thời gian
+nguồn. WAL/NORMAL không có cùng bảo đảm mất điện như FULL mặc định; số đo profile này không đại diện
+cho hiệu năng của cấu hình mặc định. Báo cáo ghi cấu hình thực tế và cỡ tệp sau khi đóng/checkpoint.
+Kiểm thử nhỏ đối chiếu hash giữa bộ nhớ, tệp mặc định và WAL/NORMAL, đồng thời kiểm việc mở lại.
+
+`progress.json` được thay nguyên tử trong khi chạy; chỉ `report.json` có trạng thái `complete` là kết quả
+hoàn tất. Bộ thu từ chối ghi đè thư mục cũ và phát hiện mã nguồn/bộ thu thay đổi giữa lượt đo. Không hỗ trợ
+tiếp tục trạng thái nguồn sau khi tiến trình dừng; lượt lỗi được giữ riêng, không báo thành công.

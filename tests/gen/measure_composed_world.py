@@ -1,67 +1,119 @@
-"""Đo nguồn nền ghép đủ khách; chỉ dùng giao diện ghi/đọc sổ được phép."""
+"""Đo nguồn ghép theo tuần, trong bộ nhớ hoặc tệp SQLite; không gọi thuật toán lõi."""
 
 import argparse
 import hashlib
+import importlib.metadata
 import json
+import sqlite3
 import sys
 from collections import Counter
+from dataclasses import asdict
 from pathlib import Path
 from time import perf_counter
 
-REPO = Path(__file__).resolve().parents[2]
-
-from evidentia.canon import parse_time
+from evidentia.canon import fmt_time, parse_time
 from evidentia.ledger import Ledger
 from evidentia_gen import SimulatedClock
 from evidentia_gen.background import WEEK, BackgroundPopulation, load_background_policy
 from evidentia_gen.commerce import load_commerce_policy
 from evidentia_gen.population import load_population_composition
 
+REPO = Path(__file__).resolve().parents[2]
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--seed", type=int, default=31)
-    args = parser.parse_args()
-    if args.seed < 0:
-        parser.error("seed must be non-negative")
-    output = args.output
+
+def write_json(path, value):
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    temporary.replace(path)
+
+
+def source_hashes():
+    return {name: hashlib.sha256((REPO / name).read_bytes()).hexdigest() for name in (
+        "src/evidentia_gen/background.py", "src/evidentia_gen/background.yaml",
+        "src/evidentia_gen/commerce.py", "src/evidentia_gen/commerce.yaml",
+        "src/evidentia_gen/population.py", "src/evidentia_gen/operations.py",
+        "src/evidentia_gen/__init__.py", "src/evidentia_gen/clock.py", "src/evidentia_gen/seed.py",
+        "src/evidentia/ledger.py", "src/evidentia/catalog.py", "src/evidentia/canon.py",
+        "docs/dac-ta/danh-muc-su-kien.yaml", "docs/dac-ta/kich-ban.yaml", "uv.lock",
+    )}
+
+
+def measure(output, *, seed=31, weeks=None, storage="memory", sqlite_profile="default",
+            policy=None, composition=None, commerce=None):
+    """Bộ thu kiểm thử; không phải API dựng thế giới cho giao diện."""
+    policy = policy or load_background_policy()
+    composition = composition or load_population_composition(REPO / "docs/dac-ta/kich-ban.yaml",
+                                                             population=policy.population)
+    commerce = commerce or load_commerce_policy()
+    weeks = policy.background_weeks + 1 if weeks is None else weeks
+    if type(seed) is not int or seed < 0:
+        raise ValueError("seed must be a non-negative integer")
+    if type(weeks) is not int or not 1 <= weeks <= policy.background_weeks + policy.scenario_weeks:
+        raise ValueError("weeks must be inside the configured world horizon")
+    if storage not in ("memory", "sqlite"):
+        raise ValueError("storage must be memory or sqlite")
+    if sqlite_profile not in ("default", "wal-normal") or (storage != "sqlite" and sqlite_profile != "default"):
+        raise ValueError("sqlite_profile requires sqlite storage and must be default or wal-normal")
+    output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
-    policy = load_background_policy()
-    composition = load_population_composition(REPO / "docs/dac-ta/kich-ban.yaml", population=policy.population)
-    commerce = load_commerce_policy()
+    database = output / "world.db"
     clock = SimulatedClock(policy.setup_start)
-    ledger = Ledger(":memory:", institution_id="inst:synthetic", ledger_kind="synthetic", clock=clock, seed=str(args.seed).encode())
+    captured_hashes = source_hashes()
+    collector_hash = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    started = perf_counter()
+    ledger = Ledger(database if storage == "sqlite" else ":memory:", institution_id="inst:synthetic",
+                    ledger_kind="synthetic", clock=clock, seed=str(seed).encode())
+    # Chỉ cấu hình I/O của phép đo tổng hợp; giữ nguyên append và ranh giới giao dịch của Ledger.
+    # NORMAL/WAL không có cùng bảo đảm mất điện như mặc định FULL; luôn công bố profile trong báo cáo.
+    if sqlite_profile == "wal-normal":
+        assert ledger.db.execute("PRAGMA main.journal_mode=WAL").fetchone()[0] == "wal"
+        ledger.db.execute("PRAGMA main.synchronous=NORMAL")
+    sqlite_settings = {name: ledger.db.execute("PRAGMA " + name).fetchone()[0]
+                       for name in ("journal_mode", "synchronous", "secure_delete")}
     counts, balances, sequences, pending = Counter(), {}, {}, {}
     before, during, debit_before, debit_during = set(), set(), set(), set()
-    cursor = 0
+    cursor = written = checked = 0
+    last_progress = started
+    generation_seconds = audit_seconds = 0
     checkpoints = []
-    started = perf_counter()
     original = ledger.append
-    written = 0
-    progress_at = 50000
+
+    def sizes():
+        return {path.name: path.stat().st_size for path in output.glob("world.db*") if path.is_file()}
 
     def observe(batch, sender, expected=None):
-        nonlocal written, progress_at
+        nonlocal written, checked, last_progress
         refs = original(batch, sender, expected)
         written += len(refs)
-        if written >= progress_at:
-            print(json.dumps({"progress_events": written, "elapsed_seconds": perf_counter() - started}), flush=True)
-            progress_at += 50000
+        checked += len(refs)
+        if checked >= 1000:
+            checked = 0
+            now = perf_counter()
+            if now - last_progress >= 20:
+                progress = {"status": "generating", "events_written": written,
+                            "elapsed_seconds": now - started, "file_bytes": sizes()}
+                write_json(output / "progress.json", progress)
+                print(json.dumps(progress), flush=True)
+                last_progress = now
         return refs
 
     ledger.append = observe
     try:
-        world = BackgroundPopulation(args.seed, ledger, policy, composition=composition, commerce=commerce)
+        mark = perf_counter()
+        world = BackgroundPopulation(seed, ledger, policy, composition=composition, commerce=commerce)
+        generation_seconds += perf_counter() - mark
         customers = {resident.account for resident in world.residents}
+        baseline = parse_time(policy.baseline_start)
 
         def collect():
             nonlocal cursor
+            current = Counter()
             last = ledger.head()["ledger_offset"]
             while cursor < last:
                 end = min(last, cursor + 5000)
                 for event in ledger.scan(cursor + 1, end):
                     counts[event["type"]] += 1
+                    current[event["type"]] += 1
                     assert ledger.cat.spec(event["type"])[0].family == "world"
                     if event["type"] != "PostingRecorded":
                         continue
@@ -80,7 +132,7 @@ def main():
                     if account in customers:
                         assert balances[account] >= 0
                         occurred = parse_time(event["occurred_at"])
-                        if parse_time(policy.baseline_start) <= occurred < policy.scenario_start:
+                        if baseline <= occurred < policy.scenario_start:
                             before.add(account)
                             if p["direction"] == "debit":
                                 debit_before.add(account)
@@ -91,48 +143,104 @@ def main():
                 cursor = end
             assert not pending and sum(balances.values()) == 0
             assert all(world.ops.balance(account) == value for account, value in balances.items())
+            return dict(sorted(current.items()))
 
-        for week in range(1, policy.background_weeks + 2):
-            world.advance(parse_time(policy.baseline_start) + week * WEEK)
-            collect()
-            row = {"week": week, "events": cursor, "head": ledger.head(),
+        def advance_and_audit(until, week):
+            nonlocal generation_seconds, audit_seconds
+            mark = perf_counter()
+            world.advance(until)
+            generation_seconds += perf_counter() - mark
+            mark = perf_counter()
+            event_counts = collect()
+            row = {"phase": "setup" if week == 0 else "week", "week": week,
+                   "start": fmt_time(policy.setup_start if week == 0 else baseline + (week - 1) * WEEK),
+                   "end_exclusive": fmt_time(baseline if week == 0 else baseline + week * WEEK),
+                   "events_added": sum(event_counts.values()), "event_counts": event_counts,
+                   "events_total": cursor, "head": ledger.head(), "file_bytes": sizes(),
                    "customers_active_before": len(before), "customers_active_during": len(during),
-                   "customers_debit_before": len(debit_before), "customers_debit_during": len(debit_during),
-                   "elapsed_seconds": perf_counter() - started}
-            if week >= policy.background_weeks:
+                   "customers_debit_before": len(debit_before), "customers_debit_during": len(debit_during)}
+            if week in (policy.background_weeks, weeks):
                 row["chain_valid"] = ledger.verify_chain()
                 assert row["chain_valid"]
+            audit_seconds += perf_counter() - mark
+            row["elapsed_seconds"] = perf_counter() - started
             checkpoints.append(row)
-            (output / "progress.json").write_text(json.dumps(row, indent=2), encoding="utf-8")
+            write_json(output / "progress.json", {"status": "checkpoint", **row})
             print(json.dumps(row), flush=True)
 
+        # Tách thời gian mở tài khoản/thu nhập ban đầu, không gộp nó vào tuần 1.
+        advance_and_audit(baseline - 1, 0)
+        for week in range(1, weeks + 1):
+            advance_and_audit(baseline + week * WEEK - 1, week)
         assert counts["AccountOpened"] == policy.population + 1
         assert counts["MerchantOnboarded"] == composition.shops
         assert counts["BusinessProfileDeclared"] == composition.shops + composition.startups
         assert counts["BusinessProfileVerified"] == composition.shops + composition.startups
         assert len(before) == len(debit_before) == policy.population
-        report = {"seed": args.seed, "seed_use": "tuning_only", "storage": "in_memory",
-                  "generator_version": policy.version, "commerce_version": commerce.version,
+        assert source_hashes() == captured_hashes, "source changed during measurement"
+        assert hashlib.sha256(Path(__file__).read_bytes()).hexdigest() == collector_hash, "collector changed"
+        for row in checkpoints:
+            row["event_counts"] = {name: row["event_counts"].get(name, 0) for name in sorted(counts)}
+        report = {"status": "complete", "seed": seed, "seed_use": "tuning_only", "storage": storage,
+                  "weeks": weeks, "generator_version": policy.version, "commerce_version": commerce.version,
                   "population": policy.population, "individuals": composition.individuals,
                   "shops": composition.shops, "startups": composition.startups,
-                  "checkpoints": checkpoints, "event_counts": dict(counts),
+                  "checkpoints": checkpoints, "event_counts": dict(sorted(counts.items())),
+                  "events_total": cursor, "final_head": ledger.head(), "chain_valid": True,
                   "all_balances_and_sequences_match": True, "customers_never_overdraw": True,
-                  "all_events_world": True, "elapsed_seconds": perf_counter() - started,
-                  "files_sha256": {name: hashlib.sha256((REPO / name).read_bytes()).hexdigest() for name in (
-                      "src/evidentia_gen/background.py", "src/evidentia_gen/background.yaml",
-                      "src/evidentia_gen/commerce.py", "src/evidentia_gen/commerce.yaml",
-                      "src/evidentia_gen/population.py", "src/evidentia_gen/operations.py",
-                      "docs/dac-ta/kich-ban.yaml")},
-                  "limits": ["Prefix: 8 background weeks plus 1 scenario week, not all 32 weeks",
-                             "No core clustering measurement; no core algorithms read/imported",
-                             "Not a held-out seed or model evaluation",
-                             "In-memory storage; no large file-I/O performance claim"]}
-        (output / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-        print(json.dumps({"complete": True, "events": cursor, "output": str(output)}), flush=True)
+                  "all_events_world": True, "generation_seconds": generation_seconds, "audit_seconds": audit_seconds,
+                  "sqlite_profile": sqlite_profile, "sqlite_settings": sqlite_settings, "files_sha256": captured_hashes,
+                  "collector_sha256": collector_hash,
+                  "runtime": {"python": sys.version.split()[0], "sqlite": sqlite3.sqlite_version,
+                              "cryptography": importlib.metadata.version("cryptography"),
+                              "pyyaml": importlib.metadata.version("pyyaml")},
+                  "policy_snapshot": {"background": asdict(policy), "composition": asdict(composition),
+                                      "commerce": asdict(commerce)},
+                  "weekly_count_basis": "append counts in half-open simulation weeks; pre-baseline setup separate",
+                  "limits": ["No core clustering or model evaluation; no forbidden core algorithms imported",
+                             "Tuning seed, not held-out evaluation",
+                             "WAL/NORMAL, when selected, is not a core-default durability/performance benchmark",
+                             "No claim of full-scale database/key byte equality; compare head hashes separately"]}
+    except BaseException as error:
+        write_json(output / "progress.json", {"status": "interrupted" if isinstance(error, KeyboardInterrupt) else "failed",
+                                              "error_type": type(error).__name__, "error": str(error),
+                                              "events_total": ledger.head()["ledger_offset"],
+                                              "elapsed_seconds": perf_counter() - started, "file_bytes": sizes()})
+        raise
     finally:
         ledger.db.close()
+    report["file_bytes"] = sizes()
+    report["database_bytes"] = database.stat().st_size if storage == "sqlite" else None
+    if storage == "sqlite":
+        reopened = Ledger(database, institution_id="inst:synthetic", ledger_kind="synthetic", clock=clock,
+                          seed=str(seed).encode())
+        try:
+            assert reopened.head() == report["final_head"]
+            report["persisted_head_matches"] = True
+        finally:
+            reopened.db.close()
+    report["elapsed_seconds"] = perf_counter() - started
+    write_json(output / "report.json", report)
+    write_json(output / "progress.json", {"status": "complete", "events_total": cursor,
+                                          "final_head": report["final_head"], "file_bytes": report["file_bytes"],
+                                          "elapsed_seconds": report["elapsed_seconds"]})
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--seed", type=int, default=31)
+    parser.add_argument("--weeks", type=int)
+    parser.add_argument("--storage", choices=("memory", "sqlite"), default="memory")
+    parser.add_argument("--sqlite-profile", choices=("default", "wal-normal"), default="default")
+    args = parser.parse_args()
+    report = measure(args.output, seed=args.seed, weeks=args.weeks, storage=args.storage,
+                     sqlite_profile=args.sqlite_profile)
+    print(json.dumps({"complete": True, "events": report["events_total"], "output": str(args.output)}), flush=True)
 
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
     main()

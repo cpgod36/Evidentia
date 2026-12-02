@@ -1,0 +1,316 @@
+{
+  "status": "complete",
+  "seed": 31,
+  "seed_use": "tuning_only",
+  "storage": "memory",
+  "weeks": 1,
+  "generator_version": 5,
+  "commerce_version": 1,
+  "population": 10000,
+  "individuals": 9697,
+  "shops": 300,
+  "startups": 3,
+  "checkpoints": [
+    {
+      "phase": "setup",
+      "week": 0,
+      "start": "2025-01-05T00:00:00.000000Z",
+      "end_exclusive": "2026-01-05T00:00:00.000000Z",
+      "events_added": 69190,
+      "event_counts": {
+        "AccountOpened": 10001,
+        "BusinessProfileDeclared": 303,
+        "BusinessProfileVerified": 303,
+        "DeviceBound": 10000,
+        "InboundTransferReceived": 3654,
+        "KYCVerified": 10000,
+        "MerchantOnboarded": 300,
+        "OnboardingPointRegistered": 12,
+        "PartyRegistered": 10001,
+        "PostingRecorded": 7308,
+        "SessionStarted": 13654,
+        "TransferCompleted": 3654,
+        "TransferInitiated": 0
+      },
+      "events_total": 69190,
+      "head": {
+        "ledger_offset": 69190,
+        "hash": "211736761b072b6a857ef05538737e8249eaee433ce1f250ae5a733ad5c51b3a",
+        "recorded_at": "2025-12-31T23:57:05.658666Z"
+      },
+      "file_bytes": {},
+      "customers_active_before": 0,
+      "customers_active_during": 0,
+      "customers_debit_before": 0,
+      "customers_debit_during": 0,
+      "elapsed_seconds": 20.243520400021225
+    },
+    {
+      "phase": "week",
+      "week": 1,
+      "start": "2026-01-05T00:00:00.000000Z",
+      "end_exclusive": "2026-01-12T00:00:00.000000Z",
+      "events_added": 188355,
+      "event_counts": {
+        "AccountOpened": 0,
+        "BusinessProfileDeclared": 0,
+        "BusinessProfileVerified": 0,
+        "DeviceBound": 0,
+        "InboundTransferReceived": 6346,
+        "KYCVerified": 0,
+        "MerchantOnboarded": 0,
+        "OnboardingPointRegistered": 0,
+        "PartyRegistered": 0,
+        "PostingRecorded": 75342,
+        "SessionStarted": 37671,
+        "TransferCompleted": 37671,
+        "TransferInitiated": 31325
+      },
+      "events_total": 257545,
+      "head": {
+        "ledger_offset": 257545,
+        "hash": "1121e0a3049fd768bad3da758a6c0b14aada286ab78a7872c8d3ec46282ca828",
+        "recorded_at": "2026-01-09T11:47:21.123116Z"
+      },
+      "file_bytes": {},
+      "customers_active_before": 10000,
+      "customers_active_during": 0,
+      "customers_debit_before": 10000,
+      "customers_debit_during": 0,
+      "chain_valid": true,
+      "elapsed_seconds": 92.83372880006209
+    }
+  ],
+  "event_counts": {
+    "AccountOpened": 10001,
+    "BusinessProfileDeclared": 303,
+    "BusinessProfileVerified": 303,
+    "DeviceBound": 10000,
+    "InboundTransferReceived": 10000,
+    "KYCVerified": 10000,
+    "MerchantOnboarded": 300,
+    "OnboardingPointRegistered": 12,
+    "PartyRegistered": 10001,
+    "PostingRecorded": 82650,
+    "SessionStarted": 51325,
+    "TransferCompleted": 41325,
+    "TransferInitiated": 31325
+  },
+  "events_total": 257545,
+  "final_head": {
+    "ledger_offset": 257545,
+    "hash": "1121e0a3049fd768bad3da758a6c0b14aada286ab78a7872c8d3ec46282ca828",
+    "recorded_at": "2026-01-09T11:47:21.123116Z"
+  },
+  "chain_valid": true,
+  "all_balances_and_sequences_match": true,
+  "customers_never_overdraw": true,
+  "all_events_world": true,
+  "generation_seconds": 87.64367019990459,
+  "audit_seconds": 5.137221100041643,
+  "sqlite_settings": {
+    "journal_mode": "memory",
+    "synchronous": 2,
+    "secure_delete": 1
+  },
+  "files_sha256": {
+    "src/evidentia_gen/background.py": "5732b71f8e9bd1b9d0a576984a039bdf2c61a1be25052d63e79216eea5a5b36f",
+    "src/evidentia_gen/background.yaml": "9bf539c08daaefce5f9bf448893c48a0f749249be242d2e9d99d2a79fe0b902a",
+    "src/evidentia_gen/commerce.py": "d52baae36e47cc9c8f6e696e801415662070058be5289ba779fe9647279b522f",
+    "src/evidentia_gen/commerce.yaml": "f749223d1b8021437d9358b7bf42e748a9110145dbb6d7b9329a289e6fe4a6ce",
+    "src/evidentia_gen/population.py": "85e30a2ca69dab2dff84f11c48ebb8a39a16e1370725474d902701b9a0a4a58e",
+    "src/evidentia_gen/operations.py": "1119bfca365b200a0be30701f4be7a35601c697dc92a6cb9e28e1fbebc4619b0",
+    "src/evidentia/ledger.py": "3fc0cfec318d36f920e6658cad0d6e506cf762f3cc6003e86761993c6d5f37d9",
+    "src/evidentia/catalog.py": "f45f01112290287f49627ef37f7fe804950ac553254350b3c4e0a7005837e9bc",
+    "src/evidentia/canon.py": "0fd4b12ffa32f3786850a1ed3aa161160e12ca74bf21b4aa844598da5cca78d3",
+    "docs/dac-ta/danh-muc-su-kien.yaml": "1631a1317164497151661a44252870dd5788f65df0716dbc9ebca94d0660e5ab",
+    "docs/dac-ta/kich-ban.yaml": "3c50722d360391b0d4e14a465be49926837e7e1aef3a8250aa7325465759c2c5",
+    "uv.lock": "94d0adfd5c76a91d30742498eee0f8e22429f93353f6d05b56491424d3053148"
+  },
+  "collector_sha256": "471c711b607ab393b8766b4d7485a8a09f96133be3d8a7eeb661fe3bdd57a01b",
+  "runtime": {
+    "python": "3.12.16",
+    "sqlite": "3.54.1",
+    "cryptography": "50.0.2",
+    "pyyaml": "6.0.4"
+  },
+  "policy_snapshot": {
+    "background": {
+      "version": 5,
+      "population": 10000,
+      "background_weeks": 8,
+      "scenario_weeks": 24,
+      "baseline_start": "2026-01-05T00:00:00.000000Z",
+      "currency": "VND",
+      "fx_source": "unit_vnd",
+      "onboarding_points": [
+        {
+          "kind": "digital",
+          "weight": 100,
+          "channel": "app",
+          "parent": null
+        },
+        {
+          "kind": "branch",
+          "weight": 25,
+          "channel": "branch",
+          "parent": null
+        },
+        {
+          "kind": "branch",
+          "weight": 15,
+          "channel": "branch",
+          "parent": null
+        },
+        {
+          "kind": "branch",
+          "weight": 8,
+          "channel": "branch",
+          "parent": null
+        },
+        {
+          "kind": "agent",
+          "weight": 12,
+          "channel": "agent",
+          "parent": 1
+        },
+        {
+          "kind": "agent",
+          "weight": 8,
+          "channel": "agent",
+          "parent": 1
+        },
+        {
+          "kind": "agent",
+          "weight": 5,
+          "channel": "agent",
+          "parent": 2
+        },
+        {
+          "kind": "agent",
+          "weight": 3,
+          "channel": "agent",
+          "parent": 3
+        },
+        {
+          "kind": "staff",
+          "weight": 5,
+          "channel": "branch",
+          "parent": 1
+        },
+        {
+          "kind": "staff",
+          "weight": 3,
+          "channel": "branch",
+          "parent": 2
+        },
+        {
+          "kind": "staff",
+          "weight": 2,
+          "channel": "agent",
+          "parent": 4
+        },
+        {
+          "kind": "staff",
+          "weight": 1,
+          "channel": "agent",
+          "parent": 5
+        }
+      ],
+      "external_sources": 16,
+      "opening_min_days": 90,
+      "opening_max_days": 365,
+      "income_min": 200000,
+      "income_max": 2000000,
+      "income_step": 10000,
+      "income_profiles": [
+        {
+          "weight": 4,
+          "period_weeks": 1
+        },
+        {
+          "weight": 3,
+          "period_weeks": 2
+        },
+        {
+          "weight": 3,
+          "period_weeks": 4
+        }
+      ],
+      "spend_min_numerator": 3,
+      "spend_max_numerator": 6,
+      "payments_min": 2,
+      "payments_max": 4,
+      "payment_spacing_seconds": 14400,
+      "spend_denominator": 5,
+      "cash_chance_numerator": 1,
+      "cash_chance_denominator": 5,
+      "cash_share_numerator": 1,
+      "cash_share_denominator": 5,
+      "inflow_jitter_days": 3,
+      "spend_min_delay_seconds": 900,
+      "spend_max_delay_seconds": 86400,
+      "cash_delay_seconds": 1800
+    },
+    "composition": {
+      "population": 10000,
+      "shops": 300,
+      "startups": 3,
+      "declared_individuals": 9000,
+      "groups": [
+        [
+          "L1_hui_thuong",
+          20
+        ],
+        [
+          "L2_hui_bo_tham",
+          10
+        ],
+        [
+          "L5_hui_nhieu_day",
+          6
+        ],
+        [
+          "L7_quy_nhom",
+          30
+        ],
+        [
+          "L8_tu_thien",
+          3
+        ]
+      ],
+      "version": 1
+    },
+    "commerce": {
+      "version": 1,
+      "shop_mcc": "5411",
+      "shop_activity": "retail",
+      "startup_activity": "software_services",
+      "shop_channel": "store",
+      "startup_channel": "other",
+      "volume_min": 10000000,
+      "volume_max": 100000000,
+      "volume_step": 1000000,
+      "revenue_period_weeks": 4,
+      "shopping_numerator": 3,
+      "shopping_denominator": 5,
+      "supplier_numerator": 1,
+      "supplier_denominator": 2,
+      "payroll_numerator": 1,
+      "payroll_denominator": 4,
+      "payout_delay_seconds": 3600,
+      "verifier_count": 4,
+      "external_client_count": 16,
+      "supplier_count": 32
+    }
+  },
+  "weekly_count_basis": "append counts in half-open simulation weeks; pre-baseline setup separate",
+  "limits": [
+    "No core clustering or model evaluation; no forbidden core algorithms imported",
+    "Tuning seed, not held-out evaluation",
+    "No claim of full-scale database/key byte equality; compare head hashes separately"
+  ],
+  "file_bytes": {},
+  "database_bytes": null,
+  "elapsed_seconds": 92.92651000013575
+}
