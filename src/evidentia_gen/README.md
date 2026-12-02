@@ -366,12 +366,42 @@ with ledger.group():
     schedule.advance(last_due)
 ```
 
-Đây là thành phần độc lập, chưa gắn lịch vào BackgroundPopulation/build_background hoặc chọn số dây L1
-theo profile. Caller phải bảo đảm đời sống nền, lịch thu nhập và ngân sách góp của từng chân trước mỗi kỳ;
-phần này chỉ kiểm tiền thực có, không dành sẵn tiền cho các khoản góp tương lai. Không có bỏ thăm, phí,
+Lớp một vòng này không tự gắn vào nền; lớp RotationBackground bên dưới đảm nhận việc đó và ngân sách góp.
+Caller dùng riêng lớp một vòng vẫn phải bảo đảm đời sống nền, lịch thu nhập và tiền góp trước mỗi kỳ.
+Không có bỏ thăm, phí,
 nhiều dây, thay chân, đáp án hay kiểm chất lượng phát hiện. Chưa hồi phục sau khởi động lại hoặc tự sửa
 trạng thái sau refund/correction bên ngoài. Cùng Operations chỉ dùng một GroupOperations cho các nhóm.
 
 Kiểm thử: cân tiền theo từng kỳ, mọi chân lĩnh đúng một lần, tiền riêng người giữ không dùng bù, hết vòng
 không ghi thêm, từ chối kỳ thiếu tiền, lỗi sau chuyển đã nhận rồi chạy lại, không nhân đôi lịch, cùng seed
 và chia advance cho cùng byte SQLite/khóa. Chỉ kiểm qua sổ thô, không gọi lõi điều tra.
+
+## Hụi thường chạy cùng đời sống nền
+
+`RotationBackground(world, load_rotation_policy())` gắn vào nguồn ghép trước advance, sau thành phần quỹ
+nếu có. Số dây đọc từ cơ cấu qua khóa L1 trong `rotation.yaml`; cơ cấu đã co cho demo thì số dây cũng co.
+Các chân và người giữ chọn bằng HMAC từ pool cá nhân có sẵn, rời nhau giữa các dây L1. Một dây dùng lại
+cùng các chân qua nhiều vòng; chỉ lập số vòng trọn vẹn vừa thời hạn thế giới, không trả vòng bị cắt dở.
+
+Tham số có phiên bản: 3–6 chân, góp 10.000 mỗi tuần vào ngày thứ 5. Mức góp phải có thể được bảo đảm từ
+thu nhập tối thiểu; ngày góp sau khoảng nhận thu nhập. Không đổi thu nhập hoặc tạo khoản nạp bù.
+Nguồn giữ tối đa số kỳ bằng chu kỳ thu nhập dài nhất để mỗi chân đóng tới lần nhận thu nhập tiếp theo.
+Tiền khả dụng cho chi nền trừ phần đã dành và các quỹ đang giữ. Khi hết mọi kỳ góp, phần dành trước về 0.
+
+Mọi chân vẫn nhận thu nhập, mua sắm và rút tiền theo nền; chỉ khoản chi vượt tiền khả dụng bị giới hạn.
+Nếu có quỹ trước đó, dùng chung GroupOperations và giữ cả phần tiền quỹ. Không gắn quỹ sau lớp hụi hoặc
+ghi đè available_balance khi lịch hụi còn hoạt động; caller trực tiếp vẫn phải tôn trọng tiền khả dụng.
+
+```python
+from evidentia_gen.rotation_background import RotationBackground, load_rotation_policy
+
+# world đã có cơ cấu/thương mại, ở setup_start; gắn quỹ trước đoạn này nếu cần.
+rotations = RotationBackground(world, load_rotation_policy())
+with ledger.group():
+    world.advance(world.policy.end)
+```
+
+Đã kiểm trên nền nhỏ qua 16 tuần bằng tiền thật trong sổ, gồm nhiều vòng, ngân sách trước kỳ, giữ quỹ khác,
+không thêm khách, bảo toàn bút toán, không ví âm, chia advance và giống byte SQLite/khóa.
+Chưa bật mặc định trong bộ dựng profile đang review, chưa đo đủ full/demo có hụi, chưa chứng minh kết quả
+phân loại của lõi hoặc đạt 10.T13. Bỏ thăm/nhiều dây/thay chân/Generator/đáp án còn làm sau.
