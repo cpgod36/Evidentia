@@ -6,27 +6,36 @@ string; has the scanner look at it; and only then sends. Anything without a labe
 reference it cannot find: the whole send is refused, nothing of it goes (8.G3). A value of another case's
 compartment is refused and raises an alarm.
 
-The log line written before each send (8.G6, section 5) and the provider list (section 6) come in later parts; the
-transport here is whatever the caller wires in.
+Every send, sent or denied, leaves one line in the gate log before anything goes (8.G6, 8.L5; gatelog.py). A
+session denied `policy.gate_denials` times stops, with an alarm. The provider list (section 6) comes in a later part;
+the transport here is whatever the caller wires in.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from cryptography.exceptions import InvalidTag
+
+from .canon import fmt_time
 from .catalog import T
 from .claims import TOOL_ROWS
 from .compart import case_of
+from .detect import offset_time, policy_in_force
+from .gatelog import GateLog, dec_refs, enc_refs, mac, tokens_of
+from .keys import KeyGone
 from .ledger import Ledger
 from .projection import DROP, PERIOD_COLS, RATIO_COLS, REST_COLS, TECH_COLS, TIME_COLS, Projection
 from .rows import ROW_TYPES
 from .scanner import SEP, Part, scan
-from .templates import TEMPLATES
+from .templates import APP_VERSION, TEMPLATES
 from .tools import Toolbox
 
 KINDS = frozenset({"number", "money", "time", "ratio", "count", "bool", "enum", "alias", "rank", "missing"})
 PUBLIC_CONSTANTS = {"PolicyVersionActivated": "values"}      # 8.P6: shown by name, never by value
 NEVER = frozenset({"ExternalEventPublished"})                  # 8.P7
+GATE_DENIALS = 5                                               # policy.gate_denials (8.L5)
+ECHO = "assistant_echo"
 
 
 @dataclass(frozen=True)
@@ -59,11 +68,16 @@ class Session:
     case_id: str
     replies: list[str] = field(default_factory=list)
     inside: bool = False
+    denials: int = 0
+    stopped: bool = False
 
 
 class Gate:
-    def __init__(self, led: Ledger, toolbox: Toolbox, key_of, transport=None):
+    def __init__(self, led: Ledger, toolbox: Toolbox, key_of, transport=None, *, log: GateLog | None = None,
+                 channel: str = "model_projection", destination: str = "none"):
         self.led, self.tb, self.key_of, self.transport = led, toolbox, key_of, transport
+        self.log = log if log is not None else GateLog()
+        self.channel, self.destination = channel, destination
         self.inside_all = ""                 # set when the builder is found wrong: every case goes inside
         self.sessions: dict[str, Session] = {}
         self.alarms: list[str] = []
@@ -83,29 +97,110 @@ class Gate:
             raise TypeError("the gate takes typed segments, not text")
         s = self.sessions.setdefault(session, Session(case_id))
         if s.case_id != case_id:
-            return self._deny("session_of_another_case", alarm=True)
+            return self._deny(s, case_id, segments, "session_of_another_case", alarm=True)
+        if s.stopped:
+            return self._deny(s, case_id, segments, "session_stopped")
         if self.inside_all or s.inside:
-            return self._deny("inside_only")
+            return self._deny(s, case_id, segments, "inside_only")
         try:
             text, parts = self.build(case_id, s, segments)
         except Refused as e:
-            return self._deny(e.code, e.alarm)
+            return self._deny(s, case_id, segments, e.code, e.alarm)
         verdict = scan(text, parts, self.secrets(case_id))
         if not verdict.ok:
             if verdict.scope == "all":
                 self.inside_all = verdict.code
             s.inside = True
-            return self._deny(verdict.code, alarm=verdict.scope == "all")
+            return self._deny(s, case_id, segments, verdict.code, verdict.scope == "all", text=text, parts=parts,
+                              scanner={"block": verdict.code})
         if self.transport is None:
-            return self._deny("no_provider")
+            return self._deny(s, case_id, segments, "no_provider", text=text, parts=parts, scanner="pass")
+        seq = self._write(case_id, segments, text, parts, "pass", "sent")
+        if seq is None:                                              # 8.G6: no line, no send
+            return self._deny(s, case_id, segments, "log_failed", alarm=True, logged=False)
         reply = self.transport(text)
         s.replies.append(reply)
-        return {"decision": "sent", "text": text, "reply": reply}
+        return {"decision": "sent", "text": text, "reply": reply, "gate_seq": seq,
+                "prompt_hmac": mac(self.key_of(case_id), text)}
 
-    def _deny(self, code: str, alarm: bool = False) -> dict:
+    def _deny(self, s: Session, case_id: str, segments, code: str, alarm: bool = False, *, text=None, parts=(),
+              scanner="not_run", logged=True) -> dict:
         if alarm:
             self.alarms.append(code)
+        if logged and self._write(case_id, segments, text, parts, scanner, {"denied": code}) is None:
+            self.alarms.append("log_failed")
+        s.denials += 1
+        if s.denials >= int(self.policy()[1].get("gate_denials", GATE_DENIALS)) and not s.stopped:     # 8.L5
+            s.stopped = True
+            self.alarms.append("session_stopped")
         return {"decision": "denied", "code": code}
+
+    # ---------- the gate log (section 5) ----------
+
+    def policy(self) -> tuple[str | None, dict]:
+        head = self.led.head()["ledger_offset"]
+        return policy_in_force(self.led, head, offset_time(self.led, head))
+
+    def _write(self, case_id: str, segments, text, parts, scanner, decision) -> int | None:
+        """One line, written before the transport is called. The refs and every HMAC are under the case key; the
+        content itself is not kept (8.L1, 8.L2). Returns the line's seq, or None when it could not be written."""
+        try:
+            key = self.key_of(case_id)
+            seq = self.log.next_seq()
+            texts = _seg_texts(parts, len(segments)) if text is not None else [None] * len(segments)
+            segs = []
+            for i, seg in enumerate(segments):
+                if isinstance(seg, Echo):
+                    kind, refs = ECHO, {"turn": seg.turn}
+                else:
+                    t = TEMPLATES.get(seg.template_id)
+                    kind = t.kind if t else "unknown"
+                    refs = {"template_id": seg.template_id,
+                            "values": [[v.kind, v.ref, v.column] if isinstance(v, Value) else None for v in seg.values]}
+                segs.append({"kind": kind, "refs_enc": enc_refs(key, seq, i, refs),
+                             "content_hmac": None if texts[i] is None else mac(key, texts[i])})
+            head = self.led.head()["ledger_offset"]
+            version, _ = self.policy()
+            line = {"seq": seq, "at": fmt_time(offset_time(self.led, head)), "channel": self.channel,
+                    "destination": self.destination, "policy_version": version,
+                    "template_versions": sorted({f"{g.template_id}@{APP_VERSION}" for g in segments
+                                                 if isinstance(g, Segment)}),
+                    "segments": segs, "content_hmac": None if text is None else mac(key, text),
+                    "bytes": 0 if text is None else len(text.encode()),
+                    "tokens": 0 if text is None else tokens_of(text), "scanner": scanner, "decision": decision}
+            return self.log.append(line)
+        except Exception:                                             # noqa: BLE001 - any failure means no send
+            return None
+
+    def audit(self, line: dict, case_ids) -> dict:
+        """The audit: find the case whose key opens the refs (none once that key is destroyed: 8.T22), rebuild each
+        segment the ledger can rebuild and compare its HMAC (8.L2, 8.T20). An echo is only an HMAC."""
+        for c in case_ids:
+            try:
+                key = self.key_of(c)
+                refs = [dec_refs(key, line["seq"], i, sg["refs_enc"]) for i, sg in enumerate(line["segments"])]
+            except (KeyGone, InvalidTag):
+                continue
+            out = {"case_id": c, "matched": 0, "echo": 0, "mismatch": [], "not_built": []}
+            for i, (sg, r) in enumerate(zip(line["segments"], refs, strict=True)):
+                if sg["kind"] == ECHO:
+                    out["echo"] += 1
+                elif sg["content_hmac"] is None:
+                    out["not_built"].append(i)
+                elif self._rebuilt(c, key, r) == sg["content_hmac"]:
+                    out["matched"] += 1
+                else:
+                    out["mismatch"].append(i)
+            return out
+        return {"case_id": None}
+
+    def _rebuilt(self, case_id: str, key: bytes, refs: dict) -> str | None:
+        try:
+            seg = Segment(refs["template_id"], tuple(Value(*v) for v in refs["values"]))
+            text, _ = self.build(case_id, Session(case_id), [seg])
+        except (Refused, TypeError):
+            return None
+        return mac(key, text)
 
     # ---------- building ----------
 
@@ -293,3 +388,12 @@ def _text(v) -> str:
     if isinstance(v, list):
         return ",".join(str(x) for x in v)
     return str(v)
+
+
+def _seg_texts(parts, n: int) -> list[str]:
+    """The text of each segment, from the parts the builder made; separators belong to no segment."""
+    out = [""] * n
+    for p in parts:
+        if p.where != "sep":
+            out[p.seg] += p.text
+    return out
