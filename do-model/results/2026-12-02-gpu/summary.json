@@ -75,8 +75,9 @@
       "cpu_offload_observed": false,
       "device_peak_memory_mib": 3757,
       "log": "qwen3.5_4b.txt",
-      "log_sha256": "27a3de3b694aba6cfc05541ef170c9f10ca5ef1aee4a399eab50c291dabf808e",
-      "samples_sha256": "242ee21bdeb4d01c68bf5982f548fc2afb0a1355b1df75797962962631c68964"
+      "log_sha256": "06482450e67e7c3d13939c4fc08dba42b07f608dc0583040410799da3c557852",
+      "samples_sha256": "242ee21bdeb4d01c68bf5982f548fc2afb0a1355b1df75797962962631c68964",
+      "raw_log_sha256": "27a3de3b694aba6cfc05541ef170c9f10ca5ef1aee4a399eab50c291dabf808e"
     },
     {
       "model": "gemma4:e2b",
@@ -128,8 +129,9 @@
       "cpu_offload_observed": false,
       "device_peak_memory_mib": 2931,
       "log": "gemma4_e2b.txt",
-      "log_sha256": "15bdc552a51ec1c724280473e0a4cbe1a40f402ca612330539698764edeb9110",
-      "samples_sha256": "5165d80ace2df9d59e0ac945836d2467b02d4fc8fc57f46d1964d7faec9b7e3f"
+      "log_sha256": "ca83a65b9e686b10f14341fab1ba0a46a72df8130b32f0f7e9c09da315686aee",
+      "samples_sha256": "5165d80ace2df9d59e0ac945836d2467b02d4fc8fc57f46d1964d7faec9b7e3f",
+      "raw_log_sha256": "15bdc552a51ec1c724280473e0a4cbe1a40f402ca612330539698764edeb9110"
     },
     {
       "model": "qwen3.5:9b",
@@ -181,8 +183,9 @@
       "cpu_offload_observed": true,
       "device_peak_memory_mib": 4419,
       "log": "qwen3.5_9b.txt",
-      "log_sha256": "6436cef61b48af247dcd79370a66a996fa3b375b126e0f8df7fc4478208bc813",
-      "samples_sha256": "aed2e255dd143c0ca1f872cf4f3d7e0ce2df8ed86b4f2174b1cd8849487a8bdb"
+      "log_sha256": "b57e1227ae4dc5070e98e768f6cd4c94e5619621c7f30ecf0bc85c7065e7b2d8",
+      "samples_sha256": "aed2e255dd143c0ca1f872cf4f3d7e0ce2df8ed86b4f2174b1cd8849487a8bdb",
+      "raw_log_sha256": "6436cef61b48af247dcd79370a66a996fa3b375b126e0f8df7fc4478208bc813"
     },
     {
       "model": "gpt-oss:20b",
@@ -234,8 +237,9 @@
       "cpu_offload_observed": true,
       "device_peak_memory_mib": 4129,
       "log": "gpt-oss_20b_retry01.txt",
-      "log_sha256": "3b1ff46379be4a09f4b49884b188a9499d10231c240d67468cbe38b97f90a2ac",
-      "samples_sha256": "5e379f5dca87db526cf3dcde0c1cc7f03764f087a0c95fa3d19366287bc15bc6"
+      "log_sha256": "fd563decc76860b1bfe43e15ea8d2cb4dba5b14eed5142e7839af70111bcfad3",
+      "samples_sha256": "5e379f5dca87db526cf3dcde0c1cc7f03764f087a0c95fa3d19366287bc15bc6",
+      "raw_log_sha256": "3b1ff46379be4a09f4b49884b188a9499d10231c240d67468cbe38b97f90a2ac"
     },
     {
       "model": "bonsai-2:9b",
@@ -287,8 +291,10 @@
       "cpu_offload_observed": false,
       "device_peak_memory_mib": 3489,
       "log": "bonsai-2_9b.txt",
-      "log_sha256": "ef8eb3d470a8c2e18d453d8e16a157901685a05aa0f2c7c0d143fbf9f6b6d80f",
-      "samples_sha256": "e2c3a878000144b1646f4d8e0f974a6638c86bb5d3be70062f1f0e8f8e9da400"
+      "log_sha256": "e77849a2c05a44fdd8c0273e38f91b6cfe5efd55738065f185197f0c0f4b7747",
+      "samples_sha256": "e2c3a878000144b1646f4d8e0f974a6638c86bb5d3be70062f1f0e8f8e9da400",
+      "raw_log_sha256": "ef8eb3d470a8c2e18d453d8e16a157901685a05aa0f2c7c0d143fbf9f6b6d80f"
     }
-  ]
+  ],
+  "log_hash_policy": "Tracked logs use LF; raw_log_sha256 records original captured bytes before newline normalization."
 }
