@@ -14,8 +14,8 @@ A turn is one send through the gate and at most one tool call:
 6. the way back (8 section 3.6): an alias becomes the original, a window is moved back; an alias the case does not
    hold is a semantic error, never a guess;
 7. the reserve (4 section 4) leaves only the hand-in tools; then the toolbox runs the call and writes it (3.C7).
-   The investigator's write tools go through the checker instead: `propose_hypothesis` (3 section 2.4) and
-   `submit_dossier` (`submit.Submitter`). A claim comes back like any input, and its numbers too: a money threshold
+   The write tools go through the checker instead: the investigator's `propose_hypothesis` (3 section 2.4) and
+   `submit_dossier`, the challenger's `challenge` (`submit.Submitter`, 5 section 7). A claim comes back like any input, and its numbers too: a money threshold
    or a bound on a money column back to the original scale, a time or a period back to the original clock
    (8 section 3.6). A dossier that passes on a case already challenged on the same overrides goes in (I2).
 
@@ -54,8 +54,7 @@ REPLY = "reply"                                    # the step of an answer that 
 STOP = ("not_its_turn", "stopped", "no_model", "leased", "denied")
 KEEP_RESULTS = 2                                   # results shown in full; older ones are named as dropped
 RESUME_STEPS = 2                                   # results a new session starts with
-WRITE_TOOLS = ("propose_hypothesis", "submit_dossier")
-WRITERS = ("investigator",)                        # the challenger writes objections, not hypotheses (5 section 7)
+WRITE_TOOLS = {"propose_hypothesis": "investigator", "submit_dossier": "investigator", "challenge": "challenger"}
 HYPOTHESIS_KINDS = {"typology": "typology_id", "look_alike": "look_alike_id", "novel_legit": "explains",
                     "unclassified": None}
 
@@ -297,7 +296,7 @@ class Runtime:
                proj: Projection) -> Turn:
         agent_id = AGENT_IDS[role]
         try:
-            if role not in WRITERS or self.writer is None:
+            if WRITE_TOOLS[tool] != role or self.writer is None:
                 raise ToolError("semantic", "not_allowed")
             if tool == "propose_hypothesis":
                 p = hypothesis_params(params)
@@ -306,6 +305,10 @@ class Runtime:
                                           else None, self.writer.ck.reg)
                 got = self.writer.ck.propose_hypothesis(agent_id=agent_id, agent_version=version, case_id=case_id,
                                                         phase=phase, **p)
+                return Turn("ok", got["step_id"], tool)
+            if tool == "challenge":
+                got = self.writer.challenge(agent_id=agent_id, agent_version=version, case_id=case_id,
+                                            params=params, phase=phase)
                 return Turn("ok", got["step_id"], tool)
             got = self.writer.submit_dossier(agent_id=agent_id, agent_version=version, case_id=case_id,
                                              params=params, phase=phase)
