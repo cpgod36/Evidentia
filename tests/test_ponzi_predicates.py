@@ -9,6 +9,7 @@ from fractions import Fraction
 from evidentia.claims import FALSE, NE, TRUE
 from evidentia.packapi import Money, View
 from evidentia.packs import FAILED, MET, NOT_EVALUABLE, load_pack, look_alike_state, read_pack_file
+from evidentia.scoring import indicator_rows
 
 from .test_ponzi_rosca import ROOT, S, build, code
 from .test_rings import fixed
@@ -18,6 +19,7 @@ POLICY = {"others_share": Fraction(60, 100), "min_paid": 5, "open_share_min": Fr
           "slow_ratio": Fraction(60, 100), "drain_min": Fraction(40, 100), "supplier_min": Fraction(30, 100),
           "margin_cover_min": Fraction(1), "beneficiary_min": Fraction(70, 100), "linked_out_max": Fraction(5, 100),
           "purpose_min": Fraction(60, 100), "ties_min": Fraction(50, 100)}
+I3_POLICY = {"ponzi.imbalance_min": "0.2"}
 PACK = load_pack(read_pack_file((ROOT / "docs/dac-ta/goi-ponzi.yaml").read_text(encoding="utf-8")))
 
 
@@ -554,3 +556,29 @@ def test_charity_by_hand():
 def test_I1_the_count_of_paid_depositors_is_D_plus():
     m = measure(build(lambda r: ponzi(r), opening=0))
     assert m["ponzi:paid_depositors"].value == len(m["paid_depositors"]) == 12
+
+
+# ---------- I3 ----------
+
+def test_I3_by_hand_gross_money_of_depositors_per_finished_period():
+    ms = [mv("in", "d", 100, 1), mv("out", "d", 30, 1),               # period 1: |100 − 30| = 70
+          mv("in", "e", 50, 2, circular=50), mv("out", "e", 50, 2),   # period 2: own money back, still 0 not 50
+          mv("in", "x", 999, 2), mv("out", "x", 7, 3),                # x is not a depositor
+          mv("out", "d", 20, 3),                                      # period 3: |0 − 20| = 20
+          mv("in", "d", 500, 10)]                                     # the running period is not judged
+    v = Fake(ms, today_week=10)
+    bk = code.book_of(v, 7)
+    pos = {"d": {"depositor": True}, "e": {"depositor": True}, "x": {"depositor": False}}
+    out = code._imbalance(v, bk, pos, Fraction(1, 2))
+    assert out.value == Fraction(70 + 0 + 20, 150)
+    assert out.n == {"periods": 3} and out.coverage == Fraction(1, 2)
+    assert code._imbalance(Fake([mv("out", "d", 5, 1)]), bk, pos, None).value is None   # nothing came in
+
+
+def test_I3_a_ponzi_meets_it_and_a_real_ring_does_not():
+    def i3(make):
+        m = measure(build(make, opening=0))
+        return {r["indicator_id"]: r for r in indicator_rows(PACK, m, I3_POLICY)}["ponzi:I3"]
+    assert i3(lambda r: ponzi(r))["state"] == MET                            # 71/125: money in runs ahead of out
+    ring = i3(lambda r: fixed(r, "a", 10))
+    assert ring["state"] == FAILED and ring["value"] == "3/100"             # each week's pot ≈ that week's legs
