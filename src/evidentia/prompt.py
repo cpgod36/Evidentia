@@ -87,6 +87,8 @@ class Prompt:
             return self._hypothesis(case_id, step_id)
         if step["tool"] == "submit_dossier":
             return self._dossier(case_id, ev)
+        if step["tool"] == "challenge":
+            return self._challenged(case_id, ev)
         rt = TOOL_ROWS.get(step["tool"])
         named = Segment("returns.step", (Value("alias", ev["id"], "step_id"),))
         named = [named] if self._fits(case_id, named) else []
@@ -117,6 +119,15 @@ class Prompt:
         if ev is None:
             return [Segment("returns.not_written")]
         seg = Segment("returns.hypothesis", (Value("alias", ev["id"], "hypothesis_id"),))
+        return [seg] if self._fits(case_id, seg) else [Segment("returns.hidden")]
+
+    def _challenged(self, case_id: str, step_ev: dict) -> list[Segment]:
+        """The verdict the core computed for this challenge (7.3)."""
+        hc = next((e for e in self.gate.led.case_events(case_id, step_ev["ledger_offset"] + 1)
+                   if e["type"] == "HypothesisChallenged"), None)
+        if hc is None:
+            return [Segment("returns.hidden")]
+        seg = Segment("returns.challenged", (Value("enum", hc["id"], "verdict"),))
         return [seg] if self._fits(case_id, seg) else [Segment("returns.hidden")]
 
     def _dossier(self, case_id: str, step_ev: dict) -> list[Segment]:

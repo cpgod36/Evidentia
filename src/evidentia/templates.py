@@ -49,6 +49,7 @@ TEMPLATES = {t.id: t for t in (
     Template("returns.not_written", "returns", "Your hypothesis was not recorded: a claim did not hold or could not "
              "be evaluated."),
     Template("returns.accepted", "returns", "Your dossier passed the checks."),
+    Template("returns.challenged", "returns", "Your challenge is recorded; the core computed the verdict {}."),
     Template("returns.call", "returns", "Your last call was not run: {} error."),
     Template("returns.empty", "returns", "Your last call returned no row."),
     Template("returns.hidden", "returns", "Your last call ran; its rows cannot be shown to you."),

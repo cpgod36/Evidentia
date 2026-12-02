@@ -25,7 +25,15 @@ not count towards K, up to `stale_returns` per case; past that the stale claims 
 (6.4). A dossier that passes leaves its step, and the DossierSubmitted is built from it when the case leaves the
 agents: after the challenge, at C5 when the challenger could not run (4.Q12), or straight away when the case was
 already challenged on the same overrides (I2). The claims are checked once more then, at the dossier offset; a claim
-that has gone stale since is dropped and flagged `stale_claims_dropped`.
+that has gone stale since is dropped and flagged `stale_claims_dropped`; a claim that fails for another reason sends
+the dossier back instead (C6, C7 from the challenge).
+
+`challenge` is the challenger's one write (part 5 section 7). Its verdict is computed, never said: from the status
+of each override of the dossier (7.3), so a dossier with no override passes. The challenger picks the three
+strongest pieces of evidence against the hypothesis (`top_contradictions`, 7.2: failed or explained indicators of
+the board, or claims of the case that contradict) and what evidence is missing (indicators not evaluable); a pick
+that is neither is replaced by the rule's and reported. The core writes `HypothesisChallenged`, then hands the
+dossier in, except on a first fail in the round, which goes to revising (C2).
 """
 
 from __future__ import annotations
@@ -36,7 +44,7 @@ from fractions import Fraction
 from .canon import fmt_time
 from .checker import LEGIT_KINDS, Checker
 from .claims import TRUE, Context
-from .decision import MET
+from .decision import EXPLAINED, FAILED, MET, NE, challenge_verdict
 from .detect import policy_in_force
 from .fallback import Fallback
 from .ledger import Identity, Submission, WriteRejected
@@ -46,6 +54,7 @@ from .tools import Toolbox, ToolError, case_policy
 from .verdict import situation, verdicts
 
 TOOL = "submit_dossier"
+CHALLENGE = "challenge"
 VALIDATOR = Identity("system", "validator", "core")
 LISTS = ("decisive_refs", "override_ids", "draft_action_ids")
 DECISIVE_MAX = 3
@@ -83,6 +92,19 @@ def shape(params: dict) -> dict:
         except (ValueError, ZeroDivisionError) as e:
             raise ToolError("semantic", "schema") from e
         out["confidence"] = str(Fraction(c))
+    return out
+
+
+def challenge_shape(params: dict) -> dict:
+    """The challenger's fields: ids only. Objections come with the overrides they object to (6.3, 7.2)."""
+    if not isinstance(params, dict) or set(params) - {"top_contradictions", "missing_evidence"}:
+        raise ToolError("semantic", "schema")
+    out = {}
+    for k in ("top_contradictions", "missing_evidence"):
+        v = params.get(k, [])
+        if not isinstance(v, list) or not all(isinstance(x, str) for x in v) or len(set(v)) != len(v):
+            raise ToolError("semantic", "schema")
+        out[k] = list(v)
     return out
 
 
@@ -268,13 +290,67 @@ class Submitter:
         out["amount_at_risk"], out["inflow_7d"] = self.fb._amounts(case_id, out["agent_verdict"]["top"], off)
         return out
 
-    def hand_in(self, life: CaseLife, agent_id: str) -> dict:
-        """I2: a case already challenged on the same overrides goes in as soon as its dossier passes."""
+    def hand_in(self, life: CaseLife, agent_id: str, contradictions: list[str] | None = None) -> dict | None:
+        """The accepted dossier goes in: after the challenge (C1, C3, C4), or at once on a case already challenged on
+        the same overrides (I2). A claim that fails now for a reason other than stale data sends it back (C6, C7)."""
+        case_id = life.case_id
+        step = self.accepted(case_id)
+        fails, _ = self._claims(case_id, self._head())
+        fails = [f for f in fails if f["check"] != "stale_data"]
+        if fails:
+            attempt = 1 + sum(1 for e in self._events(case_id)
+                              if e["type"] == "DossierReturned" and e["payload"]["return_kind"] == "dossier")
+            ret = {"case_id": case_id, "return_kind": "dossier", "phase": life.status, "attempt": attempt,
+                   "failed_checks": fails}
+            self._append(case_id, Submission("DossierReturned", ret, fmt_time(self.led.clock.now_us()), "observed"),
+                         VALIDATOR)
+            return None
         payload = self.build(life, "run")
-        step = self.accepted(life.case_id)
-        self._append(life.case_id, Submission("DossierSubmitted", payload, fmt_time(self.led.clock.now_us()),
-                                              "inferred", derived_from=[step["_id"]]), self.ck._who(agent_id))
+        if contradictions is not None:
+            payload["top_contradictions"] = contradictions
+        self._append(case_id, Submission("DossierSubmitted", payload, fmt_time(self.led.clock.now_us()),
+                                         "inferred", derived_from=[step["_id"]]), self.ck._who(agent_id))
         return payload
 
+    # ---------- the challenge (part 5 section 7) ----------
 
-__all__ = ["Submitter", "registry_of", "shape"]
+    def challenge(self, *, agent_id: str, agent_version: str, case_id: str, params: dict,
+                  phase: str = "challenging") -> dict:
+        p = challenge_shape(params)
+        life = self.led.life(case_id)
+        sub = self.accepted(case_id)
+        if life.status != "challenging" or sub is None:
+            raise ToolError("semantic", "nothing_to_challenge")
+        off = self._head()
+        out, _ = verdicts(self.tb, case_id, off, {}, (), self.fb.g, self.fb.policy)
+        front, _ = self._front(case_id, off, shape(self.tb.decode(sub["input"])), out)
+        board = {f"{r['typology_id']}:{r['indicator_id']}": r["state"] for r in out["indicator_table"]}
+        against = {e["payload"]["claim_id"] for e in self._events(case_id)
+                   if e["type"] == "EvidenceAttached" and e["payload"]["stance"] == "contradicts"}
+        report = []
+        picks = p["top_contradictions"]
+        top = picks if picks and len(picks) <= 3 and all(board.get(x) in (FAILED, EXPLAINED) or x in against
+                                                        for x in picks) else front["top_contradictions"]
+        if top != picks:
+            report.append({"field": "top_contradictions", "said": picks, "set": top})
+        missing = [x for x in p["missing_evidence"] if board.get(x) == NE]
+        if missing != p["missing_evidence"]:
+            report.append({"field": "missing_evidence", "said": p["missing_evidence"], "set": missing})
+        statuses: list[tuple[str, str]] = []                 # one per override of the dossier; none can pass yet
+        verdict = challenge_verdict(statuses)
+        step = self.ck._record(agent_id, agent_version, case_id, CHALLENGE, p,
+                               {"verdict": verdict, "report": report}, phase)
+        ev = next(e for e in reversed(self._events(case_id)) if e["type"] == "AgentStepRecorded"
+                  and e["payload"]["step_id"] == step["step_id"])
+        hc = {"hypothesis_id": front["top_hypothesis"], "case_id": case_id, "round": life.counters["round"],
+              "verdict": verdict, "override_verdicts": [], "objections": [], "tests_run": [],
+              "top_contradictions": top, "missing_evidence": missing, "challenger_model": agent_version}
+        self._append(case_id, Submission("HypothesisChallenged", hc, fmt_time(self.led.clock.now_us()), "inferred",
+                                         derived_from=[ev["id"]]), self.ck._who(agent_id))
+        handed = None
+        if verdict != "fail" or life.counters["revised"]:     # a first fail in the round goes to revising (C2)
+            handed = self.hand_in(self.led.life(case_id), agent_id, top)
+        return {"step_id": step["step_id"], "verdict": verdict, "report": report, "handed_in": handed is not None}
+
+
+__all__ = ["Submitter", "challenge_shape", "registry_of", "shape"]
