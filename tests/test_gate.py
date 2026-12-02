@@ -41,7 +41,7 @@ class Echoer:
     def __init__(self, reply="ok"):
         self.sent, self.reply, self.to = [], reply, []
 
-    def __call__(self, text, provider=None):
+    def __call__(self, text, provider=None, thinking=()):
         self.sent.append(text)
         self.to.append(provider)
         return self.reply
