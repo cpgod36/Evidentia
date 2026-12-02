@@ -1,0 +1,6 @@
+# Chỉ tham số chưa có trong kich-ban.yaml. Tỷ lệ và kỳ sụp đọc từ đặc tả.
+version: 1
+initial_payers: 5
+principal: 10000000
+collect_day: 5
+payout_day: 6
