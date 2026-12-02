@@ -284,7 +284,7 @@ class CaseLife:
         later = any(b.kind == a.kind and b.target == a.target and b.seq > a.seq
                     for b in self.actions.values())
         return a.state(self.now if now is None else now, self.dossier, act.reject_need(a.kind, self.verdicts),
-                       act.revoke_need(a.kind), replaced=later)
+                       act.revoke_need(a.kind, a.doubted_at is not None), replaced=later)
 
     def states(self, now: int | None = None) -> dict[str, str]:
         return {aid: self.action_state(aid, now) for aid in self.actions}
@@ -359,6 +359,8 @@ class CaseLife:
             self.drafts = set(p.get("draft_action_ids") or [])
             self.verdicts = (p["c1_verdict"]["top"]["hypothesis_kind"], p["agent_verdict"]["top"]["hypothesis_kind"])
             self.reviewed, self.signatures = {}, {}                    # 4.Q2: a new dossier voids old signatures
+        elif etype == "EvidenceRevalidated" and p["changed"]:
+            self._revalidated(p, at_us)
         elif etype == "RecordAccessed":
             for ref in p.get("refs") or []:
                 if ref in self.dossier_ids:
@@ -378,7 +380,7 @@ class CaseLife:
             self.actions[p["action_id"]] = Action(
                 p["action_kind"], p["target_ref"], int(p["approvals_required"]), p["produced_by"],
                 p["_actor"] if p["produced_by"] == "human" else None, self._dossier_of(p["dossier_id"]), at_us,
-                seq=len(self.actions))
+                seq=len(self.actions), justification=tuple(p["justification"]))
             if p["action_kind"] == act.SAR and self.first_sar_at is None:
                 self.first_sar_at = at_us
         elif etype in ACTION_GROUP and p.get("action_id") in self.actions:
@@ -396,6 +398,18 @@ class CaseLife:
             elif etype == "ReportFiled":
                 a.filed = True
         return None
+
+    def _revalidated(self, p: dict, at_us: int) -> None:
+        """9.A10: a claim of an action's justification changed. Not yet carried out: its approvals are void and it
+        waits to be approved again. A claim now false, or a target that left the cluster (ref = the target), lets
+        one person take a shield down (section 2.5)."""
+        for aid, a in self.actions.items():
+            if p["ref"] not in a.justification and p["ref"] != a.target:
+                continue
+            if self.action_state(aid, at_us) in (act.PENDING, act.APPROVED):
+                a.approvals.clear()
+            if p["result"] == "flips" and a.doubted_at is None:
+                a.doubted_at = at_us
 
     def _dossier_of(self, dossier_id: str) -> tuple[str, int]:
         return self.dossier if self.dossier and self.dossier[0] == dossier_id else (dossier_id, -1)

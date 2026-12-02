@@ -74,6 +74,8 @@ class Action:
     executed: str | None = None          # done | failed
     expires_at: int | None = None
     filed: bool = False
+    justification: tuple[str, ...] = ()
+    doubted_at: int | None = None        # a claim of its justification turned false, or its target left the cluster
 
     @property
     def signers(self) -> set[str]:
@@ -106,10 +108,10 @@ def reject_need(kind: str, verdicts: tuple[str, str] | None) -> int:
     return 2 if kind == WARNING else 1
 
 
-def revoke_need(kind: str) -> int:
-    """Section 2.5: a shield (restriction, warning) is taken down by two people while its claims hold. Recomputing
-    the claims, which lets one person take it down, comes with the execution of section 2.3."""
-    return 2 if kind in (WARNING, RESTRICTION) else 1
+def revoke_need(kind: str, doubted: bool = False) -> int:
+    """Section 2.5: a shield (restriction, warning) is taken down by two people while its claims hold, and by one
+    once a claim of its justification is false or its target left the cluster (9.Q11)."""
+    return 2 if kind in (WARNING, RESTRICTION) and not doubted else 1
 
 
 def differs(outcome: str, verdicts: tuple[str, str]) -> bool:
