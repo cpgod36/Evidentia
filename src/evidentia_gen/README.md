@@ -410,18 +410,29 @@ hay tạo kho riêng `evidentia-dap-an`. Khi nối ở bước sau, bộ sinh c�
 
 `FundBackground(world, load_fund_policy())` gắn vào nguồn ghép trước lần `advance` đầu tiên. Số quỹ đọc
 từ `composition.groups`, theo khóa chính sách `L7_quy_nhom`; khi cơ cấu đã co cho demo thì số quỹ cũng co.
-Không thêm khách. Mỗi nhóm chọn ổn định theo seed 3–6 người góp, một người giữ và một người thụ hưởng
-riêng từ pool cá nhân. Các nhóm có thể trùng người; thành viên mỗi nhóm cố định qua các tuần.
+Không thêm khách và không bịa thiết bị chung. Mỗi nhóm chọn ổn định theo seed 3–6 người góp và một
+người giữ từ pool cá nhân, cùng 1–3 tổ chức đã xác minh sẵn có trong nền (`world._businesses`, gồm shop
+và startup có `BusinessProfileVerified` kết quả `match`). Các nhóm có thể trùng người; thành viên và
+nhóm tổ chức nhận của mỗi quỹ cố định qua các tuần.
 
-Tham số có phiên bản ở `funds.yaml`: góp tối đa 10.000 vào ngày thứ 5, chi vào ngày thứ 6 mỗi hai tuần.
-Khoản góp giới hạn bởi tiền khả dụng thực tế; hết tiền thì không góp, không tự nạp bù. Đây là lựa chọn
-khởi điểm cho quỹ chung mục đích, chưa hiệu chỉnh theo bộ phát hiện hoặc dữ liệu thực.
-Mỗi thao tác có phiên nguồn, dùng chung thao tác chuyển tiền; không ghi nhãn nhóm hay kết luận hợp pháp.
+Tham số có phiên bản ở `funds.yaml` (phiên bản 2):
+- **Quan hệ trước quỹ:** trước `start_week` (tuần 2), tối thiểu `prior_tie_numerator / prior_tie_denominator`
+  (3/4, luôn ≥ 50% kể cả khi tính thêm người giữ) thành viên của mỗi quỹ thực hiện chuyển tiền qua lại thật
+  (`prior_transfer_rounds: 2` lượt trong các tuần 0–1 của 8 tuần nền, mỗi chiều `prior_transfer_amount: 5000`
+  đồng giới hạn ở tiền khả dụng) bằng `Operations.session` và `Operations.transfer`. Các lượt này đặt ngay
+  sau `funding-time` của người gửi và trước giờ chi tiêu tuần nên mọi nhịp thu nhập quy chuẩn (1, 2 và 4 tuần,
+  với kỳ lương trước nền cho pha > 0 và kỳ tuần 0 cho pha 0) đều đủ số dư thật và hoàn tất trước khi quỹ bắt đầu thu.
+- **Thu và chi quỹ:** từ `start_week` (tuần 2), góp tối đa 10.000 vào ngày thứ 5, chi toàn bộ số dư quỹ vào
+  ngày thứ 6 mỗi hai tuần (`pay_period_weeks: 2`), chia đều cho 1–3 tổ chức đã xác minh đã chọn của quỹ
+  (100% ≥ 60% tới ≤ 3 tổ chức đã xác minh; không chi cho cá nhân ngoài nhóm hay hoàn quá số nạp).
+  Khoản góp giới hạn bởi tiền khả dụng thực tế; hết tiền thì không góp, không tự nạp bù. Đây là lựa chọn
+  khởi điểm cho quỹ chung mục đích, chưa hiệu chỉnh theo bộ phát hiện hoặc dữ liệu thực.
 
 Tiền đang giữ được trừ khỏi ngân sách sinh hoạt qua `world.available_balance`. Khi tính khoản chi cá nhân
-hoặc thương mại, nguồn dùng tiền chưa dành cho quỹ. Mỗi kỳ chi chỉ lấy tổng đã nhận của quỹ đó và trả tới
-người thụ hưởng ngoài danh sách người góp/người giữ. Số tiền đã chọn được giữ khi thử lại sau lỗi ghi.
-Lịch dùng cùng EventSchedule và đồng hồ của nền; chia advance không đổi sổ.
+hoặc thương mại, nguồn dùng tiền chưa dành cho quỹ. Mỗi kỳ chi chỉ lấy tổng đã nhận của quỹ đó và chốt
+phân bổ cho các tổ chức nhận trước khi ghi từng giao dịch. Số tiền đã chọn được giữ khi thử lại sau lỗi
+ghi (cả chuyển tiền trước quỹ, góp quỹ và chi quỹ). Lịch dùng cùng `EventSchedule` và đồng hồ của nền;
+chia `advance` không đổi sổ.
 
 ```python
 from evidentia_gen.funds import FundBackground, load_fund_policy
@@ -432,10 +443,10 @@ with ledger.group():
     world.advance(world.policy.end)
 ```
 
-`build_background` mặc định `include_funds=True`, opt-out bằng `False`; bộ đo cũ giữ cờ `--include-funds`. Không dựng hộ
-hụi/bỏ thăm/từ thiện và chưa kết luận rằng lõi nhận đúng các nhóm này. Nhóm được biểu diễn bằng dòng
-tiền lặp; chưa giả lập thêm điện thoại/điểm mở chung để tạo quan hệ quen biết. Chưa có phục hồi trạng thái
-sau khởi động lại hoặc restate sau đính chính/hoàn tiền từ ngoài lớp thao tác quỹ.
+`build_background` mặc định `include_funds=True`, opt-out bằng `False`; bộ đo giữ cờ `--include-funds`.
+Không dựng hộ hụi/bỏ thăm/từ thiện và chưa kết luận rằng lõi nhận đúng hay không báo nhầm các nhóm này.
+Chưa có phục hồi trạng thái sau khởi động lại ở mốc tùy ý ngoài `checkpoint.py`, hoặc restate sau đính
+ chính/hoàn tiền từ ngoài lớp thao tác quỹ.
 
 ### Đo demo có quỹ nhóm
 
@@ -447,16 +458,10 @@ CLI phép đo có thể tái lập đủ 20 tuần ra tệp mới:
 uv run python -m tests.gen.measure_composed_world --profile demo --include-funds --weeks 20 --seed 31 --storage sqlite --group-appends --output luu-tru/demo-funds
 ```
 
-Bộ thu ghi cấu hình profile/quỹ, số quỹ, tổng tiền giữ cuối lượt, số đếm từng loại từng tuần, hash nguồn
-và hash cuối. Kiểm lại toàn bộ tiền/thứ tự bút toán, chuỗi hash, đóng rồi mở lại tệp. Bằng chứng demo có
-quỹ được báo riêng; báo cáo full 32 tuần trước đây không có dòng tiền quỹ và vẫn là bản chụp lịch sử.
-
-Lượt demo có quỹ ngày 02/12/2026, seed31 tinh chỉnh: 388.151 sự kiện, tệp 641.572.864 byte,
-300,44 giây (có kiểm thử khác chạy đồng thời). Ba quỹ nhận 238 khoản góp, chi30 khoản, tổng2.380.000 đồng
-vào và ra cân ở từng quỹ; cuối lượt giữ0. Số dư/thứ tự bút toán và chuỗi hash đạt; đóng/mở lại khớp head.
-[Báo cáo demo có quỹ](../../tests/gen/results/demo-funds-1000-seed31.json) và
-[đối chiếu hoạt động quỹ](../../tests/gen/results/demo-funds-activity-seed31.json).
-Đây chưa phải phép đo RAM hoặc lượt full32tuần có quỹ; không thay bằng chứng so byte quy mô nhỏ.
+Các bản chụp dưới đây là **bản lịch sử thuộc `funds.yaml` phiên bản 1** (trước khi sửa sang chi 1–3 tổ chức
+đã xác minh và chuyển tiền qua lại từ trước); số đo trên phiên bản 2 đang chờ chạy lại:
+- [Báo cáo demo có quỹ (lịch sử v1)](../../tests/gen/results/demo-funds-1000-seed31.json) và
+  [đối chiếu hoạt động quỹ (lịch sử v1)](../../tests/gen/results/demo-funds-activity-seed31.json).
 
 ## Lưu mốc nền và đo RAM khi mở lại
 
@@ -483,19 +488,21 @@ Thư mục kết quả phải mới; không commit tệp SQLite/khóa/checkpoint
 Số RAM là peak working set và peak commit của riêng tiến trình theo
 [GetProcessMemoryInfo](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex).
 Không dùng tracemalloc/cỡ tệp để suy RAM, không coi đây là đo Linux cgroup hoặc toàn bộ máy chủ 1 GB.
-Chưa đo phần lõi phát hiện/API/giao diện. Thời gian có kiểm thử khác chạy đồng thời, không so hiệu năng có cô lập.
+Chưa đo phần lõi phát hiện/API/giao diện.
 
-Kết quả seed 31 ngày 02/12/2026: peak working set khi dựng 159,36 MiB, mở lại và tiến 84 ngày 175,28 MiB;
-peak commit tương ứng 147,67 và 163,97 MiB. Khôi phục 2,14 giây; advance ngày median 1,55 giây, p95 3,36 giây.
-Hai pha cùng hash ở 388.151 sự kiện. [Báo cáo RAM](../../tests/gen/results/demo-memory-seed31.json).
-Tiến trình mới nhưng cache tệp OS có thể còn ấm. Chưa đo lõi/API, Linux cgroup hoặc nhiều phiên cùng lúc,
-nên không kết luận máy chủ 1 GB đủ RAM. Checkpoint chỉ mở lại đúng artifact nền; không dùng checkpoint cũ
-cho sổ đã tiến xa hơn và không cam kết phục hồi ở bất kỳ ngày nào.
+Các bản chụp RAM dưới đây đều thuộc **bản lịch sử (`funds.yaml` v1)**; chưa chạy lại trên v2:
+- [Báo cáo RAM trước rebase (lịch sử v1, có `historical: true`)](../../tests/gen/results/demo-memory-seed31.json)
+- [Báo cáo RAM sau rebase (lịch sử v1)](../../tests/gen/results/demo-memory-rebased-seed31.json)
 
-### Kết quả RAM sau cập nhật main
+## Đo chung bộ sinh quỹ và CoreRun theo ngày
 
-[Báo cáo RAM sau cập nhật main](../../tests/gen/results/demo-memory-rebased-seed31.json): demo 1000 / 20 tuần, build
-peak working set 167.256.064 byte (~159,51 MiB), mở lại + daily 184.381.440 byte (~175,84 MiB), restore 3,81 giây, cuối
-388.151 events / hash `2ac371bb13e4a1a711661028c9ee03e49f803776df9e96439bc41bd22d8f6c0f` khớp hai pha. Đây là đo lại vì
-`ledger.py` đổi, số Windows riêng nguồn, chưa gồm core/API/server; có test chạy đồng thời nên thời gian không cô lập.
-Báo cáo cũ giữ nguyên như lịch sử.
+`tests/gen/measure_funds_core.py` đo riêng và gộp thời gian `perf_counter()` cho `world.advance(until)` và
+`CoreRun.day(until)` qua API công khai của `evidentia.run_core` (`load_setup`, `install`, `CoreRun`),
+không gọi model, không đọc đáp án riêng và không đọc mã nguồn lõi hay gói.
+
+```console
+uv run python -m tests.gen.measure_funds_core --profile demo --seed 31 --storage sqlite --output luu-tru/funds-core-demo
+```
+
+Số đo thực tế của `measure_funds_core.py` và `measure_memory.py` trên `funds.yaml` v2 hiện **chưa chạy**
+(chờ coordinator thực thi và báo cáo); không suy đoán hay khẳng định đạt ngưỡng 2 giây của 12.T23.

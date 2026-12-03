@@ -1,4 +1,6 @@
 {
+  "historical": true,
+  "historical_note": "Bản chụp cũ trước khi rebase lên main (nhánh cũ trước sửa ledger.py và funds.yaml v2). Chỉ giữ làm tư liệu lịch sử, không dùng làm số đo hiện hành.",
   "status": "complete",
   "profile": "demo",
   "seed": 31,
