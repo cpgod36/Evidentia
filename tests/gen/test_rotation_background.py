@@ -59,6 +59,13 @@ def test_S1_S3_rotations_continue_with_normal_income_and_protect_next_dues():
                    for p in postings) == 0
         people = {r.account for r in world.residents}
         assert all(e["payload"]["balance_after"] >= 0 for e in postings if e["payload"]["account_id"] in people)
+        assert [p.key for p in rotation._plans] == ["L1_hui_thuong/0", "L1_hui_thuong/1"]
+        assert [len(p.members) for p in rotation._plans] == [
+            p.policy.members_min + int(world.ids.ref("rotation-size", "L1_hui_thuong", i)[3:], 16) % (
+                p.policy.members_max - p.policy.members_min + 1)
+            for i, p in enumerate(rotation._plans)
+        ]
+        assert all(r._key == f"rotation/{p.key}/{c}" for p in rotation._plans for c, r in p.rings.items())
         for p in rotation._plans:
             assert world.residents[p.members[0]].account in rotation._accounts
             assert rotation.available(world.residents[p.members[0]].account) == rotation.groups.available(
@@ -129,6 +136,8 @@ def test_S1_S3_overlapping_dues_add_and_pools_balance_without_new_income():
     ledger, world, rotation = build(variants=True)
     try:
         overlap = [p for p in rotation._plans if p.policy.count_key == "L5_hui_nhieu_day"]
+        assert [p.key for p in rotation._plans] == [
+            "L1_hui_thuong/0", "L2_hui_bo_tham/0", "L5_hui_nhieu_day/0", "L5_hui_nhieu_day/1"]
         assert len(overlap) == 2 and overlap[0].host == overlap[1].host
         shared = set(overlap[0].members) & set(overlap[1].members)
         assert len(shared) == 2

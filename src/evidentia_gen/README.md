@@ -428,6 +428,8 @@ Mệnh giá 5.000 để tổng nghĩa vụ nhiều dây nằm trong thu nhập t
 trước của một tài khoản bằng tổng phần dành cho từng dây còn hoạt động; từ chối cấu hình vượt ngân sách
 trước khi gắn lịch hoặc thay hook chi tiêu. Mỗi dây vẫn giữ quỹ riêng và cân bằng từng kỳ, không dùng
 tiền của dây mới để trả dây cũ. Các loại L1/L2/L5 được gán chung một lượt, ngoài phần trùng có chủ ý L5.
+Mọi loại dây dùng chung khóa nội bộ theo `count_key/index` cho kích thước, lịch khởi chạy và tên vòng;
+không giữ nhánh riêng cho L1.
 
 Kiểm thử có phép tính tay bỏ giá 10 trên mệnh giá 50, tiền lĩnh 130/140/150, số dư cuối 130/150/170;
 thử lại sau góp/lĩnh đã nhận; nhiều dây chung chân giữ tổng 40.000 cùng tiền quỹ khác; cân bút toán,

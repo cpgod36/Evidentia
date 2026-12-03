@@ -47,7 +47,7 @@ def load_rotation_policy(kind: str = "ordinary") -> RotationPolicy:
 @dataclass
 class _Plan:
     policy: RotationPolicy
-    key: str | int
+    key: str
     host: int
     members: tuple[int, ...]
     cycles: int
@@ -98,9 +98,7 @@ class RotationBackground:
             shared_members = tuple(ranked[offset + 1:offset + 1 + shared]) if shared else ()
             offset += 1 + shared if shared else 0
             for index in range(count):
-                # Giữ nguyên thứ tự/mã L1 cũ; các loại khác có miền HMAC riêng.
-                size_key = (index,) if item.count_key == "L1_hui_thuong" else (item.count_key, index)
-                size = item.members_min + int(world.ids.ref("rotation-size", *size_key)[3:], 16) % (
+                size = item.members_min + int(world.ids.ref("rotation-size", item.count_key, index)[3:], 16) % (
                     item.members_max - item.members_min + 1)
                 if shared:
                     members = shared_members + tuple(ranked[offset:offset + size - shared])
@@ -109,8 +107,7 @@ class RotationBackground:
                     host, *assigned = ranked[offset:offset + size + 1]
                     members = tuple(assigned)
                     offset += size + 1
-                key = index if item.count_key == "L1_hui_thuong" else f"{item.count_key}/{index}"
-                self._plans.append(_Plan(item, key, host, members, horizon // size))
+                self._plans.append(_Plan(item, f"{item.count_key}/{index}", host, members, horizon // size))
         self._accounts: dict[str, list[_Plan]] = {}
         for plan in self._plans:
             for i in plan.members:
