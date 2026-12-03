@@ -22,6 +22,7 @@ export interface DashboardRow {
   case_id: string;
   verdict: string | null;
   typology: string | null;
+  name: string | null;                       // the pack's short name for the kind (2.1)
   labels: Label[];
   data_changed: Num | null;
   signatures: { have: Num; need: Num };
