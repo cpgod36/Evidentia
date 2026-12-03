@@ -15,7 +15,7 @@ from evidentia import fakes
 from evidentia import run_core as rc
 from evidentia.api import models as md
 from evidentia.api.demo import DAY_US, WorldRefused
-from evidentia.canon import canonical
+from evidentia.canon import canonical, parse_time
 from evidentia_gen.background import load_background_policy
 from evidentia_gen.population import PopulationComposition
 from evidentia_server import compose as cp
@@ -171,3 +171,32 @@ def test_the_core_pass_runs_the_agents_on_the_chosen_model_through_the_trial_gat
     t = composer().rebuild("background", model, "clean", 7)
     run = t.step.__self__
     assert run.co is t.co and run.runtime.gate.transport is model.transport and run.runtime.gate.led is t.led
+
+
+def test_C1_the_panel_lists_only_what_the_generator_can_build():
+    cl = client(mn.app(size=TINY, web=None))
+    got = cl.get("/api/world").json()["choices"]
+    assert got == {"scenarios": list(ws.SCENARIOS), "data": list(ws.DATA), "incidents": list(ws.INCIDENTS)}
+    for scenario in got["scenarios"]:
+        for data in got["data"]:
+            r = cl.post("/api/world/rebuild", json={"scenario": scenario, "model": "silent", "data": data, "seed": 3})
+            assert r.status_code == 200 and r.json()["choices"] == got
+    for case in got["incidents"]:
+        assert cl.post("/api/world/incidents", json={"case": case}).status_code == 200
+
+
+def test_the_timeline_starts_at_the_first_background_week():
+    w = composer().first().world.describe()
+    assert w["start"] == parse_time(TINY.policy.baseline_start)
+    assert w["background_weeks"] == 2
+    assert w["now"] - w["start"] == w["background_weeks"] * 7 * DAY_US          # stopped at the time 0 of the scenario
+
+
+def test_the_server_serves_the_built_screens_beside_the_api(tmp_path):
+    (tmp_path / "index.html").write_text("<!doctype html><title>Evidentia</title>", encoding="utf-8")
+    cl = client(mn.app(size=TINY, web=tmp_path))
+    assert "<title>Evidentia</title>" in cl.get("/").text
+    assert cl.get("/api/world").json()["world"]["scenario"] == "background"
+    bare = client(mn.app(size=TINY, web=None))
+    r = bare.get("/")
+    assert r.status_code == 404 and r.json()["code"] == "not_found"

@@ -25,8 +25,9 @@ OPS = (">=", "<=", ">", "<", "=", "exists", "absent", "trend_up", "trend_down")
 NO_THRESHOLD = ("exists", "absent")
 SHORT_IS = {"failed": "failed", "not_evaluable": "not_evaluable", "failed_if_covered": "failed_if_covered"}
 # the fields 3.1 requires in the published payload; the rest may be empty
-REQUIRED = ("typology_id", "version", "indicators", "look_alikes", "predicates", "tool_refs", "finding_kinds",
+REQUIRED = ("typology_id", "name", "version", "indicators", "look_alikes", "predicates", "tool_refs", "finding_kinds",
             "allocation_methods", "detector_refs", "canonical_params", "dossier_template", "action_templates", "labels")
+NAME_MAX = 40                            # the typology's short name, one line on the dashboard (12.G4)
 MAY_BE_EMPTY = ("registry_values", "edge_kinds", "event_schemas", "projection_rules")
 INDICATOR_KEYS = ("is_core", "tools", "expr", "n_min", "short_is", "coverage_basis", "source")
 LOOK_ALIKE_KEYS = ("tests", "explains", "reference_types")
@@ -185,6 +186,10 @@ class Pack:
     predicates: dict[str, dict] = field(default_factory=dict)
     detectors: dict[str, Detector] = field(default_factory=dict)
 
+    @property
+    def name(self) -> str:
+        return self.raw["name"]
+
     def core_indicators(self) -> list[str]:
         return [i for i, x in self.indicators.items() if x.is_core]
 
@@ -247,6 +252,13 @@ def load_pack(doc: dict) -> Pack:
                              parse_expr(text) if text is not None else None, text)
     if set(doc["detector_refs"] or ()) != set(dets):
         raise PackRejected("format", "detector_refs and package.detectors name different detectors")
+    name = doc["name"]
+    if not isinstance(name, str) or not name.strip() or len(name) > NAME_MAX:
+        raise PackRejected("format", f"name is a short text of at most {NAME_MAX} characters")
+    # imported here: the dossier reads packs through the tools
+    from .dossier import FORBIDDEN_TERMS
+    if any(w in name.lower() for w in FORBIDDEN_TERMS):
+        raise PackRejected("format", "name uses a word of policy.forbidden_terms")
     return Pack(tid, int(doc["version"]), doc, inds, las, preds, dets)
 
 
@@ -422,7 +434,7 @@ def payload(pack: Pack, policy_version: str, approved_by: list[str]) -> dict:
     def hashed(m) -> dict:
         return {k: content_hash(v) for k, v in (m or {}).items()}
 
-    out = {"typology_id": pack.typology_id, "version": pack.version, "policy_version": policy_version,
+    out = {"typology_id": pack.typology_id, "name": pack.name, "version": pack.version, "policy_version": policy_version,
            "approved_by": sorted(set(approved_by)),
            "detector_refs": list(raw["detector_refs"]), "dossier_template": raw["dossier_template"],
            "tool_refs": {k: int(v) for k, v in (raw["tool_refs"] or {}).items()},
