@@ -11,7 +11,6 @@ import yaml
 from evidentia.canon import fmt_time
 from evidentia_gen.answers import (
     DEFAULT_CODE_ROOT,
-    VALID_ENTITY_REF_PREFIXES,
     VALID_HYPOTHESIS_KINDS,
     VALID_PROFILES,
     VALID_SCENARIO_IDS,
@@ -34,7 +33,6 @@ K1_SCENARIO_ID = "K1"
 K1_EXPECTED_HYPOTHESIS_KIND: HypothesisKind = "typology"
 K1_EXPECTED_TOP_ID = "ponzi"
 _HEX_CHARS = frozenset("0123456789abcdef")
-_HEAD_HASH_KEYS = ("head_hash", "ledger_head_hash", "hash", "event_hash")
 
 
 def _validate_non_empty_str(value: Any, name: str) -> str:
@@ -86,13 +84,9 @@ def _validate_ledger_head(raw_head: Any) -> tuple[dict[str, Any], str]:
     offset = head.get("ledger_offset")
     if isinstance(offset, bool) or not isinstance(offset, int) or offset <= 0:
         raise ValueError("ledger_head must contain a positive integer ledger_offset")
-    for key in _HEAD_HASH_KEYS:
-        if key in head:
-            return head, _validate_sha256_hex(head[key], f"ledger_head.{key}")
-    hash_keys = [k for k in sorted(head) if k.endswith("_hash") and k != "prev_hash"]
-    if len(hash_keys) == 1:
-        return head, _validate_sha256_hex(head[hash_keys[0]], f"ledger_head.{hash_keys[0]}")
-    raise ValueError("ledger_head must contain a valid 64-character lowercase hex head hash")
+    if "hash" not in head:
+        raise ValueError("ledger_head must contain a valid 64-character lowercase hex head hash")
+    return head, _validate_sha256_hex(head["hash"], "ledger_head.hash")
 
 
 def _resolve_k1_normative_target() -> tuple[str, ExpectedTop]:
@@ -115,13 +109,6 @@ def _resolve_k1_normative_target() -> tuple[str, ExpectedTop]:
                 raise ValueError(f"normative K1 c1 conclusions are ambiguous: {sorted(conclusions)}")
             resolved_id = _validate_non_empty_str(next(iter(conclusions)), "normative K1 c1 id")
     return K1_SCENARIO_ID, ExpectedTop(hypothesis_kind=K1_EXPECTED_HYPOTHESIS_KIND, id=resolved_id)
-
-
-def _to_answer_entity_ref(account_id: str) -> str:
-    checked = _validate_non_empty_str(account_id, "account_id")
-    if checked.startswith(VALID_ENTITY_REF_PREFIXES):
-        return checked
-    return f"acc:{checked}"
 
 
 def _validate_source_structure(
@@ -458,7 +445,7 @@ def build_k1_manifest(
 
     observed_events.sort(key=lambda item: item[0])
     decisive_event_ids = tuple(event_id for _, event_id in observed_events)
-    entity_ids = tuple(_to_answer_entity_ref(acc) for acc in (host_resident.account, *observed_member_accounts))
+    entity_ids = (host_resident.account, *observed_member_accounts)
 
     case = AnswerCase(
         case_id=f"K1:{snapshot.key}",
@@ -555,6 +542,7 @@ def export_k1_answers(
     return seal_answers(
         manifest,
         output_dir,
+        source.world.ops.writer.ledger,
         protected_roots=protected_roots,
         seed_registry=seed_registry,
     )

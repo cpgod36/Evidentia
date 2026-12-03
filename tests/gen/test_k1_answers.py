@@ -11,21 +11,26 @@ from typing import Any
 import pytest
 
 import tests.gen.measure_k1_answers as measure_cli
-from evidentia.ledger import Ledger
+from evidentia.ledger import Identity, Ledger
 from evidentia_gen import SimulatedClock
 from evidentia_gen.answers import (
     DEFAULT_CODE_ROOT,
+    AnswerCase,
+    AnswerManifest,
     AnswerTamperError,
     ExpectedTop,
     ProtectedPathError,
     SealedAnswerRef,
+    seal_answers,
     verify_sealed_answers,
 )
 from evidentia_gen.background import DAY, WEEK, BackgroundPopulation, load_background_policy
 from evidentia_gen.commerce import load_commerce_policy
 from evidentia_gen.k1 import K1Policy, K1Source
 from evidentia_gen.k1_answers import build_k1_manifest, export_k1_answers
+from evidentia_gen.operations import WorldWriter
 from evidentia_gen.population import PopulationComposition
+from evidentia_gen.seed import SeededIds
 from evidentia_gen.seed_registry import REGISTRY_FILENAME, SeedConflictError, SeedRegistry
 
 
@@ -95,12 +100,17 @@ def test_S5_k1_export_membership_real_refs_and_provenance(
         assert ref.seal_path.exists()
         assert registry.get(401) == "tuning"
 
-        manifest = verify_sealed_answers(ref.manifest_path, ref.sha256, seal_path=ref.seal_path)
+        manifest = verify_sealed_answers(
+            ref.manifest_path,
+            ref.sha256,
+            seal_path=ref.seal_path,
+            ledger=ledger,
+        )
         assert manifest.seed == 401
         assert manifest.seed_use == "tuning"
         assert manifest.profile == "demo"
         assert len(manifest.ledger_head_hash) == 64
-        assert manifest.ledger_head_hash in ledger.head().values()
+        assert manifest.ledger_head_hash == ledger.head()["hash"]
 
         provenance = manifest.metadata["provenance"]
         assert provenance["generator_version"] == manifest.generator_version
@@ -120,10 +130,27 @@ def test_S5_k1_export_membership_real_refs_and_provenance(
         assert case.started_at == world.policy.scenario_start
 
         expected_entities = (
-            f"acc:{world.residents[snapshot.host_index].account}",
-            *(f"acc:{world.residents[member_idx].account}" for cohort in snapshot.cohorts for member_idx in cohort),
+            world.residents[snapshot.host_index].account,
+            *(world.residents[member_idx].account for cohort in snapshot.cohorts for member_idx in cohort),
         )
         assert case.entity_ids == expected_entities
+        assert all(entity_id.startswith("id:") and len(entity_id) == 67 for entity_id in case.entity_ids)
+
+        head_offset = ledger.head()["ledger_offset"]
+        party_ids_on_ledger = {
+            event["payload"]["party_id"]
+            for event in ledger.scan(end=head_offset, type_="PartyRegistered")
+        }
+        account_ids_on_ledger = {
+            event["payload"]["account_id"]
+            for event in ledger.scan(end=head_offset, type_="AccountOpened")
+        }
+        assert set(case.entity_ids) <= account_ids_on_ledger
+        assert case.details["host_account_id"] in account_ids_on_ledger
+        assert case.details["host_party_id"] in party_ids_on_ledger
+        for cohort_row in case.details["cohorts"]:
+            assert set(cohort_row["member_account_ids"]) <= account_ids_on_ledger
+            assert set(cohort_row["member_party_ids"]) <= party_ids_on_ledger
 
         recorded_transfer_ids = {
             tid
@@ -174,7 +201,12 @@ def test_S5_k1_partial_horizon_exports_only_observed_facts(tmp_path: Path) -> No
             seed_registry=registry,
             profile="demo",
         )
-        manifest = verify_sealed_answers(ref.manifest_path, ref.sha256, seal_path=ref.seal_path)
+        manifest = verify_sealed_answers(
+            ref.manifest_path,
+            ref.sha256,
+            seal_path=ref.seal_path,
+            ledger=ledger,
+        )
         assert manifest.profile == "demo"
         case = manifest.cases[0]
         assert case.scenario_id == "K1"
@@ -182,8 +214,8 @@ def test_S5_k1_partial_horizon_exports_only_observed_facts(tmp_path: Path) -> No
         assert case.started_at == world.policy.scenario_start
 
         expected_entities = (
-            f"acc:{world.residents[snapshot.host_index].account}",
-            *(f"acc:{world.residents[idx].account}" for cohort in snapshot.cohorts[:2] for idx in cohort),
+            world.residents[snapshot.host_index].account,
+            *(world.residents[idx].account for cohort in snapshot.cohorts[:2] for idx in cohort),
         )
         assert case.entity_ids == expected_entities
         assert len(case.decisive_event_ids) == 4
@@ -211,15 +243,16 @@ def test_T6_k1_hash_verification_rejects_tamper(tmp_path: Path) -> None:
     try:
         registry = SeedRegistry(tmp_path / REGISTRY_FILENAME)
         ref = export_k1_answers(source, tmp_path / "out", seed_use="tuning", seed_registry=registry)
+        assert verify_sealed_answers(ref.manifest_path, ref.sha256, seal_path=ref.seal_path, ledger=ledger).seed == 403
 
         bad_hash = ("0" if ref.sha256[0] != "0" else "1") + ref.sha256[1:]
         with pytest.raises(AnswerTamperError):
-            verify_sealed_answers(ref.manifest_path, bad_hash, seal_path=ref.seal_path)
+            verify_sealed_answers(ref.manifest_path, bad_hash, seal_path=ref.seal_path, ledger=ledger)
 
         original_bytes = ref.manifest_path.read_bytes()
         ref.manifest_path.write_bytes(original_bytes.replace(b'"ponzi"', b'"other"'))
         with pytest.raises(AnswerTamperError):
-            verify_sealed_answers(ref.manifest_path, ref.sha256, seal_path=ref.seal_path)
+            verify_sealed_answers(ref.manifest_path, ref.sha256, seal_path=ref.seal_path, ledger=ledger)
     finally:
         ledger.db.close()
 
@@ -238,6 +271,10 @@ def test_S5_S6_k1_seed_conflict_no_overwrite_and_protected_path(tmp_path: Path) 
         registry = SeedRegistry(tmp_path / REGISTRY_FILENAME)
         out_a = tmp_path / "out_a"
         ref_a = export_k1_answers(source, out_a, seed_use="tuning", seed_registry=registry)
+        assert (
+            verify_sealed_answers(ref_a.manifest_path, ref_a.sha256, seal_path=ref_a.seal_path, ledger=ledger).seed
+            == 404
+        )
         before_manifest = ref_a.manifest_path.read_bytes()
         before_seal = ref_a.seal_path.read_bytes()
 
@@ -593,6 +630,8 @@ def test_S5_k1_cli_non_answer_stdout_and_guards(
     case = manifest.cases[0]
     assert case.scenario_id == "K1"
     assert case.expected_top == ExpectedTop(hypothesis_kind="typology", id="ponzi")
+    assert all(entity_id.startswith("id:") and len(entity_id) == 67 for entity_id in case.entity_ids)
+    assert not any(entity_id.startswith(("acc:", "party:")) for entity_id in case.entity_ids)
     assert "ponzi" not in stdout.lower()
     assert case.case_id not in stdout
     assert case.scenario_id not in stdout
@@ -612,3 +651,202 @@ def test_S5_k1_cli_non_answer_stdout_and_guards(
                 "410",
             ]
         )
+
+
+def test_S5_k1_seal_binds_actual_party_and_account_ids_and_guards_head_and_membership(tmp_path: Path) -> None:
+    ledger, world, _ = _build_small_k1(seed=418)
+    other_ledger, _, other_source = _build_small_k1(seed=419)
+    try:
+        head = ledger.head()
+        head_offset = head["ledger_offset"]
+        other_head = other_ledger.head()
+
+        party_events = ledger.scan(end=head_offset, type_="PartyRegistered")
+        account_events = ledger.scan(end=head_offset, type_="AccountOpened")
+        device_events = ledger.scan(end=head_offset, type_="DeviceBound")
+        point_events = ledger.scan(end=head_offset, type_="OnboardingPointRegistered")
+        other_account_events = other_ledger.scan(end=other_head["ledger_offset"], type_="AccountOpened")
+
+        assert party_events and account_events and device_events and point_events and other_account_events
+
+        actual_party_id = party_events[0]["payload"]["party_id"]
+        actual_account_id = account_events[0]["payload"]["account_id"]
+        device_id = device_events[0]["payload"]["device_id"]
+        point_id = point_events[0]["payload"]["onboarding_point_id"]
+        other_account_id = other_account_events[0]["payload"]["account_id"]
+
+        reg = SeedRegistry(tmp_path / REGISTRY_FILENAME)
+        direct_manifest = AnswerManifest(
+            seed=418,
+            seed_use="tuning",
+            profile="demo",
+            ledger_head_hash=head["hash"],
+            generator_version="evidentia-gen/k1-test",
+            cases=(
+                AnswerCase(
+                    case_id="K1:direct-ledger-ids",
+                    scenario_id="K1",
+                    expected_top=ExpectedTop(hypothesis_kind="typology", id="ponzi"),
+                    started_at=world.policy.scenario_start,
+                    entity_ids=(actual_party_id, actual_account_id),
+                    decisive_event_ids=(),
+                    details={"source": "direct_ledger_scan"},
+                ),
+            ),
+        )
+        direct_ref = seal_answers(
+            direct_manifest,
+            tmp_path / "direct_out",
+            ledger,
+            seed_registry=reg,
+        )
+        verified_direct = verify_sealed_answers(
+            direct_ref.manifest_path,
+            direct_ref.sha256,
+            seal_path=direct_ref.seal_path,
+            ledger=ledger,
+        )
+        assert verified_direct == direct_manifest
+        assert verified_direct.cases[0].entity_ids == (actual_party_id, actual_account_id)
+        assert reg.get(418) == "tuning"
+
+        # Cross-ledger verification of an exported K1 manifest must fail closed.
+        k1_ref = export_k1_answers(
+            other_source,
+            tmp_path / "k1_other_out",
+            seed_use="report",
+            seed_registry=reg,
+            profile="demo",
+        )
+        assert verify_sealed_answers(
+            k1_ref.manifest_path,
+            k1_ref.sha256,
+            seal_path=k1_ref.seal_path,
+            ledger=other_ledger,
+        ).seed == 419
+        with pytest.raises(ValueError):
+            verify_sealed_answers(
+                k1_ref.manifest_path,
+                k1_ref.sha256,
+                seal_path=k1_ref.seal_path,
+                ledger=ledger,
+            )
+
+        # Unknown id:<64 hex>, non-party/non-account ledger IDs, and IDs from another ledger
+        # must fail before creating artifacts or reserving the seed.
+        unknown_entity_id = "id:" + "f" * 64
+        for idx, bad_entity_id in enumerate((unknown_entity_id, device_id, point_id, other_account_id)):
+            bad_manifest = AnswerManifest(
+                seed=420 + idx,
+                seed_use="tuning",
+                profile="demo",
+                ledger_head_hash=head["hash"],
+                generator_version="evidentia-gen/k1-test",
+                cases=(
+                    AnswerCase(
+                        case_id=f"K1:bad-entity-{idx}",
+                        scenario_id="K1",
+                        expected_top=ExpectedTop(hypothesis_kind="typology", id="ponzi"),
+                        started_at=world.policy.scenario_start,
+                        entity_ids=(actual_party_id, bad_entity_id),
+                    ),
+                ),
+            )
+            bad_out = tmp_path / f"bad_entity_{idx}"
+            with pytest.raises(ValueError):
+                seal_answers(bad_manifest, bad_out, ledger, seed_registry=reg)
+            assert not bad_out.exists()
+            assert reg.get(420 + idx) is None
+
+        # Mismatched ledger_head_hash must fail before creating artifacts or reserving the seed.
+        wrong_head_manifest = AnswerManifest(
+            seed=430,
+            seed_use="report",
+            profile="demo",
+            ledger_head_hash=other_head["hash"],
+            generator_version="evidentia-gen/k1-test",
+            cases=(
+                AnswerCase(
+                    case_id="K1:wrong-head",
+                    scenario_id="K1",
+                    expected_top=ExpectedTop(hypothesis_kind="typology", id="ponzi"),
+                    started_at=world.policy.scenario_start,
+                    entity_ids=(actual_party_id, actual_account_id),
+                ),
+            ),
+        )
+        wrong_head_out = tmp_path / "wrong_head_out"
+        with pytest.raises(ValueError):
+            seal_answers(wrong_head_manifest, wrong_head_out, ledger, seed_registry=reg)
+        assert not wrong_head_out.exists()
+        assert reg.get(430) is None
+
+        # Appending a new event invalidates the previously captured head_hash (stale head guard).
+        extra_ids = SeededIds(418)
+        WorldWriter(ledger, Identity("system", "source", "source")).append(
+            [
+                (
+                    "PartyRegistered",
+                    {
+                        "party_id": extra_ids.ref("party", "late-extra"),
+                        "party_kind": "individual",
+                        "display_name": extra_ids.ref("name", "late-extra"),
+                        "phone_token": extra_ids.ref("phone", "late-extra"),
+                    },
+                )
+            ]
+        )
+        stale_manifest = AnswerManifest(
+            seed=431,
+            seed_use="report",
+            profile="demo",
+            ledger_head_hash=head["hash"],
+            generator_version="evidentia-gen/k1-test",
+            cases=(
+                AnswerCase(
+                    case_id="K1:stale-head",
+                    scenario_id="K1",
+                    expected_top=ExpectedTop(hypothesis_kind="typology", id="ponzi"),
+                    started_at=world.policy.scenario_start,
+                    entity_ids=(actual_party_id, actual_account_id),
+                ),
+            ),
+        )
+        stale_out = tmp_path / "stale_head_out"
+        with pytest.raises(ValueError):
+            seal_answers(stale_manifest, stale_out, ledger, seed_registry=reg)
+        assert not stale_out.exists()
+        assert reg.get(431) is None
+
+        # Unpoisoned seed 420 can still be sealed against the updated ledger head.
+        fresh_head = ledger.head()["hash"]
+        valid_after_reject = AnswerManifest(
+            seed=420,
+            seed_use="tuning",
+            profile="demo",
+            ledger_head_hash=fresh_head,
+            generator_version="evidentia-gen/k1-test",
+            cases=(
+                AnswerCase(
+                    case_id="K1:fresh-head-after-reject",
+                    scenario_id="K1",
+                    expected_top=ExpectedTop(hypothesis_kind="typology", id="ponzi"),
+                    started_at=world.policy.scenario_start,
+                    entity_ids=(actual_party_id, actual_account_id),
+                ),
+            ),
+        )
+        fresh_ref = seal_answers(valid_after_reject, tmp_path / "fresh_out", ledger, seed_registry=reg)
+        assert reg.get(420) == "tuning"
+        assert (
+            verify_sealed_answers(
+                fresh_ref.manifest_path,
+                fresh_ref.sha256,
+                seal_path=fresh_ref.seal_path,
+                ledger=ledger,
+            )
+            == valid_after_reject
+        )
+    finally:
+        ledger.db.close()
+        other_ledger.db.close()

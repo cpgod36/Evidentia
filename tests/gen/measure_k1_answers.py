@@ -131,14 +131,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             seed_registry=registry,
             profile=args.profile,
         )
-        verified = verify_sealed_answers(ref.manifest_path, ref.sha256, seal_path=ref.seal_path)
+        verified = verify_sealed_answers(
+            ref.manifest_path,
+            ref.sha256,
+            seal_path=ref.seal_path,
+            ledger=ledger,
+        )
         provenance = verified.metadata.get("provenance", {})
         if (
             verified.seed != args.seed
             or verified.seed_use != seed_use
             or verified.profile != args.profile
             or provenance.get("ledger_head") != ledger.head()
-            or verified.ledger_head_hash not in ledger.head().values()
+            or verified.ledger_head_hash != ledger.head()["hash"]
             or verified.sha256() != ref.sha256
         ):
             raise RuntimeError("sealed answer verification mismatch")
