@@ -441,16 +441,40 @@ factory, chưa đo full/demo có các loại mới hoặc tuyên bố chất lư
 `K3Scenario` và `load_k3_policy()` trong `k3.py` dùng lại `RotatingGroup(bid_max)` (phụ thuộc nền hụi
 ở PR #50) trên dân số nền `BackgroundPopulation`, dùng chung `EventSchedule`, đồng hồ, `Operations` và
 `GroupOperations` (nhận `groups` từ caller hoặc tái sử dụng `GroupOperations` nền nếu đã có).
-Gắn trước `advance`; chọn một người giữ đứng ngoài các chân và 10–15 chân từ cá nhân nền theo HMAC,
-không tạo tài khoản mới và không nạp bù. `available` hook giữ tiền góp tối đa một chu kỳ thu nhập dài
-nhất và từ chối cấu hình không đủ thu nhập trước khi đổi hook hay lịch.
+Bắt buộc khởi tạo trước `advance` (tại `setup_start`, trước giai đoạn làm ấm 8 tuần nền); nếu gọi sau
+khi đồng hồ đã chạy hoặc ngân sách/nhịp thu nhập không đủ cho lịch chuyển người quen và tiền góp thì từ
+chối ngay trước khi đổi hook hay ghi lịch, không ghi sự kiện lùi thời gian.
 
+- **Người quen bằng chuyển tiền thật (PR #61):** chọn một người giữ đứng ngoài các chân và 10–15 chân
+  từ cá nhân nền theo HMAC, không tạo tài khoản mới, không nạp bù và **không dùng chung thiết bị**
+  (tránh 6.D7 loại người trả liên kết khỏi `d1`). Trong giai đoạn nền trước `scenario_start` và trước khi
+  dây bắt đầu, ít nhất tỷ lệ cấu hình (`≥ 50%`) số chân được ghép cặp chuyển tiền hai chiều qua lại
+  bằng tiền khả dụng thật (`available_balance`), xếp lịch ngay sau giờ nhận thu nhập theo chu kỳ/pha
+  của người gửi và trước chi tiêu tuần.
 - **Đọc đặc tả và tham số tự chọn:** khoảng `10–15` chân đọc nghiêm ngặt từ `scenarios.K3.ops` trong
-  `docs/dac-ta/kich-ban.yaml`. Do đặc tả chưa định lượng tiền góp và mức bỏ thăm, `k3.yaml` tự chọn
-  `version: 1`, `stake: 20000`, `bid_max: 4000`, `due_day: 5` (giữ được trong `income_min: 200000`
-  qua 4 tuần dự trữ và sau `inflow_jitter_days: 3`).
-- **Hạn chế và phần chưa làm:** chưa có sự kiện hay trường quan hệ `người quen` trong danh mục sự kiện
-  và nền hiện tại nên chỉ chọn cohort HMAC từ cá nhân nền, không bịa trường quan hệ hoặc sự kiện suy ra.
-  Một vòng hữu hạn chạy từ `scenario_start + due_day * DAY`: ở horizon `demo` 12 tuần, dây 15 chân
-  không bị co số chân hay giả hoàn thành (còn 3 kỳ chưa chạy). Chưa chạy classifier, chưa ghép `build_world`
-  end-to-end và chưa nghiệm thu các tiêu chí `must`/`target` của K3.
+  `docs/dac-ta/kich-ban.yaml`. Do đặc tả chưa định lượng tiền góp, mức bỏ thăm và chi tiết chuyển người
+  quen, `k3.yaml` (`version: 2`) tự chọn `stake: 20000`, `bid_max: 4000`, `due_day: 5`,
+  `acquaintance_share_numerator: 3`, `acquaintance_share_denominator: 5` (60%, ≥ 50% theo 6 mục 4.5),
+  `acquaintance_transfers: 2` (số lần mỗi chiều), `acquaintance_amount_min: 10000`,
+  `acquaintance_amount_max: 30000`, `acquaintance_amount_step: 5000`.
+
+```python
+from evidentia.ledger import Ledger
+from evidentia_gen import SimulatedClock
+from evidentia_gen.background import BackgroundPopulation, load_background_policy
+from evidentia_gen.k3 import K3Scenario, load_k3_policy
+
+world_policy = load_background_policy()
+ledger = Ledger(":memory:", institution_id="inst:synthetic", ledger_kind="synthetic",
+                clock=SimulatedClock(world_policy.setup_start), seed=b"31")
+world = BackgroundPopulation(31, ledger, world_policy)
+k3 = K3Scenario(world, load_k3_policy())  # phải gắn tại setup_start, trước advance warmup
+with ledger.group():
+    world.advance(world_policy.end)
+ledger.db.close()
+```
+
+- **Hạn chế và phần chưa làm:** một vòng hữu hạn chạy từ `scenario_start + due_day * DAY`: ở horizon
+  `demo` 12 tuần, dây 15 chân không bị co số chân hay giả hoàn thành (còn 3 kỳ chưa chạy). Chưa chạy
+  bộ phát hiện (`d1`), `C1+`, chưa ghép `build_world` end-to-end và chưa nghiệm thu `must`/`target`
+  của K3.

@@ -1,8 +1,9 @@
 """Kịch bản K3: một dây hụi thật bỏ thăm có lãi từ dân số nền (10.S1–S4, S7–S9).
 
 Dùng lại RotatingGroup(bid_max) và thao tác nguồn chung; không tạo tài khoản mới
-và không nạp bù. Quan hệ người quen chưa được mô phỏng riêng do danh mục sự kiện
-và thiết kế nền hiện tại chưa có trường hoặc sự kiện hợp đồng cho quan hệ này.
+và không nạp bù. Quan hệ người quen được tạo bằng các lần chuyển tiền hai chiều
+thật giữa các chân trong giai đoạn nền trước khi dây bắt đầu, dùng tiền khả dụng
+thật và không dùng chung thiết bị.
 """
 
 import re
@@ -12,7 +13,9 @@ from pathlib import Path
 
 import yaml
 
-from .background import DAY, WEEK, BackgroundPopulation, Resident
+from evidentia.canon import parse_time
+
+from .background import DAY, SECOND, WEEK, BackgroundPopulation, Resident
 from .groups import GroupOperations
 from .rotation import RotatingGroup
 
@@ -27,12 +30,31 @@ class K3Policy:
     stake: int
     bid_max: int
     due_day: int
+    acquaintance_share_numerator: int
+    acquaintance_share_denominator: int
+    acquaintance_transfers: int
+    acquaintance_amount_min: int
+    acquaintance_amount_max: int
+    acquaintance_amount_step: int
 
     def __post_init__(self):
-        for name in ("version", "members_min", "members_max", "stake", "bid_max", "due_day"):
+        for name in (
+            "version",
+            "members_min",
+            "members_max",
+            "stake",
+            "bid_max",
+            "due_day",
+            "acquaintance_share_numerator",
+            "acquaintance_share_denominator",
+            "acquaintance_transfers",
+            "acquaintance_amount_min",
+            "acquaintance_amount_max",
+            "acquaintance_amount_step",
+        ):
             if type(getattr(self, name)) is not int or getattr(self, name) <= 0:
                 raise ValueError("k3 parameters must be positive integers")
-        if self.version != 1:
+        if self.version != 2:
             raise ValueError("unsupported k3 policy version")
         if not 2 <= self.members_min <= self.members_max:
             raise ValueError("invalid k3 member count range")
@@ -40,6 +62,19 @@ class K3Policy:
             raise ValueError("k3 bid_max must be below stake")
         if self.due_day >= 7:
             raise ValueError("invalid k3 due day")
+        if (
+            self.acquaintance_share_numerator > self.acquaintance_share_denominator
+            or self.acquaintance_share_numerator * 2 < self.acquaintance_share_denominator
+        ):
+            raise ValueError("k3 acquaintance share must be between 1/2 and 1")
+        if self.acquaintance_amount_max < self.acquaintance_amount_min:
+            raise ValueError("invalid k3 acquaintance amount range")
+        min_steps = (
+            self.acquaintance_amount_min + self.acquaintance_amount_step - 1
+        ) // self.acquaintance_amount_step
+        max_steps = self.acquaintance_amount_max // self.acquaintance_amount_step
+        if min_steps > max_steps:
+            raise ValueError("k3 acquaintance amount range has no multiple of step")
 
 
 def _parse_k3_ops(ops: str) -> tuple[int, int]:
@@ -66,9 +101,20 @@ def load_k3_policy(specification: str | Path = _DEFAULT_SPECIFICATION) -> K3Poli
         raise TypeError("specification must declare scenarios.K3")
     members_min, members_max = _parse_k3_ops(scenarios["K3"].get("ops"))
     params = yaml.safe_load(files(__package__).joinpath("k3.yaml").read_text(encoding="utf-8"))
-    expected = {"version", "stake", "bid_max", "due_day"}
+    expected = {
+        "version",
+        "stake",
+        "bid_max",
+        "due_day",
+        "acquaintance_share_numerator",
+        "acquaintance_share_denominator",
+        "acquaintance_transfers",
+        "acquaintance_amount_min",
+        "acquaintance_amount_max",
+        "acquaintance_amount_step",
+    }
     if not isinstance(params, dict) or set(params) != expected:
-        raise ValueError("k3.yaml must declare exactly version, stake, bid_max and due_day")
+        raise ValueError("k3.yaml must declare all required version 2 parameters")
     return K3Policy(
         version=params["version"],
         members_min=members_min,
@@ -76,15 +122,99 @@ def load_k3_policy(specification: str | Path = _DEFAULT_SPECIFICATION) -> K3Poli
         stake=params["stake"],
         bid_max=params["bid_max"],
         due_day=params["due_day"],
+        acquaintance_share_numerator=params["acquaintance_share_numerator"],
+        acquaintance_share_denominator=params["acquaintance_share_denominator"],
+        acquaintance_transfers=params["acquaintance_transfers"],
+        acquaintance_amount_min=params["acquaintance_amount_min"],
+        acquaintance_amount_max=params["acquaintance_amount_max"],
+        acquaintance_amount_step=params["acquaintance_amount_step"],
     )
+
+
+def _acquaintance_pairs(
+    world: BackgroundPopulation,
+    member_indices: tuple[int, ...],
+    policy: K3Policy,
+) -> tuple[tuple[int, int], ...]:
+    size = len(member_indices)
+    needed = (
+        size * policy.acquaintance_share_numerator + policy.acquaintance_share_denominator - 1
+    ) // policy.acquaintance_share_denominator
+    target = max(2, needed)
+    if target % 2 == 1 and target < size:
+        target += 1
+    ordered = sorted(member_indices, key=lambda i: world.ids.ref("k3-acquaintance", i))
+    selected = ordered[:target]
+    pairs = [(selected[i], selected[i + 1]) for i in range(0, len(selected) - 1, 2)]
+    if len(selected) % 2 == 1:
+        pairs.append((selected[-1], selected[0]))
+    return tuple(pairs)
+
+
+def _plan_acquaintance_transfers(
+    world: BackgroundPopulation,
+    pairs: tuple[tuple[int, int], ...],
+    policy: K3Policy,
+) -> tuple[tuple[tuple[int, str, int, int, int], ...], dict[int, int]]:
+    if world.policy.background_weeks < 1:
+        raise ValueError("background horizon cannot support k3 acquaintance history")
+    spend_window = world.policy.spend_min_delay_seconds * SECOND - 1
+    if spend_window < 1:
+        raise ValueError("background spending delay cannot support k3 acquaintance history")
+    min_steps = (
+        policy.acquaintance_amount_min + policy.acquaintance_amount_step - 1
+    ) // policy.acquaintance_amount_step
+    max_steps = policy.acquaintance_amount_max // policy.acquaintance_amount_step
+    baseline = parse_time(world.policy.baseline_start)
+
+    outgoing_by_sender: dict[int, list[tuple[int, int, int]]] = {}
+    for u, v in pairs:
+        for sender, receiver in ((u, v), (v, u)):
+            for k_idx in range(policy.acquaintance_transfers):
+                step = min_steps + int(
+                    world.ids.ref("k3-tie-amount", sender, receiver, k_idx)[3:], 16
+                ) % (max_steps - min_steps + 1)
+                amount = step * policy.acquaintance_amount_step
+                outgoing_by_sender.setdefault(sender, []).append((receiver, k_idx, amount))
+
+    planned: list[tuple[int, str, int, int, int]] = []
+    max_week_out: dict[int, int] = {}
+    for sender, items in outgoing_by_sender.items():
+        period = world._income_periods[sender]
+        phase = world._income_phases[sender]
+        funding_weeks = [w for w in range(world.policy.background_weeks) if (w + phase) % period == 0]
+        slots = funding_weeks if funding_weeks else [0]
+        by_week: dict[int, list[tuple[int, int, int]]] = {}
+        for idx, item in enumerate(items):
+            week = slots[(idx * len(slots)) // len(items)]
+            by_week.setdefault(week, []).append(item)
+        max_week_out[sender] = max(sum(amount for _, _, amount in week_items) for week_items in by_week.values())
+        jitter = world._number("funding-time", sender, high=world.policy.inflow_jitter_days * DAY)
+        for week, week_items in by_week.items():
+            count = len(week_items)
+            if count > spend_window:
+                raise ValueError("background spending delay cannot support k3 acquaintance history")
+            for pos, (receiver, k_idx, amount) in enumerate(week_items):
+                lo = 1 + (pos * spend_window) // count
+                hi = ((pos + 1) * spend_window) // count
+                offset = lo + int(world.ids.ref("k3-tie-time", sender, receiver, k_idx)[3:], 16) % (hi - lo + 1)
+                at = baseline + week * WEEK + jitter + offset
+                if at >= world.policy.scenario_start:
+                    raise ValueError("background horizon cannot support k3 acquaintance history")
+                tie_key = world.ids.ref("k3-tie", sender, receiver, k_idx)
+                if tie_key in world.schedule._keys:
+                    raise ValueError("k3 tie key already scheduled")
+                planned.append((at, tie_key, sender, receiver, amount))
+    return tuple(planned), max_week_out
 
 
 class K3Scenario:
     """Một vòng hụi bỏ thăm có lãi trong pha kịch bản, gắn trước advance.
 
     Chọn người giữ đứng ngoài các chân và 10–15 chân từ cá nhân nền sẵn có
-    theo HMAC; giữ tiền góp qua available hook mà không tạo khách hay nạp bù.
-    Không co số chân khi horizon kịch bản ngắn hơn số chân.
+    theo HMAC; xếp chuyển tiền hai chiều thật giữa các chân trong giai đoạn nền
+    trước khi dây bắt đầu, giữ tiền góp qua available hook mà không tạo khách
+    hay nạp bù. Không co số chân khi horizon kịch bản ngắn hơn số chân.
     """
 
     def __init__(
@@ -126,6 +256,8 @@ class K3Scenario:
         ranked = sorted(pool, key=lambda i: world.ids.ref("k3-assignment", i))
         treasurer_idx = ranked[0]
         member_indices = tuple(ranked[1:1 + size])
+        pairs = _acquaintance_pairs(world, member_indices, policy)
+        planned_ties, max_week_out = _plan_acquaintance_transfers(world, pairs, policy)
         reserve_periods = max(p.period_weeks for p in world.policy.income_profiles)
         existing_rot = getattr(world, "_rotation_background", None)
         for idx in member_indices:
@@ -136,7 +268,8 @@ class K3Scenario:
                 if existing_rot is not None
                 else 0
             )
-            if existing_reserve + policy.stake * min(reserve_periods, size) > world.policy.income_min:
+            needed_budget = existing_reserve + policy.stake * min(reserve_periods, size) + max_week_out.get(idx, 0)
+            if needed_budget > world.policy.income_min:
                 raise ValueError("income cadence, stake or horizon cannot support k3 rotation")
         start_time = world.policy.scenario_start + policy.due_day * DAY
         start_key = world.ids.ref("k3-start")
@@ -153,9 +286,19 @@ class K3Scenario:
         self._member_accounts = frozenset(m.account for m in self.members)
         self.start_time = start_time
         self._ring: RotatingGroup | None = None
+        self._started_ties: set[str] = set()
+        self._completed_ties: set[str] = set()
         self._previous_available = world.available_balance
         world.available_balance = self.available
         world._k3_scenario = self
+        for at, tie_key, sender, receiver, amount in planned_ties:
+            world.schedule.schedule(
+                at,
+                tie_key,
+                lambda tie_key=tie_key, sender=sender, receiver=receiver, amount=amount: self._transfer_tie(
+                    tie_key, sender, receiver, amount
+                ),
+            )
         world.schedule.schedule(start_time, start_key, self._start)
 
     @property
@@ -176,6 +319,19 @@ class K3Scenario:
             reserve = min(self._reserve_periods, self.remaining) * self.policy.stake
             return max(0, value - reserve)
         return value
+
+    def _transfer_tie(self, key: str, sender_idx: int, receiver_idx: int, amount: int) -> None:
+        if key in self._completed_ties:
+            return
+        sender = self.world.residents[sender_idx]
+        receiver = self.world.residents[receiver_idx]
+        if key not in self._started_ties:
+            if self.world.available_balance(sender.account) < amount:
+                raise ValueError("unfunded acquaintance transfer")
+            self._started_ties.add(key)
+        self.world.ops.session(key, sender.account, sender.device, f"resident/{sender_idx}")
+        self.world.ops.transfer(key, sender.account, receiver.account, amount)
+        self._completed_ties.add(key)
 
     def _start(self) -> None:
         if self._ring is not None:

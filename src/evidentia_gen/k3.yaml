@@ -1,6 +1,13 @@
-# Tham số riêng cho K3 do đặc tả chưa định lượng tiền góp, mức bỏ thăm và ngày thu.
+# Tham số riêng cho K3 do đặc tả chưa định lượng tiền góp, mức bỏ thăm, ngày thu
+# và chi tiết chuyển tiền người quen trong giai đoạn nền.
 # Số chân 10–15 đọc trực tiếp từ chuỗi ops của K3 trong docs/dac-ta/kich-ban.yaml.
-version: 1
+version: 2
 stake: 20000
 bid_max: 4000
 due_day: 5
+acquaintance_share_numerator: 3
+acquaintance_share_denominator: 5
+acquaintance_transfers: 2
+acquaintance_amount_min: 10000
+acquaintance_amount_max: 30000
+acquaintance_amount_step: 5000
