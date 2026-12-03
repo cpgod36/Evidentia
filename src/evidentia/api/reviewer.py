@@ -64,6 +64,7 @@ class Trial:
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)   # one call at a time on this world
     world: WorldControl | None = None      # the generator behind a demo world (section 4.1); None: no panel
     model: str | None = None               # the model new agent sessions use (12.C4)
+    model_label: dict | None = None        # what the screens say about it (12.O4): recorded, and on which day
     clock: Clock = field(default_factory=Clock)
     step: Callable[[int], None] | None = None   # one pass of the core at the end of a simulated day (section 4.1)
 
@@ -184,7 +185,8 @@ def open_case(t: Trial, person: str, case_id: str, version: int | None = None) -
             "case_head": t.led.case_head(case_id),
             "conclusions": conclusions(t, person, life),
             "independent": person not in life.signatures and bool(others),
-            "signed": person in life.signatures}
+            "signed": person in life.signatures,
+            "model": t.model_label}
 
 
 # ---------- leave one account out (section 3) ----------

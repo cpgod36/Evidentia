@@ -28,6 +28,7 @@ from starlette.exceptions import HTTPException
 from . import city as ct
 from . import reviewer as rv
 from .demo import Clock, DemoPolicy, WorldRefused, catch_up
+from .models import ModelDesk, utc_day
 from .reviewer import ROLES, ApiError, Trial
 
 COOKIE = "sid"
@@ -170,17 +171,22 @@ def panel(trial: Trial) -> None:
         raise ApiError(404, "not_found")
 
 
-def world_view(trial: Trial) -> dict:
-    return {"world": trial.world.describe(), "model": trial.model,
-            "clock": {"running": trial.clock.running, "speed": trial.clock.speed}}
+def world_view(trial: Trial, models: ModelDesk | None = None, live_left: int | None = None) -> dict:
+    out = {"world": trial.world.describe(), "model": trial.model,
+           "clock": {"running": trial.clock.running, "speed": trial.clock.speed}}
+    if models is not None:                                               # 12.C4, 12.O4, 12.O6
+        out |= {"model_label": trial.model_label, "models": models.choices(), "live_runs_left": live_left}
+    return out
 
 
 def create_app(make_trial: Callable[[], Trial], policy: DemoPolicy | None = None,
                rebuild: Callable[[str, str, str, int], Trial] | None = None,
                now: Callable[[], float] = time.monotonic, poll_seconds: float = 2.0,
-               event_looks: int | None = None) -> FastAPI:
+               event_looks: int | None = None, models: ModelDesk | None = None,
+               today: Callable[[], str] | None = None) -> FastAPI:
     """`poll_seconds`: how often /api/events looks at the trial; `event_looks`: stop after that many looks (tests),
-    None for as long as the viewer stays."""
+    None for as long as the viewer stays. `models`: the panel's models (section 4.1); with it, `rebuild` gets the
+    resolved `models.Model` in place of the model id. `today()`: the server's UTC day, for the live-run count."""
     app = FastAPI(title="Evidentia", docs_url=None, redoc_url=None, openapi_url=None)
     sessions = app.state.sessions = Sessions(make_trial, policy or DemoPolicy(), now)
 
@@ -301,17 +307,22 @@ def create_app(make_trial: Callable[[], Trial], policy: DemoPolicy | None = None
                                  headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
     if rebuild is not None:                                              # 12.C6: no panel code on a real server
-        _panel_routes(app, sessions, rebuild)
+        _panel_routes(app, sessions, rebuild, models, today or utc_day(time.time))
     return app
 
 
-def _panel_routes(app: FastAPI, sessions: Sessions, rebuild: Callable[[str, str, str, int], Trial]) -> None:
+def _panel_routes(app: FastAPI, sessions: Sessions, rebuild: Callable[[str, object, str, int], Trial],
+                  models: ModelDesk | None, today: Callable[[], str]) -> None:
+    def view(trial: Trial, sid: str | None) -> dict:
+        left = models.live.left(sid or "", today()) if models is not None else None
+        return world_view(trial, models, left)
+
     @app.get("/api/world")
     def world(sid: str | None = Cookie(default=None)):
         trial, _ = sessions.get(sid)
         with trial.lock:
             panel(trial)
-            return world_view(trial)
+            return view(trial, sid)
 
     @app.post("/api/world/rebuild")
     def rebuild_world(body: RebuildBody, sid: str | None = Cookie(default=None)):
@@ -321,16 +332,22 @@ def _panel_routes(app: FastAPI, sessions: Sessions, rebuild: Callable[[str, str,
             panel(trial)
             if trial.clock.running:
                 raise ApiError(409, "clock_running")
+            model = body.model
+            if models is not None:                                       # 12.C4, 12.C5, 12.O6: before any send
+                model = models.resolve(body.model, body.scenario, body.seed, sid, today())
             try:
-                new = rebuild(body.scenario, body.model, body.data, body.seed)
+                new = rebuild(body.scenario, model, body.data, body.seed)
             except WorldRefused:
                 raise ApiError(422, "bad_world") from None
             if new.world is None or new.led.ledger_kind != "synthetic":
                 raise ApiError(500, "internal")                         # the panel builds synthetic worlds only
             new.clock = Clock(running=False, speed=trial.clock.speed)
+            if models is not None:
+                models.taken(model, sid, today())
+                new.model, new.model_label = model.id, models.label(model.id)
         sessions.replace(sid, new)
         with new.lock:
-            return world_view(new)
+            return view(new, sid)
 
     @app.post("/api/world/clock")
     def clock(body: ClockBody, sid: str | None = Cookie(default=None)):
@@ -342,7 +359,7 @@ def _panel_routes(app: FastAPI, sessions: Sessions, rebuild: Callable[[str, str,
             c.running, c.speed = body.running, body.speed
             if not c.running:
                 c.since, c.carry = None, 0                               # a pause forgets the part of a day
-            return world_view(trial)
+            return view(trial, sid)
 
     @app.post("/api/world/incidents")
     def incident(body: IncidentBody, sid: str | None = Cookie(default=None)):
@@ -354,7 +371,7 @@ def _panel_routes(app: FastAPI, sessions: Sessions, rebuild: Callable[[str, str,
                 trial.world.inject(body.case, body.target)
             except WorldRefused:
                 raise ApiError(422, "bad_incident") from None
-            return world_view(trial)
+            return view(trial, sid)
 
 
 __all__ = ["create_app"]

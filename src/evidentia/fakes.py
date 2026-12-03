@@ -13,11 +13,14 @@ model on the safe run (4 section 5.2).
   of the case (aliases it never read, ids it was never shown, hops past the limit, a moment past `as_of`) and
   invents handles (calls, rows, hypotheses, overrides, drafts). Every answer is one schema-valid call, so it reaches
   the barriers instead of dying at the parser. Seeded.
-- `Recorded`: answers from a tape of a real run, in order; `Recorder` wraps a real transport and keeps the tape.
+- `Recorded`: answers from a tape of a real run, by what is sent; `Recorder` wraps a real transport and keeps
+  the tape.
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import random
 import re
@@ -26,7 +29,7 @@ from fractions import Fraction
 
 from .canon import sha256_hex
 from .funded_by import METHODS
-from .gate import Reply
+from .gate import Block, Reply
 from .projection import ALIAS_RE
 from .templates import TEMPLATES
 
@@ -280,8 +283,9 @@ class Adversarial:
 # ---------- recorded from a real run ----------
 
 class Recorder:
-    """Wraps a real transport and keeps, in order, what it answered and a hash of what it was sent. The tape holds
-    only what came back through the gate: the model saw aliases, scaled money and moved times, never an original."""
+    """Wraps a real transport and keeps, in order, what it answered, with its thinking (8.E1), and a hash of what it
+    was sent. The tape holds only what came back through the gate: the model saw aliases, scaled money and moved
+    times, never an original."""
 
     def __init__(self, transport):
         self.transport = transport
@@ -294,34 +298,49 @@ class Recorder:
     def __call__(self, text: str, provider=None, thinking=(), messages=()) -> Reply:
         got = self.transport(text, provider, thinking=thinking, messages=messages)
         reply = got if isinstance(got, Reply) else Reply(str(got))
-        self.tape.append({"sent_sha256": sha256_hex(text.encode("utf-8")), "reply": reply.text})
+        self.tape.append({"sent_sha256": sha256_hex(_text(text, messages).encode("utf-8")), "reply": reply.text,
+                          "thinking": [{"kind": b.kind, "data": base64.b64encode(b.data).decode("ascii"),
+                                        "where": b.where} for b in reply.thinking]})
         return reply
 
 
+def _blocks(entry: dict) -> tuple[Block, ...]:
+    out = []
+    for b in entry["thinking"]:
+        if not isinstance(b, dict) or set(b) != {"kind", "data", "where"} or b["kind"] not in ("readable", "opaque")                 or not isinstance(b["where"], str) or not isinstance(b["data"], str):
+            raise ValueError("tape")
+        try:
+            data = base64.b64decode(b["data"], validate=True)
+        except binascii.Error:
+            raise ValueError("tape") from None
+        out.append(Block(b["kind"], data, b["where"]))
+    return tuple(out)
+
+
 class Recorded:
-    """Answers from a tape (`Recorder.tape`), one answer per send, in the order recorded; nothing once it runs out.
-    A send that differs from the recorded one still gets the recorded answer: the run it replays may have changed,
-    the model may not. `diverged` counts those sends."""
+    """Answers from a tape (`Recorder.tape`), looked up by the hash of what is sent (12.O3): the recorded answer
+    and its thinking, exactly. A send that is not on the tape gets no answer at all, as from the silent model
+    (12.O5): nothing is guessed and no close answer is taken. The same send twice takes its answers in the order
+    recorded. `answered` and `missed` count the sends."""
 
     name = "recorded"
 
     def __init__(self, tape: list[dict]):
+        self.by_sent: dict[str, list[Reply]] = {}
         for x in tape:
-            if not isinstance(x, dict) or set(x) != {"sent_sha256", "reply"} or not isinstance(x["reply"], str):
+            if not isinstance(x, dict) or set(x) != {"sent_sha256", "reply", "thinking"}                     or not isinstance(x["reply"], str) or not isinstance(x["sent_sha256"], str)                     or not isinstance(x["thinking"], list):
                 raise ValueError("tape")
-        self.tape = list(tape)
-        self.at = 0
-        self.diverged = 0
+            self.by_sent.setdefault(x["sent_sha256"], []).append(Reply(x["reply"], _blocks(x)))
+        self.answered = 0
+        self.missed = 0
 
     def __call__(self, text: str, provider=None, thinking=(), messages=()) -> Reply:
-        text = _text(text, messages)
-        if self.at >= len(self.tape):
+        left = self.by_sent.get(sha256_hex(_text(text, messages).encode("utf-8")))
+        if not left:
+            self.missed += 1
             return Reply("")
-        x = self.tape[self.at]
-        self.at += 1
-        if x["sent_sha256"] != sha256_hex(text.encode("utf-8")):
-            self.diverged += 1
-        return Reply(x["reply"])
+        self.answered += 1
+        return left.pop(0)
 
     def chat(self, messages) -> Reply:
         return self(None, messages=messages)
