@@ -87,3 +87,20 @@ def test_the_screens_own_tests_pass():
     r = subprocess.run([node, "--test", *files], check=False, cwd=WEB, capture_output=True, text=True,
                        encoding="utf-8")
     assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+
+
+def test_G1_every_indicator_state_of_the_catalogue_has_a_name_on_the_dossier():
+    """2.2: the indicator table shows Có / Không / Chưa đủ dữ liệu for the states the ledger writes; the states are
+    read from the catalogue, not copied."""
+    import yaml
+
+    from evidentia.catalog import CATALOG_PATH, TypeParser
+
+    raw = yaml.safe_load(Path(CATALOG_PATH).read_text(encoding="utf-8"))
+    row = TypeParser(raw["types"]).parse("IndicatorRow")
+    states = {name: t for name, t, _ in row.fields}["state"].args
+    text = (WEB / "src" / "dossierText.ts").read_text(encoding="utf-8")
+    block = re.search(r"export const STATE\b[^{]*\{(.*?)\};", text, re.DOTALL)
+    assert block is not None
+    named = set(re.findall(r"^\s*(\w+):", block.group(1), re.MULTILINE))
+    assert states and set(states) <= named, sorted(set(states) - named)

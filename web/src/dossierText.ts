@@ -27,7 +27,15 @@ export function isEmpty(x: unknown): x is Empty {
 /** Every section is shown; an empty one says why (12 section 2.2). */
 export const emptyText = (e: Empty) => EMPTY[e.empty] ?? EMPTY.no_data;
 
-export const STATE: Record<string, string> = { met: "Có", not_met: "Không", insufficient: "Chưa đủ dữ liệu" };
+/** IndicatorRow.state of the catalogue, and the names of 12 section 2.2. */
+export const STATE: Record<string, string> = {
+  met: "Có",
+  failed: "Không",
+  not_evaluable: "Chưa đủ dữ liệu",
+  explained: "Có giải thích",
+  not_met: "Không",
+  insufficient: "Chưa đủ dữ liệu",
+};
 
 export const CONCLUSIONS: Record<string, string> = {
   suspicious_report: "Đáng ngờ",
