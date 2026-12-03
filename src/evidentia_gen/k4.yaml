@@ -1,0 +1,9 @@
+# Tham số tiền và thời gian chưa định lượng trong đặc tả kịch bản (chính sách có phiên bản).
+version: 2
+period_days: 7
+contribution_amount: 200000
+max_income_share_numerator: 1
+max_income_share_denominator: 5
+first_ring_delay_seconds: 3600
+contribution_spacing_seconds: 1800
+payout_delay_seconds: 3600

@@ -405,3 +405,46 @@ hay tạo kho riêng `evidentia-dap-an`. Khi nối ở bước sau, bộ sinh c�
 `ledger` đã dựng cùng `protected_roots` khi chạy dưới dạng wheel, gắn đúng `profile`,
 `ledger_head_hash = ledger.head()["hash"]`, `started_at` theo đồng hồ giả lập và `entity_ids` là mã
 `id:<64 ký tự hex thường>` lấy trực tiếp từ `PartyRegistered.party_id` / `AccountOpened.account_id` của sổ đó.
+
+## Kịch bản nguồn K4 (`k4.py`, `k4.yaml`)
+
+`load_k4_policy(specification)` đọc các tham số quy phạm từ `scenarios.K4.ops` trong `kich-ban.yaml` bằng parser
+nghiêm ngặt (`người lạ`, `5` chân ban đầu, `6` kỳ, mở mỗi `1` kỳ, thêm `1` chân ở kỳ `2`, phí `3%` dưới dạng
+`Fraction`), ghép với chính sách tiền và thời gian chưa định lượng trong `k4.yaml` (`version: 2`). Hiện dùng mức
+góp `200000` VND/kỳ, tỷ lệ thu nhập tuần tối đa `max_income_share = 1/5` (`max_income_share_numerator: 1`,
+`max_income_share_denominator: 5`, tức người góp phải có thu nhập tuần `>= 5` lần mức góp, tối thiểu `1.000.000`
+VND/tuần ở cấu hình nền mặc định), chu kỳ `7` ngày, trễ mở vòng `3600` giây, giãn cách góp `1800` giây và trễ chi
+`3600` giây để bảo đảm khả năng chi trả không nạp bù và phí `3%` luôn nguyên đồng.
+
+`K4Scenario(world, policy)` gắn trên `BackgroundPopulation` tại `setup_start` bằng thao tác nguồn chung
+(`Operations.session`, `Operations.transfer`, `EventSchedule`) và hàm `available_balance` mở rộng từ
+`background.py`:
+
+- Mỗi kỳ trong chân trời kịch bản mở một dây mới, lấy `1` người giữ quỹ chung ngoài tất cả chân và các cohort
+  `6` cá nhân rời nhau từ tập cá nhân đủ điều kiện thu nhập (`weekly_income * num >= contribution_amount * den`,
+  tức mức góp `<= max_income_share` thu nhập tuần) trong dân số nền hiện có (`select_members`), không tạo thêm
+  khách, không nạp bù tiền mặt và không tự hạ mức góp. Chân trời ngắn chỉ cắt cụt các lượt có thời điểm `>=
+  world.policy.end`, không co quy mô dây.
+- Lịch từng kỳ bắt đầu sau `first_ring_delay_seconds` (`3600` giây), các lượt góp theo thứ tự HMAC giãn cách
+  `contribution_spacing_seconds` (`1800` giây), và lượt chi diễn ra sau lượt góp cuối `payout_delay_seconds`
+  (`3600` giây); mọi khoảng thời gian phải lọt gọn trong một chu kỳ `period_days` (`7` ngày).
+- Quy tắc góp và chọn người lĩnh tự chọn ở bộ sinh: 5 chân ban đầu góp cả 6 kỳ và lĩnh theo thứ tự HMAC ở kỳ
+  1..5; chân thứ 6 gia nhập từ kỳ 2, góp 5 kỳ (kỳ 2..6) và lĩnh ở kỳ 6 (mỗi người lĩnh đúng 1 lần). Đây là
+  quy tắc vận hành tổng hợp, không khẳng định tính công bằng tài chính hay kết luận hợp pháp.
+- Mỗi dây giữ số dư pool riêng, không vay chéo quỹ. Ở mỗi kỳ đã thu đủ (`1.000.000` VND ở kỳ 1, `1.200.000` VND ở
+  kỳ 2..6 với mức mặc định), pool trừ toàn bộ `gross`, chuyển `97%` cho người lĩnh (`970.000` hoặc `1.164.000` VND)
+  và giữ lại `3%` (`30.000` hoặc `36.000` VND) trực tiếp tại tài khoản người giữ quỹ như tiền tự do mà không tạo giao
+  dịch tự chuyển nội bộ.
+- `available_balance` dành riêng `contribution_amount * min(max_income_period, remaining_dues)` cho từng thành
+  viên và tổng số dư các pool đang giữ cho người giữ quỹ; cập nhật kế toán nội bộ và lưu biên nhận idempotent
+  chỉ sau khi `ops.transfer` chấp nhận.
+- `tests/gen/test_k4.py` kiểm tra đọc đặc tả và `k4.yaml` (`version: 2`, `200000` VND, `max_income_share = 1/5`),
+  số học 6 kỳ của dây đầu (`7.000.000` tổng thu, `210.000` phí 3%, `6.790.000` tổng chi ròng), lọc ngưỡng thu nhập
+  `>= 5` lần mức góp, bảo vệ `available_balance`, chặn chi chéo pool, thử lại idempotent sau lỗi ghi, bất biến sổ
+  thô S2/S3/S4, giống byte SQLite/khóa khi chia `advance`, cùng fixture tường minh cỡ nhỏ (`5000` VND) để kiểm tra
+  cắt ngang chân trời.
+- Phạm vi hiện tại là phần nguồn K4 (`source-only`): chưa nối `build_world` của L2 hay bộ nghiệm thu L5 và không đưa
+  công cụ đo lõi ngoài kho vào PR. Kiểm chứng hộp đen bằng `evidentia.run_core` theo hợp đồng `#108` trên cấu hình
+  `demo` (`seed=41`, 70 ngày/10 tuần kịch bản) ghi nhận cụm chứa `host` (`case:98e0315aa45132716a542234`) bật
+  cảnh báo đầu ở ngày 22 (tuổi 3 tròn, gồm `a2`, `a6`, `d1`, `d2`), `c1` ngày 22–28 là `unclassified` và từ ngày
+  29–70 ổn định ở `ponzi` (`0.924`), `ActionRequested = 0`; mới chạy 1 seed cỡ `demo` tới ngày 70, chưa đo cỡ `full`.
