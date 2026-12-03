@@ -42,13 +42,30 @@ def recorded_members(ledger: Ledger, offset: int) -> dict[str, dict[str, dict]]:
     return {k: dict(v["members"]) for k, v in _replay(ledger, offset).items() if v["members"]}
 
 
-def _replay(ledger: Ledger, offset: int) -> dict[str, dict]:
+def version_members(ledger: Ledger, ref: str, offset: int) -> list[dict] | None:
+    """The members of one version of a cluster ("<cluster>@<version>") as recorded up to an offset, each with its
+    tier, in the order of their refs; None when that version was not recorded by then."""
+    cid, _, ver = ref.rpartition("@")
+    got: list[dict] | None = None
+
+    def seen(k: str, cur: dict) -> None:
+        nonlocal got
+        if k == cid and str(cur["version"]) == ver:
+            got = [{"ref": r, "tier": m["tier"]} for r, m in sorted(cur["members"].items())]
+    _replay(ledger, offset, seen)
+    return got
+
+
+def _replay(ledger: Ledger, offset: int, seen=None) -> dict[str, dict]:
+    """Every cluster as recorded up to the offset; `seen(cluster, state)` after each of its events."""
     out: dict[str, dict] = {}
     for h, c in ledger.db.execute("SELECT header, content FROM events WHERE ledger_offset <= ? AND type IN"
                                   " ('EntityResolved','EntityResolutionRevised') ORDER BY ledger_offset", (offset,)).fetchall():
         p = json.loads(c)
         if json.loads(h)["type"] == "EntityResolved":
             out[p["resolved_entity_id"]] = {"version": p["version"], "members": {m["ref"]: m for m in p["members"]}}
+            if seen is not None:
+                seen(p["resolved_entity_id"], out[p["resolved_entity_id"]])
             continue
         cur = out[p["resolved_entity_id"]]
         for m in p["removed_members"]:
@@ -58,6 +75,8 @@ def _replay(ledger: Ledger, offset: int) -> dict[str, dict]:
         for ch in p["tier_changes"]:
             cur["members"][ch["ref"]] = cur["members"][ch["ref"]] | {"tier": ch["to_tier"]}
         cur["version"] = p["new_version"]
+        if seen is not None:
+            seen(p["resolved_entity_id"], cur)
     return out
 
 
