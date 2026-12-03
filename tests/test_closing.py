@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from collections import deque
 
+import pytest
+
 from evidentia import actions as act
 from evidentia.ledger import WriteRejected
 
@@ -151,10 +153,13 @@ def replay(origin: tuple[bool, bool], path: tuple[str, ...]) -> Life:
     return L
 
 
-def explore():
+ORIGINS = [(s, w) for s in (False, True) for w in (False, True)]
+
+
+def explore(origins=ORIGINS):
     """Breadth first over configurations; each one remembers one path that reaches it."""
     seen: dict[tuple, tuple] = {}
-    for origin in [(s, w) for s in (False, True) for w in (False, True)]:
+    for origin in origins:
         seen.setdefault(config(replay(origin, ())), (origin, ()))
     queue, edges = deque(seen), {}
     while queue:
@@ -182,8 +187,11 @@ def explore():
     return seen, edges
 
 
-def test_T41_no_end_of_a_case_is_stuck():
-    seen, edges = explore()
+@pytest.mark.parametrize("origin", ORIGINS, ids=lambda o: f"sar{int(o[0])}_warn{int(o[1])}")
+def test_T41_no_end_of_a_case_is_stuck(origin):
+    """One origin per test, so the four run side by side: what is reachable from all four is the union of what is
+    reachable from each, so no state is left out."""
+    seen, edges = explore([origin])
     closed = {c for c in seen if c[0] == "closed"}
     good, grew = set(closed), True
     while grew:                                       # closable by people's decisions alone
