@@ -18,7 +18,7 @@
 | `src/evidentia/`, `tests/` (trừ hai thư mục con bên dưới) | Cao |
 | `web/` (giao diện, tạo sau) | Cao |
 | `docs/dac-ta/`, `docs/thiet-ke.md` | Cao; Long đề xuất sửa qua PR |
-| `src/evidentia_gen/`, `tests/gen/` (bộ sinh) | Long |
+| `src/evidentia_gen/`, `tests/gen/` (bộ sinh) | Long; riêng nguồn K5–K7 (`k5.py`, `k6.py`, `k7.py` và test của chúng) là Cao |
 | `src/evidentia_ref/`, `tests/ref/` (cài đặt thứ hai) | Long |
 | `do-model/` (bộ đo model và kết quả đo) | Chung |
 | Kho `evidentia-dap-an` (đáp án, riêng tư) | Long tạo, mời Cao |
@@ -166,6 +166,7 @@ Chi tiết giao diện nối sẽ ghi vào đây khi Cao xong phần 8.
 | 7 | Cổng ra, nối Gemini và Ollama | Phần 8 |
 | 8 | Hồ sơ, hành động, đóng vụ | Phần 9 |
 | 9 | Giao diện người duyệt và API | Phần 12 |
+| 10 | Nguồn kịch bản K5, K6, K7 của L2, nhận từ Long (#98) | Phần 10, `kich-ban.yaml` |
 | — | Review và merge mọi PR | AGENTS.md mục 1 |
 
 ## Tiến độ
@@ -186,3 +187,16 @@ Chi tiết giao diện nối sẽ ghi vào đây khi Cao xong phần 8.
 | L1. Đo máy | Long | Xong, đã ở `main` (#9) |
 | L2. Bộ sinh | Long | Nền, dân số đủ 10.000 khách và shop đã ở `main` (#13, #27, #28, #30, #33, #38); còn `profile` (10.S9) và kịch bản |
 | L3, L4 | Long | Chưa bắt đầu |
+| Nguồn K5–K7 | Cao | PR: K5 #100, K6 #101, K7 #102 |
+
+### Nguồn K5–K7 do người viết lõi viết
+
+Theo #98, Cao viết ba nguồn này. Vì người viết lõi viết cả thế giới của chúng, lỗi đọc đặc tả của lõi có thể lặp lại trong ba ca này mà không lộ ra. Để bù:
+
+- Long review các PR K5–K7, đối chiếu với `kich-ban.yaml` và phần 10. Long chỉ đọc mã bộ sinh, không đọc lõi.
+- Mọi con số `target` của K5–K7 ghi kèm: "nguồn do người viết lõi viết".
+- Không chỉnh ngưỡng của lõi theo K5–K7, trừ trên seed tinh chỉnh (10.S6).
+- Nguồn K5–K7 không sửa `answers.py`, `seed_registry.py`, K1–K4 hay lớp gộp. Nhãn cho đáp án L3 theo dạng Long chọn
+  ở #98: mỗi nguồn có `snapshot()` chỉ đọc, bất biến; bộ xuất L3 của Long đọc nó.
+- Riêng phần startup chung của `background.py` (tài khoản merchant và kết chuyển hằng tuần cho mọi startup), Cao sửa
+  trong #100, theo đồng ý của Long ở #98.

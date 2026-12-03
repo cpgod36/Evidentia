@@ -10,6 +10,7 @@ import yaml
 class CommercePolicy:
     version: int
     shop_mcc: str
+    startup_mcc: str
     shop_activity: str
     startup_activity: str
     shop_channel: str

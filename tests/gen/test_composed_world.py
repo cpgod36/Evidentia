@@ -42,7 +42,7 @@ def test_S3_composed_world_registers_every_customer_once_and_uses_correct_busine
         assert Counter(party_kinds[p["holder_party_id"]] for p in openings) == {"individual": 8, "organization": 4}
         merchants = ledger.scan(type_="MerchantOnboarded")
         assert {e["payload"]["settlement_account_id"] for e in merchants} == {
-            world.residents[i].account for i in world.layout.shops}
+            world.residents[i].account for i in world.layout.shops} | set(world.settlements.values())
         declarations = ledger.scan(type_="BusinessProfileDeclared")
         verifications = ledger.scan(type_="BusinessProfileVerified")
         assert len(declarations) == len(verifications) == 4
@@ -125,8 +125,9 @@ def test_S4_organization_onboarding_retries_without_duplicate_accounts_or_profil
             world.advance(world.policy.scenario_start)
         assert rejected
         world.advance(world.policy.scenario_start)
-        assert len(ledger.scan(type_="AccountOpened")) == world.policy.population + 1  # gồm clearing nội bộ
-        assert len(ledger.scan(type_="MerchantOnboarded")) == 3
+        # gồm clearing nội bộ và tài khoản merchant của startup
+        assert len(ledger.scan(type_="AccountOpened")) == world.policy.population + 2
+        assert len(ledger.scan(type_="MerchantOnboarded")) == 4
         assert len(ledger.scan(type_="BusinessProfileDeclared")) == 4
         assert len(ledger.scan(type_="BusinessProfileVerified")) == 4
         assert_bookkeeping(ledger)

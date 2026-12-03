@@ -38,8 +38,9 @@ def test_T18_demo_world_has_exact_customer_count_and_full_twenty_week_horizon():
         with ledger.group():
             world.advance(policy.end)
         assert len(world.residents) == 1000
-        assert len(ledger.scan(type_="AccountOpened")) == 1001  # thêm clearing, không phải khách
-        assert len(ledger.scan(type_="MerchantOnboarded")) == 30
+        # thêm clearing và tài khoản merchant của một startup, không phải khách
+        assert len(ledger.scan(type_="AccountOpened")) == 1002
+        assert len(ledger.scan(type_="MerchantOnboarded")) == 31
         assert len(ledger.scan(type_="BusinessProfileDeclared")) == 31
         assert clock.now_us() == policy.end
         assert ledger.verify_chain()

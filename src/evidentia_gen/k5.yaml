@@ -1,0 +1,16 @@
+# Chỉ tham số chưa có trong kich-ban.yaml. Số nhà đầu tư và kỳ bắt đầu cổ tức đọc từ đặc tả.
+# Phân bố khởi điểm do Cao chọn, không hiệu chỉnh theo bộ phát hiện.
+version: 1
+ticket_min: 1000000        # mỗi nhà đầu tư góp một lần một số trong khoảng, chọn HMAC, chặn ở số dư lúc góp
+ticket_max: 5000000
+ticket_step: 500000
+invest_periods: 2          # nhà đầu tư góp rải trong các kỳ đầu
+initial_customers: 10      # khách mới ở kỳ 1
+customer_growth: "1/5"     # khách mới tăng 20% mỗi kỳ; khách cũ mua lại mỗi kỳ
+price: 200000              # mỗi lần mua
+supplier_share: "2/5"      # chi nhà cung cấp trên doanh thu khách của kỳ
+dividend_share: "1/2"      # cổ tức trên lãi gộp (doanh thu khách trừ chi nhà cung cấp) của kỳ trước
+invest_day: 1
+sale_day: 2
+supplier_day: 4
+dividend_day: 6

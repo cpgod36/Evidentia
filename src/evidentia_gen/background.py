@@ -3,6 +3,7 @@
 from dataclasses import dataclass, fields
 from fractions import Fraction
 from importlib.resources import files
+from types import MappingProxyType
 
 import yaml
 
@@ -196,6 +197,11 @@ class BackgroundPopulation:
         self.residents = tuple(Resident(self.ids.ref("account", f"resident/{i}"),
                                         self.ids.ref("party", f"resident/{i}"),
                                         self.ids.ref("device", f"resident/{i}")) for i in range(policy.population))
+        # Startup bán qua merchant từ lúc mở: doanh thu vào tài khoản thanh toán merchant rồi kết chuyển về
+        # tài khoản current mỗi tuần. Startup nào cũng vậy, để tài khoản merchant không là dấu vân tay của ca.
+        self.settlements = MappingProxyType({i: self.ids.ref("account", f"resident/{i}/settlement")
+                                             for i in self._startups})
+        self.merchants = MappingProxyType({i: self.ids.ref("merchant", f"resident/{i}") for i in self._businesses})
         self._expense_amounts: dict[str, int] = {}
         self._income_periods = tuple(policy.income_profiles[self._weighted_index(
             "income-profile", i, weights=tuple(profile.weight for profile in policy.income_profiles)
@@ -254,6 +260,10 @@ class BackgroundPopulation:
             self.ops.verify_business_profile(
                 key, profile, method="site_visit", verifier_key=f"business/{i % commerce.verifier_count}",
                 fields=list(spec.fields["verified_fields"].type.args[0].args))
+            if not shop:
+                settlement = self.ops.account(f"{key}/settlement", party, self._points[index], channel=point.channel,
+                                              kind="merchant_settlement")
+                self.ops.merchant(key, settlement, mcc=commerce.startup_mcc)
 
     def _weekly_income(self, i: int) -> int:
         policy = self.policy
@@ -332,6 +342,9 @@ class BackgroundPopulation:
             client = self._number("business-client", i, week, high=policy.external_client_count - 1)
             self.schedule.schedule(at, self.ids.ref("business-revenue", i, week), lambda i=i, week=week,
                                    amount=amount, client=client: self._business_revenue(i, week, amount, client))
+            if i in self.settlements:
+                self.schedule.schedule(at + policy.payout_delay_seconds * SECOND // 2, self.ids.ref("settle", i, week),
+                                       lambda i=i, week=week: self._settle(i, week))
             employee = self._people[self._number("employee", i, high=len(self._people) - 1)]
             payroll = int(amount * Fraction(policy.payroll_numerator, policy.payroll_denominator))
             self.schedule.schedule(at + policy.payout_delay_seconds * SECOND, self.ids.ref("payroll", i, week),
@@ -347,29 +360,41 @@ class BackgroundPopulation:
         key = f"business/{i}/{week}"
         resident = self.residents[i]
         self.ops.session(key, resident.account, resident.device, f"resident/{i}")
-        self.ops.deposit(key, resident.account, amount, clearing=self._clearing,
+        self.ops.deposit(key, self.settlements.get(i, resident.account), amount, clearing=self._clearing,
                          external_key=f"business/{i}/client/{client}")
 
-    def _pay_supplier(self, key: str, i: int, supplier: int, desired: int) -> None:
+    def _settle(self, i: int, week: int) -> str | None:
+        """Kết chuyển cả số dư tài khoản merchant của startup về tài khoản current; số chốt ở lần thử đầu."""
+        key, settlement = f"settle/{i}/{week}", self.settlements[i]
+        if key not in self._expense_amounts:
+            self._expense_amounts[key] = self.ops.balance(settlement)
+        amount = self._expense_amounts[key]
+        return self.ops.transfer(key, settlement, self.residents[i].account, amount) if amount else None
+
+    def _pay_supplier(self, key: str, i: int, supplier: int, desired: int) -> str | None:
+        """Chi ra nhà cung cấp ngoài; trả mã chuyển khoản, hoặc None khi số dư không còn gì."""
         resident = self.residents[i]
         amount = self._expense_amount(key, i, desired)
-        if amount:
-            self.ops.session(key, resident.account, resident.device, f"resident/{i}")
-            self.ops.pay_external(key, resident.account, amount, clearing=self._clearing,
-                                  external_key=f"supplier/{supplier}")
+        if not amount:
+            return None
+        self.ops.session(key, resident.account, resident.device, f"resident/{i}")
+        return self.ops.pay_external(key, resident.account, amount, clearing=self._clearing,
+                                     external_key=f"supplier/{supplier}")
 
     def _expense_amount(self, key: str, i: int, desired: int) -> int:
         if key not in self._expense_amounts:
             self._expense_amounts[key] = min(desired, self.ops.balance(self.residents[i].account))
         return self._expense_amounts[key]
 
-    def _spend(self, key: str, i: int, target: str, desired: int, *, rail: str = "internal") -> None:
+    def _spend(self, key: str, i: int, target: str, desired: int, *, rail: str = "internal") -> str | None:
+        """Chuyển từ tài khoản chính của i; trả mã chuyển khoản, hoặc None khi số dư không còn gì."""
         resident = self.residents[i]
         # Chốt số tiền ở lần thử đầu; lỗi ghi rồi thử lại không tính lại theo số dư mới.
         amount = self._expense_amount(key, i, desired)
-        if amount:
-            self.ops.session(key, resident.account, resident.device, f"resident/{i}")
-            self.ops.transfer(key, resident.account, target, amount, rail=rail)
+        if not amount:
+            return None
+        self.ops.session(key, resident.account, resident.device, f"resident/{i}")
+        return self.ops.transfer(key, resident.account, target, amount, rail=rail)
 
     def _fund(self, i: int, week: int, amount: int) -> None:
         key = f"activity/{i}/{week}"
