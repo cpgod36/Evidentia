@@ -122,6 +122,20 @@ def labels(life, d: dict) -> list[str]:
     return out
 
 
+def kind_name(t: Trial, p: dict, top: dict | None) -> str | None:
+    """2.1: the pack's short name for what the agent concluded: the typology's `name`, or the look-alike's. None
+    for a legitimate pattern no pack names, for "unclassified", and for a sealed case (the screens say those)."""
+    if top is None:
+        return None
+    runs = [t.tb.packs.get((tid, v)) for tid, v in sorted((p.get("typology_versions") or {}).items())]
+    packs = [r.pack for r in runs if r is not None]
+    if top["hypothesis_kind"] == "typology":
+        return next((pk.name for pk in packs if pk.typology_id == top["id"]), None)
+    if top["hypothesis_kind"] == "look_alike":
+        return next((pk.look_alikes[top["id"]].name for pk in packs if top["id"] in pk.look_alikes), None) or None
+    return None
+
+
 def row(t: Trial, life, d: dict) -> dict:
     p = d["payload"]
     top = None if life.read_mode == "sealed" else p["agent_verdict"]["top"]
@@ -133,6 +147,7 @@ def row(t: Trial, life, d: dict) -> dict:
     return {"case_id": life.case_id,
             "verdict": top["hypothesis_kind"] if top else None,
             "typology": top["id"] if top and top["hypothesis_kind"] == "typology" else None,
+            "name": kind_name(t, p, top),
             "labels": labels(life, d),
             "data_changed": num(life.counters["revisit"], "count", d["id"]) if life.counters["revisit"] else None,
             "signatures": {"have": num(len(life.signatures), "count", d["id"]),
