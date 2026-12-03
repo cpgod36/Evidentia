@@ -60,6 +60,32 @@ def _payout_due_at(k2: K2Scenario, ring_index: int, payout_slot: int) -> int:
     )
 
 
+def _assert_payout_transfers_in_ledger(ledger: Ledger, k2: K2Scenario) -> None:
+    initiated_by_transfer = {
+        event["payload"]["transfer_id"]: event["payload"]
+        for event in ledger.scan(type_="TransferInitiated")
+    }
+    postings_by_transfer: dict[str, dict[str, tuple[str, int]]] = {}
+    for event in ledger.scan(type_="PostingRecorded"):
+        p = event["payload"]
+        postings_by_transfer.setdefault(p["transfer_id"], {})[p["direction"]] = (p["account_id"], p["amount"])
+
+    expected_payout = k2.payout_amount()
+    seen_slots: set[tuple[int, int]] = set()
+    for ring_index, payout_slot, transfer_id, amount in k2.payout_transfers:
+        assert (ring_index, payout_slot) not in seen_slots
+        seen_slots.add((ring_index, payout_slot))
+        assert amount == expected_payout
+        expected_recipient = k2.rings[ring_index].members[payout_slot].account
+        initiated = initiated_by_transfer[transfer_id]
+        assert initiated["from_ref"] == k2.operator.account
+        assert initiated["to_ref"] == expected_recipient
+        assert initiated["amount"] == expected_payout
+        postings = postings_by_transfer[transfer_id]
+        assert postings["debit"] == (k2.operator.account, expected_payout)
+        assert postings["credit"] == (expected_recipient, expected_payout)
+
+
 def _assert_ledger_conservation(ledger: Ledger, population: BackgroundPopulation, k2: K2Scenario) -> None:
     accounts = {resident.account for resident in population.residents}
     balances: dict[str, int] = {}
@@ -97,6 +123,7 @@ def _assert_ledger_conservation(ledger: Ledger, population: BackgroundPopulation
     assert event_out == sum(r.paid_out for r in k2.rings)
     assert k2.pool_cash == event_in - event_out >= 0
     assert population.ops.balance(k2.operator.account) >= k2.pool_cash
+    _assert_payout_transfers_in_ledger(ledger, k2)
     assert ledger.verify_chain()
 
 
@@ -162,10 +189,9 @@ def test_S1_hand_calculated_multi_ring_cross_funding_and_nonnegative_balances():
         assert k2.rings[1].contributed == 600_000
         assert k2.rings[1].paid_out == 690_000
         # Dây 2 (mở kỳ 4: kỳ 4,5 góp 2*200k = 400k; kỳ 5 đến hạn trả 230k nhưng quỹ chỉ còn 220k).
-        # Không dừng khi thiếu quỹ: nghĩa vụ được giữ lại trong unpaid_payouts, không collapse.
+        # Không dừng khi thiếu quỹ: nghĩa vụ được giữ lại trong unpaid_payouts và các kỳ sau vẫn chạy.
         assert k2.rings[2].contributed == 400_000
         assert k2.rings[2].paid_out == 0
-        assert k2.collapsed is False
         assert k2.unpaid_payouts == ((2, 0, k2.rings[2].members[0].account, 230_000),)
         # Tổng thu 1_600_000, tổng chi thực tế 1_380_000, còn lại 220_000 >= 0; thiếu 10_000 cho nghĩa vụ 230_000.
         assert k2.pool_cash == sum(r.contributed - r.paid_out for r in k2.rings) == 220_000
@@ -189,7 +215,6 @@ def test_S1_hand_calculated_cross_funding_deficit_covered_by_new_ring():
         k2 = K2Scenario(population, policy, open_every_periods=2, bonus_rate=Fraction(15, 100))
         population.advance(population.policy.end)
 
-        assert k2.collapsed is False
         assert len(k2.rings) == 4
         assert [ring.open_period for ring in k2.rings] == [0, 2, 4, 6]
         assert k2.unpaid_payouts == ()
@@ -217,14 +242,14 @@ def test_S1_shortage_retains_unpaid_and_pays_late_fifo_on_cadence():
 
         start = population.policy.scenario_start
         population.advance(start + 5 * WEEK)
-        assert k2.collapsed is False
         assert len(k2.rings) == 5
+        assert [ring.open_period for ring in k2.rings] == [0, 1, 2, 3, 4]
         assert k2.pool_cash == 150_000
         assert k2.unpaid_payouts == ((3, 0, k2.rings[3].members[0].account, 450_000),)
 
         population.advance(start + 6 * WEEK)
-        assert k2.collapsed is False
         assert len(k2.rings) == 6
+        assert [ring.open_period for ring in k2.rings] == [0, 1, 2, 3, 4, 5]
         assert k2.pool_cash == 0
         assert k2.unpaid_payouts == (
             (3, 1, k2.rings[3].members[1].account, 450_000),
@@ -232,8 +257,8 @@ def test_S1_shortage_retains_unpaid_and_pays_late_fifo_on_cadence():
         )
 
         population.advance(population.policy.end)
-        assert k2.collapsed is False
         assert len(k2.rings) == 7
+        assert [ring.open_period for ring in k2.rings] == [0, 1, 2, 3, 4, 5, 6]
         assert k2.pool_cash == 300_000
         assert k2.unpaid_payouts == (
             (2, 3, k2.rings[2].members[3].account, 450_000),
@@ -271,6 +296,40 @@ def test_S1_shortage_retains_unpaid_and_pays_late_fifo_on_cadence():
         ledger.db.close()
 
 
+def test_S1_payout_transfers_in_ledger_reach_scheduled_ring_members():
+    # Kiểm chứng ở mức sổ cái cho cả hốt đúng hạn và trả muộn FIFO:
+    # mọi giao dịch trong payout_transfers phải xuất phát từ chủ hụi tới đúng rings[r].members[slot].account.
+    ledger, population = _make_world(seed=31, population_size=120, background_weeks=2, scenario_weeks=7)
+    policy = _small_k2_policy(members_per_ring=4, contribution_amount=100_000, min_member_weekly_income=400_000)
+    try:
+        population.advance(population.policy.scenario_start)
+        k2 = K2Scenario(population, policy, open_every_periods=1, bonus_rate=Fraction(1, 2))
+        population.advance(population.policy.end)
+
+        assert k2.payout_transfers
+        assert k2.unpaid_payouts
+        _assert_payout_transfers_in_ledger(ledger, k2)
+
+        completed_times = {
+            event["payload"]["transfer_id"]: parse_time(event["occurred_at"])
+            for event in ledger.scan(type_="TransferCompleted")
+        }
+        on_time_count = 0
+        late_count = 0
+        for ring_index, payout_slot, transfer_id, _ in k2.payout_transfers:
+            due_at = _payout_due_at(k2, ring_index, payout_slot)
+            if completed_times[transfer_id] == due_at:
+                on_time_count += 1
+            else:
+                assert completed_times[transfer_id] > due_at
+                late_count += 1
+        assert on_time_count > 0
+        assert late_count > 0
+        _assert_ledger_conservation(ledger, population, k2)
+    finally:
+        ledger.db.close()
+
+
 @pytest.mark.parametrize(
     ("cadence", "bonus"),
     [
@@ -291,8 +350,8 @@ def test_k2_variants_cadence_and_bonus_rates(cadence, bonus):
         population.advance(population.policy.end)
 
         expected_rings = (17 + cadence - 1) // cadence
-        assert k2.collapsed is False
         assert len(k2.rings) == expected_rings
+        assert [ring.open_period for ring in k2.rings] == list(range(0, 17, cadence))
         assert (17 - 1) - k2.rings[0].open_period == 16
         expected_due = sum(
             max(0, min(ring.open_period + policy.members_per_ring, 16) - ring.open_period)
@@ -331,7 +390,6 @@ def test_k2_default_source_reaches_age_16_for_all_t12_variants(cadence, bonus):
             population.advance(population.policy.end)
 
         expected_rings = (17 + cadence - 1) // cadence
-        assert k2.collapsed is False
         assert len(k2.rings) == expected_rings
         assert [ring.open_period for ring in k2.rings] == list(range(0, 17, cadence))
         assert (17 - 1) - k2.rings[0].open_period == 16
@@ -365,10 +423,15 @@ def test_k2_default_policy_runs_with_background_population():
         population.advance(population.policy.scenario_start)
         k2 = K2Scenario(population, policy, open_every_periods=2, bonus_rate=Fraction(15, 100))
         population.advance(population.policy.end)
-        assert k2.collapsed is False
         assert len(k2.rings) == 6
-        assert k2.pool_cash >= 0
-        assert ledger.verify_chain()
+        assert [ring.open_period for ring in k2.rings] == [0, 2, 4, 6, 8, 10]
+        expected_due = sum(
+            max(0, min(ring.open_period + policy.members_per_ring, 11) - ring.open_period)
+            for ring in k2.rings
+        )
+        assert len(k2.payout_transfers) + len(k2.unpaid_payouts) == expected_due
+        assert len(k2.payout_transfers) > 0
+        _assert_ledger_conservation(ledger, population, k2)
     finally:
         ledger.db.close()
 
@@ -424,13 +487,13 @@ def test_S1_shortage_retains_unpaid_without_stopping_or_negative_balances():
         k2 = K2Scenario(population, policy, open_every_periods=2, bonus_rate=Fraction(15, 100))
         population.advance(population.policy.end)
 
-        assert k2.collapsed is False
+        assert len(k2.rings) == 3
+        assert [ring.open_period for ring in k2.rings] == [0, 2, 4]
         assert k2.unpaid_payouts == ((2, 0, k2.rings[2].members[0].account, 230_000),)
         assert sum(r.contributed for r in k2.rings) == 1_600_000
         assert sum(r.paid_out for r in k2.rings) == 1_380_000
         assert k2.pool_cash == 220_000
-        assert population.ops.balance(k2.operator.account) >= k2.pool_cash
-        assert ledger.verify_chain()
+        _assert_ledger_conservation(ledger, population, k2)
     finally:
         ledger.db.close()
 

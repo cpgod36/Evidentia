@@ -130,7 +130,7 @@ class K2Scenario:
 
     Khi đến hạn trả hốt mà quỹ chưa đủ, nghĩa vụ được giữ lại và thanh toán muộn theo
     thứ tự FIFO theo thời điểm đến hạn ngay khi có tiền góp mới vào quỹ; các dây mới
-    vẫn tiếp tục mở đúng nhịp. Thuộc tính `collapsed` luôn là `False` để tương thích API.
+    vẫn tiếp tục mở đúng nhịp.
     """
 
     def __init__(
@@ -194,7 +194,6 @@ class K2Scenario:
         self._contributing_ring_count: dict[str, int] = {}
         self._member_reserved: dict[tuple[int, str], int] = {}
         self._pool_cash = 0
-        self._collapsed = False
         self._pending_payouts: list[_PendingPayout] = []
         self._done_steps: set[str] = set()
         self._contribution_transfers: list[tuple[int, int, str, int]] = []
@@ -229,10 +228,6 @@ class K2Scenario:
     @property
     def pool_cash(self) -> int:
         return self._pool_cash
-
-    @property
-    def collapsed(self) -> bool:
-        return self._collapsed
 
     @property
     def unpaid_payouts(self) -> tuple[tuple[int, int, str, int], ...]:
@@ -418,6 +413,7 @@ class K2Scenario:
                         amount=self.payout_amount(),
                     )
                 )
+                # Chỉ để phòng: lịch chạy sự kiện đã thêm các khoản hốt theo thứ tự thời gian đến hạn.
                 self._pending_payouts.sort(key=_PendingPayout.sort_key)
         self._settle_pending_payouts()
 

@@ -302,10 +302,10 @@ biến thể (mở mỗi 1/2/3 kỳ, trả trội 3%) từ chuỗi `ops` trong `
 - **Bảo vệ tiền cam kết (`background.py`)**: thêm hook `available_balance` (2 dòng) để chi tiêu nền không
   tiêu vào tiền cam kết cho kỳ góp sắp tới hoặc quỹ đang giữ của chủ hụi.
 - **Xử lý khi thiếu quỹ (thay đổi hành vi dừng cũ)**: trước đây khi thiếu quỹ K2 đặt `collapsed = True` và
-  dừng toàn bộ dây; nay K2 **không dừng**. Nghĩa vụ chưa đủ quỹ trả được giữ lại trong `unpaid_payouts`,
-  các dây mới vẫn mở đúng nhịp và các chân vẫn góp bình thường; ngay khi tiền góp mới vào quỹ, các nghĩa vụ
-  tồn đọng được trả bù theo thứ tự FIFO theo thời điểm đến hạn (`due_at`), giữ `pool_cash >= 0`. Thuộc tính
-  `collapsed` được giữ lại (luôn trả `False`) để tương thích API cũ.
+  dừng toàn bộ dây; nay bỏ hẳn cơ chế dừng và bỏ thuộc tính `collapsed`. Nghĩa vụ chưa đủ quỹ trả được giữ
+  lại trong `unpaid_payouts`, các dây mới vẫn mở đúng nhịp (`rings`, `open_period`) và các chân vẫn góp bình
+  thường; ngay khi tiền góp mới vào quỹ, các nghĩa vụ tồn đọng được trả bù theo thứ tự FIFO theo thời điểm
+  đến hạn (`due_at`), giữ `pool_cash >= 0`.
 
 ### Giới hạn
 
@@ -383,12 +383,12 @@ chi lẹm vào tiền hụi.
   (`ring_open_offset_seconds`, `contribution_start_offset_seconds`, `contribution_spacing_seconds`,
   `payout_delay_seconds`, `ring_open_spacing_seconds`); nhịp mở dây (`open_every_periods`) và tỷ lệ trả trội
   (`bonus_rate`) đọc từ đặc tả `kich-ban.yaml` qua `parse_k2_ops`.
-- **Xử lý thiếu quỹ và trả muộn FIFO (thay cho cơ chế dừng cũ)**: bỏ hành vi dừng toàn bộ K2 (`collapsed = True`)
-  ở lần thiếu quỹ đầu. Khi đến hạn chi trả mà `pool_cash` (hoặc số dư thực của `operator`) chưa đủ thanh toán
-  toàn bộ `payout_amount()`, nghĩa vụ đó được giữ lại trong hàng đợi `unpaid_payouts` theo thứ tự đến hạn
-  (`due_at`), các dây mới vẫn tiếp tục mở đúng `open_every_periods` và các thành viên vẫn góp bình thường.
-  Ngay khi có tiền góp mới vào quỹ, các nghĩa vụ chưa trả được thanh toán bù theo FIFO theo hạn trả, giữ
-  `pool_cash >= 0` và không để ví khách âm. Thuộc tính `collapsed` được giữ lại (luôn `False`) để tương thích API.
+- **Xử lý thiếu quỹ và trả muộn FIFO (thay cho cơ chế dừng cũ)**: bỏ hành vi dừng toàn bộ K2 ở lần thiếu quỹ
+  đầu và bỏ thuộc tính `collapsed`. Khi đến hạn chi trả mà `pool_cash` (hoặc số dư thực của `operator`) chưa
+  đủ thanh toán toàn bộ `payout_amount()`, nghĩa vụ đó được giữ lại trong hàng đợi `unpaid_payouts` theo thứ
+  tự đến hạn (`due_at`), các dây mới vẫn tiếp tục mở đúng `open_every_periods` và các thành viên vẫn góp bình
+  thường. Ngay khi có tiền góp mới vào quỹ, các nghĩa vụ chưa trả được thanh toán bù theo FIFO theo hạn trả,
+  lưu vết qua `payout_transfers`, giữ `pool_cash >= 0` và không để ví khách âm.
 - **Đủ tuổi 16 cho các biến thể 10.T12 ở tầng nguồn**: với `k2.yaml` mặc định trên dân số nền đủ kỳ,
   K2 chạy thông qua tuổi 16 cho cả 6 tổ hợp nhịp mở 1/2/3 kỳ và mức trội 3%/15%.
 - **Giới hạn hiện tại**: mới dừng ở tầng sinh sự kiện `world` và kiểm thử nguồn trong `tests/gen/test_k2.py`;
