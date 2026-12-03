@@ -11,3 +11,5 @@ __pycache__/
 *.db-*
 *.keys
 *.keys-*
+web/node_modules/
+web/dist/

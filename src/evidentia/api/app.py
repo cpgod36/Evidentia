@@ -171,9 +171,12 @@ def panel(trial: Trial) -> None:
         raise ApiError(404, "not_found")
 
 
-def world_view(trial: Trial, models: ModelDesk | None = None, live_left: int | None = None) -> dict:
+def world_view(trial: Trial, models: ModelDesk | None = None, live_left: int | None = None,
+               choices: dict | None = None) -> dict:
     out = {"world": trial.world.describe(), "model": trial.model,
            "clock": {"running": trial.clock.running, "speed": trial.clock.speed}}
+    if choices is not None:                                              # what the generator can build (4.1)
+        out["choices"] = choices
     if models is not None:                                               # 12.C4, 12.O4, 12.O6
         out |= {"model_label": trial.model_label, "models": models.choices(), "live_runs_left": live_left}
     return out
@@ -183,10 +186,11 @@ def create_app(make_trial: Callable[[], Trial], policy: DemoPolicy | None = None
                rebuild: Callable[[str, str, str, int], Trial] | None = None,
                now: Callable[[], float] = time.monotonic, poll_seconds: float = 2.0,
                event_looks: int | None = None, models: ModelDesk | None = None,
-               today: Callable[[], str] | None = None) -> FastAPI:
+               today: Callable[[], str] | None = None, choices: dict | None = None) -> FastAPI:
     """`poll_seconds`: how often /api/events looks at the trial; `event_looks`: stop after that many looks (tests),
     None for as long as the viewer stays. `models`: the panel's models (section 4.1); with it, `rebuild` gets the
-    resolved `models.Model` in place of the model id. `today()`: the server's UTC day, for the live-run count."""
+    resolved `models.Model` in place of the model id. `today()`: the server's UTC day, for the live-run count.
+    `choices`: the scenarios, data modes and incident codes the generator accepts, as the panel lists them."""
     app = FastAPI(title="Evidentia", docs_url=None, redoc_url=None, openapi_url=None)
     sessions = app.state.sessions = Sessions(make_trial, policy or DemoPolicy(), now)
 
@@ -316,15 +320,15 @@ def create_app(make_trial: Callable[[], Trial], policy: DemoPolicy | None = None
                                  headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
     if rebuild is not None:                                              # 12.C6: no panel code on a real server
-        _panel_routes(app, sessions, rebuild, models, today or utc_day(time.time))
+        _panel_routes(app, sessions, rebuild, models, today or utc_day(time.time), choices)
     return app
 
 
 def _panel_routes(app: FastAPI, sessions: Sessions, rebuild: Callable[[str, object, str, int], Trial],
-                  models: ModelDesk | None, today: Callable[[], str]) -> None:
+                  models: ModelDesk | None, today: Callable[[], str], choices: dict | None = None) -> None:
     def view(trial: Trial, sid: str | None) -> dict:
         left = models.live.left(sid or "", today()) if models is not None else None
-        return world_view(trial, models, left)
+        return world_view(trial, models, left, choices)
 
     @app.get("/api/world")
     def world(sid: str | None = Cookie(default=None)):

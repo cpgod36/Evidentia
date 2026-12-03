@@ -1,0 +1,96 @@
+// The reviewer's screen and the demo panel (part 12 sections 2.1 and 4.1). The panel exists only when the server
+// has one: on a `real` ledger /api/world answers 404 and nothing of it is drawn (12.C6).
+
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
+import { api, listen, Refused, type Dashboard as Data, type WorldView } from "./api";
+import { Clock } from "./Clock";
+import { Dashboard } from "./Dashboard";
+import { Board } from "./Icons";
+import { Incidents } from "./Incidents";
+import { errorText } from "./text";
+import { WorldPanel } from "./WorldPanel";
+
+function useFit(): number {
+  const [scale, setScale] = useState(1);
+  useLayoutEffect(() => {
+    const fit = () => setScale(Math.min(window.innerWidth / 1920, window.innerHeight / 1080));
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, []);
+  return scale;
+}
+
+export function App() {
+  const scale = useFit();
+  const [ready, setReady] = useState(false);
+  const [fatal, setFatal] = useState("");
+  const [view, setView] = useState<WorldView | null>(null);
+  const [board, setBoard] = useState<Data | null>(null);
+  const [dashOpen, setDashOpen] = useState(false);
+  const [faultOpen, setFaultOpen] = useState(false);
+
+  const loadBoard = useCallback(() => {
+    api.dashboard().then(setBoard).catch(() => setBoard(null));
+  }, []);
+  const loadWorld = useCallback(() => {
+    api.world().then(setView).catch((e) => { if (e instanceof Refused && e.status === 404) setView(null); });
+  }, []);
+
+  // the viewer's session is kept across reloads; a new one is opened only when the server has none (12.O1, 12.O2)
+  useEffect(() => {
+    api.dashboard()
+      .then((b) => { setBoard(b); setReady(true); loadWorld(); })
+      .catch((e) => setFatal(errorText(e instanceof Refused ? e.body.message_key : "")));
+  }, [loadWorld]);
+
+  useEffect(() => {
+    if (!ready) return;
+    return listen((kind) => { if (kind === "dashboard") loadBoard(); });
+  }, [ready, loadBoard]);
+
+  // a running world moves on the server; the panel reads its clock again while it runs
+  useEffect(() => {
+    if (!view?.clock.running) return;
+    const id = window.setInterval(loadWorld, 2000);
+    return () => window.clearInterval(id);
+  }, [view?.clock.running, loadWorld]);
+
+  const onView = (v: WorldView) => { setView(v); loadBoard(); };
+  const pending = board?.pending.value ?? 0;
+
+  return (
+    <div className="san">
+      <div className="khung" style={{ transform: `scale(${scale})` }}>
+        <div className="mo-day" />
+        {fatal && <div className="dk-trong" style={{ position: "absolute", inset: 0 }} role="alert">{fatal}</div>}
+
+        {view && (
+          <div style={{ position: "absolute", left: 36, top: 30, display: "flex", flexDirection: "column", gap: 14,
+            alignItems: "flex-start" }}>
+            <WorldPanel view={view} onView={onView} />
+          </div>
+        )}
+
+        <Dashboard data={board} open={dashOpen} onClose={() => setDashOpen(false)} />
+
+        <div style={{ position: "absolute", right: 36, top: 30, display: "flex", flexDirection: "column", gap: 14,
+          alignItems: "flex-end" }}>
+          <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
+            <button className="dk-nut" type="button" aria-expanded={dashOpen} aria-controls="dk-ngan" title="Dashboard"
+              aria-label={pending > 0 ? `Dashboard, ${pending} hồ sơ chờ xử lý` : "Dashboard"}
+              onClick={() => { setDashOpen(!dashOpen); setFaultOpen(false); }}>
+              <span className="anh" aria-hidden="true" />
+              <Board /><span>Dashboard</span>
+              {pending > 0 && <span className="dk-sl" aria-hidden="true">{pending}</span>}
+            </button>
+            {view && <Incidents view={view} onView={onView} open={faultOpen}
+              setOpen={(o) => { setFaultOpen(o); if (o) setDashOpen(false); }} />}
+          </div>
+        </div>
+
+        {view && <Clock view={view} onView={onView} />}
+      </div>
+    </div>
+  );
+}
