@@ -380,6 +380,33 @@ def test_dashboard_labels_follow_the_agent_verdict(kind, label):
     assert row["verdict"] == kind and row["typology"] == ("h:typology" if kind == "typology" else None)
 
 
+@pytest.mark.parametrize("kind, top_id", [("typology", "ponzi"), ("look_alike", "hui"), ("look_alike", "gay_quy"),
+                                          ("typology", "id:1"), ("look_alike", "khong_co"), ("novel_legit", "hui"),
+                                          ("unclassified", "unclassified")])
+def test_2_1_dashboard_names_the_kind_with_the_short_name_of_the_pack(kind, top_id):
+    t, _ = trial(Case(agent_verdict={"top": {"hypothesis_kind": kind, "id": top_id}, "ranking": [top_id]},
+                      typology_versions={"ponzi": 1}))
+    pack = t.tb.packs[("ponzi", 1)].pack
+    want = {"ponzi": pack.name, "hui": pack.look_alikes["hui"].name, "gay_quy": pack.look_alikes["gay_quy"].name}
+    expected = want.get(top_id) if kind in ("typology", "look_alike") else None       # no pack names the others
+    assert client(t).get("/api/dashboard").json()["rows"][0]["name"] == expected
+
+
+def test_2_1_a_sealed_case_has_no_name_on_the_dashboard(monkeypatch):
+    t, c = trial(Case(agent_verdict={"top": {"hypothesis_kind": "typology", "id": "ponzi"}, "ranking": ["ponzi"]},
+                      typology_versions={"ponzi": 1}))
+    life = c.b.led.life("case:1")
+    life.counters["read_mode"], life.counters["sealed_kind"] = "sealed", "sample"
+    monkeypatch.setattr(t.led, "life", lambda case_id: life if case_id == "case:1" else None)
+    assert client(t).get("/api/dashboard").json()["rows"][0]["name"] is None
+
+
+def test_2_1_a_pack_version_the_case_did_not_use_names_nothing():
+    t, _ = trial(Case(agent_verdict={"top": {"hypothesis_kind": "typology", "id": "ponzi"}, "ranking": ["ponzi"]},
+                      typology_versions={"ponzi": 2}))
+    assert client(t).get("/api/dashboard").json()["rows"][0]["name"] is None
+
+
 def test_dashboard_lists_the_cases_of_the_person_with_numbers_and_refs():
     t, c = trial(Case(challenge_status="run"))                          # one person may clear it: one on the case
     cl = client(t)

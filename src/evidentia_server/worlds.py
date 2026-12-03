@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from evidentia.api.demo import WorldRefused
+from evidentia.canon import parse_time
 from evidentia.ledger import Ledger
 from evidentia_gen import SimulatedClock
 from evidentia_gen.background import BackgroundPolicy, BackgroundPopulation
@@ -25,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SPEC = ROOT / "docs" / "dac-ta" / "kich-ban.yaml"
 SCENARIOS = ("background",)
 DATA = ("clean",)
+INCIDENTS: tuple[str, ...] = ()                   # none until the generator writes K8-K14
 INSTITUTION = "inst:synthetic"
 
 
@@ -61,7 +63,8 @@ class BackgroundWorld:
         p = self.size.policy
         return {"seed": self.seed, "scenario": self.scenario, "data": self.data,
                 "weeks": p.background_weeks + p.scenario_weeks, "now": self.led.clock.now_us(),
-                "generator_version": p.version}
+                "generator_version": p.version,
+                "start": parse_time(p.baseline_start), "background_weeks": p.background_weeks}
 
     def advance(self, until: int) -> dict:
         """Up to `until`, or to the end of the world: past it nothing more happens (the world is over)."""
@@ -83,4 +86,4 @@ def background(size: Size):
     return make
 
 
-__all__ = ["DATA", "SCENARIOS", "BackgroundWorld", "Size", "background"]
+__all__ = ["DATA", "INCIDENTS", "SCENARIOS", "BackgroundWorld", "Size", "background"]

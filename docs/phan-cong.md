@@ -79,7 +79,7 @@ Giao diện là việc của Cao. Bộ sinh nối với nó chỉ qua ba lối d
    - `target` là mã một tài khoản giao diện đọc được từ sổ, ví dụ tài khoản của hồ sơ mới nhất.
    - Không có `target` thì bộ sinh chọn một cụm theo seed.
 
-Cả ba lối chỉ ghi qua `Ledger.append` (10.S4). Mỗi lối chỉ trả về một mô tả thế giới: seed, kịch bản, chế độ dữ liệu, độ dài thế giới tính bằng tuần, thời điểm hiện tại (khóa `now`, micro giây giả lập như `until`), phiên bản bộ sinh. Không lối nào trả về loại ca hay đáp án.
+Cả ba lối chỉ ghi qua `Ledger.append` (10.S4). Mỗi lối chỉ trả về một mô tả thế giới: seed, kịch bản, chế độ dữ liệu, độ dài thế giới tính bằng tuần, thời điểm hiện tại (khóa `now`, micro giây giả lập như `until`), phiên bản bộ sinh, số tuần nền (khóa `background_weeks`), thời điểm đầu tuần nền thứ nhất (khóa `start`, cùng đơn vị với `now`). Hai khóa cuối để vẽ trục thời gian. Không lối nào trả về loại ca hay đáp án.
 
 **Bộ sinh ghi gì khi gây sự cố**
 

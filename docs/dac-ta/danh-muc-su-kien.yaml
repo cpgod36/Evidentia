@@ -1053,6 +1053,7 @@ events:
     release: [aggregate]
     payload:
       typology_id: "ref<Typology> S0 T3"
+      name: "text S0 T3"
       version: "int S0 T3"
       indicators: "map<id,id> S0 T3"
       look_alikes: "map<id,id> S0 T3"
