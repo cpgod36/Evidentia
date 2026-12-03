@@ -11,6 +11,8 @@ does not import the generator (10.N6): whoever starts the server hands in `make_
 
 from __future__ import annotations
 
+import asyncio
+import json
 import secrets
 import threading
 import time
@@ -19,10 +21,11 @@ from typing import Annotated, Literal
 
 from fastapi import Cookie, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException
 
+from . import city as ct
 from . import reviewer as rv
 from .demo import Clock, DemoPolicy, WorldRefused, catch_up
 from .reviewer import ROLES, ApiError, Trial
@@ -156,6 +159,11 @@ def error(e: ApiError) -> JSONResponse:
     return JSONResponse(e.body(), status_code=e.status)
 
 
+def sse(kind: str, data: dict) -> str:
+    """One Server-Sent Event: its name and one line of JSON."""
+    return f"event: {kind}\ndata: {json.dumps(data, sort_keys=True)}\n\n"
+
+
 def panel(trial: Trial) -> None:
     """12.C6, 12.A3: the panel exists only on a synthetic world with a generator behind it."""
     if trial.world is None or trial.led.ledger_kind != "synthetic":
@@ -169,7 +177,10 @@ def world_view(trial: Trial) -> dict:
 
 def create_app(make_trial: Callable[[], Trial], policy: DemoPolicy | None = None,
                rebuild: Callable[[str, str, str, int], Trial] | None = None,
-               now: Callable[[], float] = time.monotonic) -> FastAPI:
+               now: Callable[[], float] = time.monotonic, poll_seconds: float = 2.0,
+               event_looks: int | None = None) -> FastAPI:
+    """`poll_seconds`: how often /api/events looks at the trial; `event_looks`: stop after that many looks (tests),
+    None for as long as the viewer stays."""
     app = FastAPI(title="Evidentia", docs_url=None, redoc_url=None, openapi_url=None)
     sessions = app.state.sessions = Sessions(make_trial, policy or DemoPolicy(), now)
 
@@ -251,6 +262,43 @@ def create_app(make_trial: Callable[[], Trial], policy: DemoPolicy | None = None
         trial, person = sessions.person(sid)
         with trial.lock:
             return rv.ask(trial, person, case_id)
+
+    @app.get("/api/city")
+    def city(sid: str | None = Cookie(default=None)):
+        trial, person = sessions.person(sid)
+        with trial.lock:
+            return ct.city(trial, person)
+
+    @app.get("/api/events")
+    async def events(request: Request, sid: str | None = Cookie(default=None)):
+        """5.2: Server-Sent Events. Each look catches a running world up (as every call does), then tells what
+        changed since the last look: `dashboard`, `evi` with Evi's state, `dossier` with a case and its version."""
+        sessions.person(sid)
+
+        def look() -> dict:
+            trial, person = sessions.person(sid)
+            with trial.lock:
+                return ct.snapshot(trial, person)
+
+        async def stream():
+            before, n = None, 0
+            yield ": ok\n\n"
+            while event_looks is None or n < event_looks:
+                if await request.is_disconnected():
+                    return
+                try:
+                    now_ = await asyncio.to_thread(look)
+                except ApiError as e:                                    # the session went: say so and stop
+                    yield sse("error", e.body())
+                    return
+                for kind, data in ct.changes(before, now_):
+                    yield sse(kind, data)
+                before, n = now_, n + 1
+                if event_looks is None or n < event_looks:
+                    await asyncio.sleep(poll_seconds)
+
+        return StreamingResponse(stream(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
     if rebuild is not None:                                              # 12.C6: no panel code on a real server
         _panel_routes(app, sessions, rebuild)
