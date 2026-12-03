@@ -67,6 +67,18 @@ class WhatIfBody(BaseModel):
     account: str = Field(min_length=1, max_length=128)
 
 
+class UnmaskBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    alias: str = Field(min_length=1, max_length=64)
+    reason_code: str = Field(pattern=r"^[A-Za-z0-9_.:\-]{1,64}$")
+    version: int | None = None
+
+
+class QuestionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    question: str = Field(min_length=1, max_length=500)
+
+
 class RebuildBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     scenario: str = Field(min_length=1, max_length=32)
@@ -227,6 +239,18 @@ def create_app(make_trial: Callable[[], Trial], policy: DemoPolicy | None = None
         trial, person = sessions.person(sid)
         with trial.lock:
             return rv.what_if(trial, person, case_id, body.account)
+
+    @app.post("/api/cases/{case_id}/unmask")
+    def unmask(case_id: str, body: UnmaskBody, sid: str | None = Cookie(default=None)):
+        trial, person = sessions.person(sid)
+        with trial.lock:
+            return rv.unmask(trial, person, case_id, body.alias, body.reason_code, body.version)
+
+    @app.post("/api/cases/{case_id}/questions")
+    def questions(case_id: str, body: QuestionBody, sid: str | None = Cookie(default=None)):
+        trial, person = sessions.person(sid)
+        with trial.lock:
+            return rv.ask(trial, person, case_id)
 
     if rebuild is not None:                                              # 12.C6: no panel code on a real server
         _panel_routes(app, sessions, rebuild)

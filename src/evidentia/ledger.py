@@ -655,6 +655,8 @@ class Ledger:
             on_queue = p["purpose"] in ("triage", "approve_request")
             if (p.get("case_id") is None) == (p.get("queue_ref") is None) or on_queue != (p.get("queue_ref") is not None):
                 raise WriteRejected("W11", "RecordAccessed names a case, or a queue item when triaging or approving a request", i)
+            if p.get("reason_code") is not None and (p["purpose"] != "review" or len(p["refs"]) != 1):
+                raise WriteRejected("W11", "a reason code goes with naming one counterparty on a case (7 section 4.2)", i)
         if spec.name == "CaseOpened" and not is_corr:
             if p["trigger_kind"] in ("data_revision", "inbound_trace"):
                 raise WriteRejected("W11", f"the demo core does not open cases from {p['trigger_kind']}", i)

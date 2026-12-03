@@ -417,6 +417,50 @@ def open_dossier(tb: Toolbox, case_id: str, reader: str, version: int | None = N
     return b.build()
 
 
+class RevealRefused(Exception):
+    """A counterparty cannot be named: the pseudonym is not one of this viewer's on this dossier, or the case has
+    named `reveal_per_case` counterparties already. Nothing is written."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+def revealed(led, case_id: str) -> set[str]:
+    """7 section 4.2: the counterparties named on this case so far, by anyone: a RecordAccessed with a reason code."""
+    return {r for e in led.case_events(case_id) if e["type"] == "RecordAccessed"
+            and e["payload"].get("reason_code") is not None for r in e["payload"]["refs"]}
+
+
+def reveal(tb: Toolbox, case_id: str, reader: str, alias: str, reason_code: str, limit: int,
+           version: int | None = None) -> dict:
+    """9.H5, 7 section 4.2: name one counterparty the dossier shows under this reader's pseudonym `alias`.
+    RecordAccessed{refs = [it], reason_code} is written before the name is returned; the population cap counts the
+    counterparty from that record (7 section 4.1). A case names at most `limit` counterparties; naming one already
+    named again does not count twice. Only what this dossier shows can be named: its counterparties and the targets
+    of its drafts."""
+    b = Builder(tb, case_id, version, Viewer(reader))
+    try:
+        units = {m.unit for m in b.view().money()}
+    except ToolError:
+        units = set()
+    units |= {e["payload"]["target_ref"] for e in b.drafts}
+    hit = sorted(u for u in units if u not in b.members and b.show(u) == alias)
+    if not hit:
+        raise RevealRefused("unknown_alias")
+    unit = hit[0]
+    done = revealed(tb.led, case_id)
+    if unit not in done and len(done) >= limit:
+        raise RevealRefused("reveal_limit")
+    sub = Submission("RecordAccessed", {"case_id": case_id, "reader": reader, "refs": [unit], "purpose": "review",
+                                        "reason_code": reason_code}, fmt_time(tb.led.clock.now_us()), "observed")
+    tb.led.append([sub], SYSTEM)
+    name = (tb.world(b.offset).parties.get(unit) or {}).get("display_name")
+    return {"alias": alias, "ref": cell(unit, unit),
+            "name": holder_text(name, unit) if name else empty(NO_DATA),
+            "revealed": cell(len(done | {unit}), unit), "limit": limit}
+
+
 def report_draft(tb: Toolbox, case_id: str, reader: str, version: int | None = None) -> dict:
     """Section 1.4, step 4: the transfers of the report list. Cluster members are named; a counterparty goes by
     the transfer id the legal team can look up, with its role. Naming the depositors of 200 rows would use up a
@@ -440,5 +484,5 @@ def report_draft(tb: Toolbox, case_id: str, reader: str, version: int | None = N
                         for m in named]}
 
 
-__all__ = ["BuildError", "Viewer", "build", "check_texts", "fence", "holder_text", "open_dossier", "report_draft",
-           "select_suspicious", "suspicious_claims", "to_bytes"]
+__all__ = ["BuildError", "RevealRefused", "Viewer", "build", "check_texts", "fence", "holder_text", "open_dossier",
+           "report_draft", "reveal", "revealed", "select_suspicious", "suspicious_claims", "to_bytes"]

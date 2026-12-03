@@ -256,6 +256,7 @@ Mọi trường trong bảng sự kiện của thiết kế đều có trong dan
 | `ActionRequested` | Thêm `reason_codes` | Người đề xuất cảnh báo mà lõi không tự nháp phải nêu lý do |
 | `ActionRejected`, `ActionRevoked` | Khóa thêm `rejected_by`, `revoked_by` | Bác và thu hồi cần hai người (9.Q1) |
 | `RecordAccessed` | Thêm `queue_ref`; `case_id` thành không bắt buộc; `purpose` thêm `triage`, `approve_request` | Lượt đọc của người trực trên mục chưa vào vụ nào (1.Q17) |
+| `RecordAccessed` | Thêm `reason_code` | Giải tên một đối tác phải kèm mã lý do (7 mục 4.2), thiết kế chưa có trường |
 | `ConflictCheckPerformed` | Thêm `report_ids` | Nhánh 5 báo cáo không có `request_id` lẫn `case_id` |
 | `CasesLinked` | Thêm `proposed_by`; actor là `coordinator` | Thiết kế ghi nguồn là "agent, người" ở một chỗ và "tầng điều phối dựng" ở chỗ khác |
 | `PopulationCapReached` | Thêm `cap_scope` | Trần theo gói và theo `parent_group` cần biết là gói nào, nhóm nào |
