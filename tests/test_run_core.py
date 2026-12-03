@@ -7,7 +7,10 @@ import pytest
 
 from evidentia import run_core as rc
 from evidentia.detect import ANOMALY, policy_in_force, rules_in_force
+from evidentia.ledger import Submission
+from evidentia.network import version_members
 
+from .bank import SYS as SYSTEM
 from .test_detect import blank, crowd
 from .test_ponzi_predicates import ponzi
 from .test_ponzi_rosca import ROOT, build
@@ -62,6 +65,37 @@ def test_a_day_raises_triages_and_reports_in_plain_json():
     assert c["case_id"] == t["case_id"] and c["status"] == "investigating" and c["read_mode"] == "open"
     assert c["cluster"] == a["subject_refs"][0] and c["trigger_kind"] == "alert"
     assert out["head"] == head(r) and out["now"] == r.b.now()
+
+
+def test_the_report_names_the_members_of_the_cluster_version_each_alert_names_and_the_one_c1_reads():
+    """Contract L2: a scenario finds its own accounts in an alert or a case without reading the core's clusters."""
+    r = blank()
+    crowd(r)
+    rc.install(r.b.led, SETUP)
+    run = rc.CoreRun(r.b.led, SETUP)
+    out = run.day(r.b.led.clock.now_us())
+    [a], [c] = out["alerts"], out["cases"]
+    [ref] = a["subject_refs"]
+    cid = ref.split("@", 1)[0]
+    [ev] = [e for e in r.b.led.scan(type_="EntityResolved") if e["payload"]["resolved_entity_id"] == cid]
+    want = sorted(({"ref": m["ref"], "tier": m["tier"]} for m in ev["payload"]["members"]), key=lambda m: m["ref"])
+    assert a["members"] == {ref: want} and want
+    assert c["c1_cluster"] == ref and c["c1_members"] == want
+    # a later version: the alert keeps the version it named, the case follows the one in force at the head
+    v = int(ref.split("@", 1)[1])
+    added = {"ref": "party:new", "c": "0.9", "tier": "extended", "basis_families": ["identity"]}
+    rev = {"resolved_entity_id": cid, "previous_version": v, "new_version": v + 1, "removed_members": [],
+           "added_members": [added], "tier_changes": [], "reason_code": "new_link"}
+    r.b.led.append([Submission("EntityResolutionRevised", rev, r.b.now(), "inferred", confidence="0.9",
+                               derived_from=[ev["id"]])], SYSTEM)
+    again = rc.report(r.b.led, 0, SETUP)
+    [a2], [c2] = again["alerts"], again["cases"]
+    assert a2["members"] == {ref: want}
+    assert c2["c1_cluster"] == f"{cid}@{v + 1}"
+    assert c2["c1_members"] == sorted(want + [{"ref": "party:new", "tier": "extended"}], key=lambda m: m["ref"])
+    assert version_members(r.b.led, f"{cid}@{v + 1}", head(r)) == c2["c1_members"]
+    assert version_members(r.b.led, f"{cid}@{v + 2}", head(r)) is None
+    assert version_members(r.b.led, ref, ev["ledger_offset"] - 1) is None   # not recorded yet before its event
 
 
 def test_the_next_day_reports_only_what_it_added():
@@ -132,7 +166,8 @@ def test_c1_is_the_cores_verdict_on_every_case_not_closed(ponzi_case):
     out = run.day(r.b.led.clock.now_us())
     assert {a["detector_id"] for a in out["alerts"]} == {"ponzi.d1_tra_nguoi_nap", "ponzi.d3_ty_le_co_dinh"}
     [c] = out["cases"]
-    assert out["c1"] == {c["case_id"]: {"top": {"kind": "typology", "id": "ponzi"}, "confidence": "0.943"}}
+    assert out["c1"] == {c["case_id"]: {"top": {"kind": "typology", "id": "ponzi"}, "confidence": "0.943",
+                                        "at": out["head"]}}
 
 
 def test_without_g_there_is_no_verdict_and_a_g_that_misses_a_pack_says_so(ponzi_case):
