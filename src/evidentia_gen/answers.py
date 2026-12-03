@@ -15,6 +15,7 @@ from typing import Any, Literal
 import yaml
 
 from evidentia.canon import canonical, sha256_hex
+from evidentia.ledger import Ledger
 
 SeedUse = Literal["tuning", "report"]
 WorldProfile = Literal["full", "demo"]
@@ -23,7 +24,7 @@ ScenarioId = str
 
 MANIFEST_VERSION = 1
 VALID_SEED_USES = frozenset({"tuning", "report"})
-VALID_ENTITY_REF_PREFIXES = ("party:", "acc:")
+ENTITY_ID_PREFIX = "id:"
 ANSWERS_FILENAME = "answers.json"
 SEAL_FILENAME = "answers.sha256"
 _HEX_CHARS = frozenset("0123456789abcdef")
@@ -166,17 +167,18 @@ def _validate_id_sequence(values: Any, name: str) -> tuple[str, ...]:
     return tuple(items)
 
 
+def _is_lower_hex64(value: str) -> bool:
+    return len(value) == 64 and all(ch in _HEX_CHARS for ch in value)
+
+
 def _validate_ledger_entity_ids(values: Any, name: str) -> tuple[str, ...]:
     items = _validate_id_sequence(values, name)
     if not items:
-        raise ValueError(f"{name} must contain at least one ledger reference ('party:...' or 'acc:...')")
+        raise ValueError(f"{name} must contain at least one entity ID ('id:<64 lowercase hex>')")
     for idx, item in enumerate(items):
-        if any(ch.isspace() for ch in item):
-            raise ValueError(f"{name}[{idx}] must not contain whitespace: {item!r}")
-        matched_prefix = next((prefix for prefix in VALID_ENTITY_REF_PREFIXES if item.startswith(prefix)), None)
-        if matched_prefix is None or len(item) == len(matched_prefix):
+        if not item.startswith(ENTITY_ID_PREFIX) or not _is_lower_hex64(item[len(ENTITY_ID_PREFIX) :]):
             raise ValueError(
-                f"{name}[{idx}] must be a ledger reference prefixed with 'party:' or 'acc:', got {item!r}"
+                f"{name}[{idx}] must have format 'id:<64 lowercase hex>', got {item!r}"
             )
     return items
 
@@ -221,7 +223,7 @@ def _freeze_mapping(mapping: Any, name: str) -> Mapping[str, Any]:
 
 def _parse_sha256_hex(value: Any, name: str) -> str:
     text = _validate_non_empty_str(value, name)
-    if len(text) != 64 or any(ch not in _HEX_CHARS for ch in text):
+    if not _is_lower_hex64(text):
         raise ValueError(f"{name} must be a 64-character lowercase hex SHA-256 digest")
     return text
 
@@ -533,17 +535,71 @@ def validate_output_dir(
     return resolved_out
 
 
+def validate_manifest_ledger(manifest: AnswerManifest, ledger: Ledger) -> None:
+    """Verify manifest.ledger_head_hash and every case entity_id against an actual Ledger."""
+    if not isinstance(manifest, AnswerManifest):
+        raise TypeError(f"manifest must be an AnswerManifest, got {type(manifest).__name__}")
+    if not isinstance(ledger, Ledger):
+        raise TypeError(f"ledger must be an evidentia.ledger.Ledger, got {type(ledger).__name__}")
+
+    head = ledger.head()
+    if not isinstance(head, Mapping) or "hash" not in head or "ledger_offset" not in head:
+        raise ValueError("ledger.head() must return a mapping with 'hash' and 'ledger_offset'")
+    actual_head_hash = _parse_sha256_hex(head["hash"], "ledger.head()['hash']")
+    if not hmac.compare_digest(actual_head_hash, manifest.ledger_head_hash):
+        raise ValueError(
+            f"manifest ledger_head_hash {manifest.ledger_head_hash} does not match "
+            f"ledger head {actual_head_hash}"
+        )
+
+    head_offset = _validate_int(head["ledger_offset"], "ledger.head()['ledger_offset']", minimum=0)
+    if not manifest.cases:
+        return
+    if head_offset == 0:
+        raise ValueError("cannot bind manifest cases to an empty ledger (ledger_offset=0)")
+
+    events = ledger.scan(end=head_offset, type_=("PartyRegistered", "AccountOpened"))
+    known_entity_ids: set[str] = set()
+    for event in events:
+        if not isinstance(event, Mapping):
+            continue
+        payload = event.get("payload")
+        if not isinstance(payload, Mapping):
+            continue
+        event_type = event.get("type")
+        if event_type == "PartyRegistered":
+            entity_id = payload.get("party_id")
+        elif event_type == "AccountOpened":
+            entity_id = payload.get("account_id")
+        else:
+            continue
+        if isinstance(entity_id, str):
+            known_entity_ids.add(entity_id)
+
+    for case in manifest.cases:
+        for entity_id in case.entity_ids:
+            if entity_id not in known_entity_ids:
+                raise ValueError(
+                    f"case {case.case_id!r} references unknown entity_id {entity_id!r} "
+                    f"not present in PartyRegistered/AccountOpened up to offset {head_offset}"
+                )
+
+
 def seal_answers(
     manifest: AnswerManifest,
     output_dir: Path | str,
+    ledger: Ledger,
     *,
     protected_roots: Sequence[Path | str] = (),
 ) -> SealedAnswerRef:
-    """Seal an answer manifest into an external directory without overwriting."""
+    """Seal an answer manifest after binding it to its ledger, without overwriting."""
     if not isinstance(manifest, AnswerManifest):
         raise TypeError(f"manifest must be an AnswerManifest, got {type(manifest).__name__}")
+    if not isinstance(ledger, Ledger):
+        raise TypeError(f"ledger must be an evidentia.ledger.Ledger, got {type(ledger).__name__}")
 
     target_dir = validate_output_dir(output_dir, protected_roots=protected_roots)
+    validate_manifest_ledger(manifest, ledger)
     payload = manifest.to_bytes()
     digest = sha256_hex(payload)
     seal_payload = f"{digest}  {ANSWERS_FILENAME}\n".encode()
@@ -594,7 +650,7 @@ def _parse_seal_file(seal_path: Path) -> str:
     if len(parts) != 2 or parts[1] != ANSWERS_FILENAME:
         raise AnswerTamperError(f"invalid seal entry in {seal_path}")
     digest = parts[0]
-    if len(digest) != 64 or any(ch not in _HEX_CHARS for ch in digest):
+    if not _is_lower_hex64(digest):
         raise AnswerTamperError(f"invalid seal digest in {seal_path}")
     return digest
 
@@ -604,6 +660,7 @@ def verify_sealed_answers(
     expected_sha256: str,
     *,
     seal_path: Path | str | None = None,
+    ledger: Ledger | None = None,
 ) -> AnswerManifest:
     """Verify a sealed answer artifact against a pre-run SHA-256 digest and load it."""
     expected = _parse_sha256_hex(expected_sha256, "expected_sha256")
@@ -627,4 +684,6 @@ def verify_sealed_answers(
     manifest = AnswerManifest.from_dict(decoded)
     if manifest.to_bytes() != raw_bytes:
         raise AnswerTamperError("answer manifest is not in canonical byte form")
+    if ledger is not None:
+        validate_manifest_ledger(manifest, ledger)
     return manifest
