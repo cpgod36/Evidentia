@@ -9,5 +9,6 @@ export default defineConfig({
     host: "127.0.0.1",
     proxy: { "/api": { target: "http://127.0.0.1:8000", changeOrigin: false } },
   },
-  build: { outDir: "dist", emptyOutDir: true, sourcemap: false },
+  // the city's drawing is one large fixed file
+  build: { outDir: "dist", emptyOutDir: true, sourcemap: false, chunkSizeWarningLimit: 1600 },
 });
