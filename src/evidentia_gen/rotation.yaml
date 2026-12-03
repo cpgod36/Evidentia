@@ -1,0 +1,7 @@
+# Số dây lấy từ cơ cấu nền, không chép từ đặc tả vào đây.
+version: 1
+count_key: L1_hui_thuong
+members_min: 3
+members_max: 6
+stake: 10000
+due_day: 5

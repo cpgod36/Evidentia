@@ -338,3 +338,100 @@ sẽ chuyển profile xuống lớp này. T19/T20 còn chờ K1/K11. Số nghi�
 T18 kiểm thực tế 1.000 khách qua đủ 20 tuần và hash chain; kiểm tỷ lệ với nhiều dân số bằng Hypothesis.
 T21 dựng hai lần qua cùng bộ dựng profile ở quy mô nhỏ, so byte SQLite/khóa và head cho cả full/demo;
 hai profile cho sổ khác nhau. Đây chưa phải hai lượt demo 1.000 khách so toàn bộ byte tệp.
+## Một vòng hụi thường độc lập
+
+`RotatingGroup` trong `rotation.py` dùng chung EventSchedule, GroupOperations và Operations. Caller truyền
+người giữ, tuple các Resident có tài khoản/thiết bị sẵn, mức góp, mốc đầu và khoảng cách kỳ. Lịch phải dùng
+đúng đồng hồ của sổ. Không tạo khách hoặc tự nạp tiền. Tất cả tham số tiền/thời gian do caller cung cấp.
+
+Mỗi kỳ mọi chân góp cùng mức vào người giữ rồi toàn bộ tiền góp được chuyển cho một chân. Thứ tự lĩnh
+chọn bằng HMAC(seed, khóa dây, tài khoản), cố định từ đầu; mỗi chân lĩnh đúng một lần. Người lĩnh vẫn góp
+trong mọi kỳ. Không lãi/phí; người giữ đứng ngoài các chân và không lấy tiền. Hết đúng số kỳ bằng số chân
+thì vòng dừng, không tự mở vòng hoặc kết nạp người mới. Nhãn dây/vai không ghi vào payload của sổ.
+
+Trước khi thu, kiểm toàn bộ chân có đủ tiền chưa dành cho nhóm khác. Thiếu tiền thì kỳ dừng trước mọi
+phiên/khoản góp, không lấy tiền riêng của người giữ hoặc quỹ khác bù. Nếu đã thu một phần rồi ghi bị lỗi,
+các khoản đã nhận vẫn giữ trong quỹ; khi caller chạy lại, khóa thao tác bảo đảm không thu/chi lần hai.
+Kỳ chỉ hoàn tất sau khoản lĩnh được chấp nhận. Nguồn mở phiên trước từng khoản góp/lĩnh.
+
+```python
+from evidentia_gen.rotation import RotatingGroup
+
+# Các biến dưới đây là đầu vào nội bộ đã có từ bộ dựng nguồn.
+schedule = EventSchedule(ledger.clock)
+groups = GroupOperations(ops)
+circle = RotatingGroup(schedule, groups, key=source_key, treasurer=host, members=existing_members,
+                       stake=amount, start=first_due, interval=period)
+with ledger.group():
+    schedule.advance(last_due)
+```
+
+Lớp một vòng này không tự gắn vào nền; lớp RotationBackground bên dưới đảm nhận việc đó và ngân sách góp.
+Caller dùng riêng lớp một vòng vẫn phải bảo đảm đời sống nền, lịch thu nhập và tiền góp trước mỗi kỳ.
+Không có phí,
+thay chân, đáp án hay kiểm chất lượng phát hiện. Chưa hồi phục sau khởi động lại hoặc tự sửa
+trạng thái sau refund/correction bên ngoài. Cùng Operations chỉ dùng một GroupOperations cho các nhóm.
+
+Kiểm thử: cân tiền theo từng kỳ, mọi chân lĩnh đúng một lần, tiền riêng người giữ không dùng bù, hết vòng
+không ghi thêm, từ chối kỳ thiếu tiền, lỗi sau chuyển đã nhận rồi chạy lại, không nhân đôi lịch, cùng seed
+và chia advance cho cùng byte SQLite/khóa. Chỉ kiểm qua sổ thô, không gọi lõi điều tra.
+
+## Hụi thường chạy cùng đời sống nền
+
+`RotationBackground(world, load_rotation_policy())` gắn vào nguồn ghép trước advance, sau thành phần quỹ
+nếu có. Số dây đọc từ cơ cấu qua khóa L1 trong `rotation.yaml`; cơ cấu đã co cho demo thì số dây cũng co.
+Các chân và người giữ chọn bằng HMAC từ pool cá nhân có sẵn, rời nhau giữa các dây L1. Một dây dùng lại
+cùng các chân qua nhiều vòng; chỉ lập số vòng trọn vẹn vừa thời hạn thế giới, không trả vòng bị cắt dở.
+
+Tham số có phiên bản: 3–6 chân, góp 10.000 mỗi tuần vào ngày thứ 5. Mức góp phải có thể được bảo đảm từ
+thu nhập tối thiểu; ngày góp sau khoảng nhận thu nhập. Không đổi thu nhập hoặc tạo khoản nạp bù.
+Nguồn giữ tối đa số kỳ bằng chu kỳ thu nhập dài nhất để mỗi chân đóng tới lần nhận thu nhập tiếp theo.
+Tiền khả dụng cho chi nền trừ phần đã dành và các quỹ đang giữ. Khi hết mọi kỳ góp, phần dành trước về 0.
+
+Mọi chân vẫn nhận thu nhập, mua sắm và rút tiền theo nền; chỉ khoản chi vượt tiền khả dụng bị giới hạn.
+Nếu có quỹ trước đó, dùng chung GroupOperations và giữ cả phần tiền quỹ. Không gắn quỹ sau lớp hụi hoặc
+ghi đè available_balance khi lịch hụi còn hoạt động; caller trực tiếp vẫn phải tôn trọng tiền khả dụng.
+
+```python
+from evidentia_gen.rotation_background import RotationBackground, load_rotation_policy
+
+# world đã có cơ cấu/thương mại, ở setup_start; gắn quỹ trước đoạn này nếu cần.
+rotations = RotationBackground(world, load_rotation_policy())
+with ledger.group():
+    world.advance(world.policy.end)
+```
+
+Đã kiểm trên nền nhỏ qua 16 tuần bằng tiền thật trong sổ, gồm nhiều vòng, ngân sách trước kỳ, giữ quỹ khác,
+không thêm khách, bảo toàn bút toán, không ví âm, chia advance và giống byte SQLite/khóa.
+Chưa bật mặc định trong bộ dựng profile đang review, chưa đo đủ full/demo có hụi, chưa chứng minh kết quả
+phân loại của lõi hoặc đạt 10.T13. Thay chân/Generator/đáp án còn làm sau.
+
+### Bỏ thăm và nhiều dây
+
+Có thể truyền một tuple chính sách vào cùng `RotationBackground` để gắn cả ba loại, dùng một ngân sách
+và một GroupOperations:
+
+```python
+policies = tuple(load_rotation_policy(kind) for kind in ("ordinary", "auction", "overlap"))
+rotations = RotationBackground(world, policies)
+```
+
+`rotation_auction.yaml` đọc số dây L2 từ cơ cấu. Chỗ tự chọn vì đặc tả chưa định lượng giá bỏ thăm:
+3–6 chân nền, mệnh giá 10.000, giá tối đa 2.000. Mỗi kỳ, những chân chưa lĩnh bỏ giá nguyên dương bằng
+HMAC(seed, dây, kỳ, tài khoản); giá cao nhất được lĩnh, hòa giá dùng thứ tự HMAC. Chân đã lĩnh và người
+đang lĩnh góp đủ mệnh giá; các chân chưa lĩnh còn lại góp mệnh giá trừ giá thắng. Người lĩnh nhận đúng
+tổng tiền góp, không phí hoặc tiền bù từ ngoài. Kỳ cuối không giảm tiền góp. Mức góp và người lĩnh được
+giữ cố định khi thử lại sau lỗi. Đây là cơ chế nguồn được chọn để Cao review, chưa phải K3 (10–15 chân).
+
+`rotation_overlap.yaml` đọc số dây L5; các dây chung người giữ và hai chân, các chân còn lại rời nhau.
+Mệnh giá 5.000 để tổng nghĩa vụ nhiều dây nằm trong thu nhập tối thiểu, không tăng thu nhập. Tiền dành
+trước của một tài khoản bằng tổng phần dành cho từng dây còn hoạt động; từ chối cấu hình vượt ngân sách
+trước khi gắn lịch hoặc thay hook chi tiêu. Mỗi dây vẫn giữ quỹ riêng và cân bằng từng kỳ, không dùng
+tiền của dây mới để trả dây cũ. Các loại L1/L2/L5 được gán chung một lượt, ngoài phần trùng có chủ ý L5.
+Mọi loại dây dùng chung khóa nội bộ theo `count_key/index` cho kích thước, lịch khởi chạy và tên vòng;
+không giữ nhánh riêng cho L1.
+
+Kiểm thử có phép tính tay bỏ giá 10 trên mệnh giá 50, tiền lĩnh 130/140/150, số dư cuối 130/150/170;
+thử lại sau góp/lĩnh đã nhận; nhiều dây chung chân giữ tổng 40.000 cùng tiền quỹ khác; cân bút toán,
+không âm, không thêm tài khoản, chạy liên tục/chia mốc cho cùng byte SQLite và khóa. Chưa bật trong
+factory, chưa đo full/demo có các loại mới hoặc tuyên bố chất lượng phát hiện.
