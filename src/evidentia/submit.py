@@ -44,7 +44,18 @@ from fractions import Fraction
 from .canon import fmt_time
 from .checker import LEGIT_KINDS, Checker
 from .claims import TRUE, Context
-from .decision import EXPLAINED, FAILED, MET, NE, challenge_verdict
+from .decision import (
+    DOWN,
+    EXPLAINED,
+    FAILED,
+    MET,
+    NE,
+    NOT_RUN,
+    Override,
+    challenge_verdict,
+    mixed_hypotheses,
+    takes_effect,
+)
 from .detect import policy_in_force
 from .fallback import Fallback
 from .ledger import Identity, Submission, WriteRejected
@@ -118,8 +129,9 @@ class Submitter:
     """The write side of the investigator's hand-in, and the coordinator's dossier maker: the agent's dossier when
     there is an accepted submit, the system's (`Fallback`) otherwise."""
 
-    def __init__(self, checker: Checker, fallback: Fallback):
+    def __init__(self, checker: Checker, fallback: Fallback, desk=None):
         self.ck, self.fb = checker, fallback
+        self.desk = desk                                     # override.OverrideDesk; None: no reference set here
 
     @property
     def tb(self) -> Toolbox:
@@ -152,11 +164,13 @@ class Submitter:
         if not any(e["type"] == "HypothesisProposed" and e["payload"]["hypothesis_kind"] in LEGIT_KINDS
                    and e["actor"]["kind"] == "agent" for e in self._events(case_id)):
             fails.append({"check": "v8", "at": "hypothesis_kind"})
-        fails += [{"check": "v11", "at": o} for o in p["override_ids"]]      # none has passed step 1 yet
+        _, bad = self._overrides(case_id, p["override_ids"])
+        fails += bad
         dropped = self.ck.stale_round([f["check"] for f in fails], self._free_returns(case_id)) == "drop"
         if dropped:
             fails = []                                       # 6.4: the stale claims go, the dossier goes in
-        out, _ = verdicts(self.tb, case_id, off, {}, (), self.fb.g, self.fb.policy)
+        out, _ = verdicts(self.tb, case_id, off, {}, self._effective(case_id, off, p["override_ids"]), self.fb.g,
+                          self.fb.policy)
         _, report = self._front(case_id, off, p, out)
         step = self.ck._record(agent_id, agent_version, case_id, TOOL, p,
                                {"failed_checks": fails, "report": report, "stale_dropped": dropped}, phase)
@@ -209,6 +223,60 @@ class Submitter:
             if codes == ["stale_data"]:
                 stale.append(ev["claim_id"])
         return fails, stale
+
+    # ---------- overrides, step 2 (3 section 6.3) ----------
+
+    def propose_override(self, **kw) -> dict:
+        """Step 1 (override.OverrideDesk). Without a reference set nothing can be measured, so nothing is taken."""
+        if self.desk is None:
+            raise ToolError("semantic", "not_allowed")
+        return self.desk.propose_override(**kw)
+
+    def _overrides(self, case_id: str, ids: list[str]) -> tuple[list[dict], list[dict]]:
+        """The step-1 records of the dossier's `override_ids`, each named by the override id or by the step that
+        proposed it; and what fails: v11 for an id that did not pass step 1, mixed_hypotheses when the down flips
+        come from two legitimate hypotheses (5.2.1)."""
+        passed = self.desk.passed(case_id) if self.desk is not None else {}
+        by_step = {r["proposal"]: r for r in passed.values()}
+        recs, fails = [], []
+        for i in ids:
+            r = passed.get(i) or by_step.get(i)
+            if r is None:
+                fails.append({"check": "v11", "at": i})
+            elif r not in recs:
+                recs.append(r)
+        if mixed_hypotheses(self._as_override(r) for r in recs):
+            fails.append({"check": "mixed_hypotheses", "at": "override_ids"})
+        return recs, fails
+
+    @staticmethod
+    def _as_override(r: dict) -> Override:
+        o = r["override"]
+        return Override(r["override_id"], o["target_kind"], o["target_id"], o["direction"], frozenset(r["explains"]),
+                        r.get("hypothesis_id"), frozenset(r.get("measured") or ()))
+
+    def _statuses(self, case_id: str) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for e in self._events(case_id):
+            if e["type"] == "HypothesisChallenged":
+                out |= {v["override_id"]: v["status"] for v in e["payload"]["override_verdicts"]}
+        return out
+
+    def _effective(self, case_id: str, offset: int, ids: list[str]) -> list[Override]:
+        """Step 2: each override computed again at the dossier offset with the challenger's status on its id. One
+        whose claims no longer hold, or that does not take effect (7.4), leaves its cells deterministic; the dossier
+        is not returned for it."""
+        recs, _ = self._overrides(case_id, ids)
+        status = self._statuses(case_id)
+        out = []
+        for r in recs:
+            o = self._as_override(r)
+            if not takes_effect(o.direction, status.get(o.id, NOT_RUN)):
+                continue
+            ctx = Context(clearing=o.direction == DOWN)
+            if all(self.ck.at_dossier(case_id, c, offset, ctx).state == TRUE for c in r["override"]["claims"]):
+                out.append(o)
+        return out
 
     # ---------- what is recomputed (3.V12, 3.V13) ----------
 
@@ -284,7 +352,12 @@ class Submitter:
                 "challenge_status": "not_run" if kind == "not_run" else "run", "validator_report": step["step_id"],
                 "flags": (["stale_claims_dropped"] if stale else []) + (["report_followup"] if filed else []),
                 "suspicious_transfer_refs": [], "indicator_table": self.fb._rows(case_id, off)}
-        out, _ = verdicts(self.tb, case_id, off, base, (), self.fb.g, self.fb.policy)
+        recs, _ = self._overrides(case_id, p["override_ids"])
+        base["overrides"] = [{"id": r["override_id"], **r["override"]} for r in recs]
+        if self.desk is not None:
+            base["reference_set_version"] = self.desk.refset.version()
+        out, _ = verdicts(self.tb, case_id, off, base, self._effective(case_id, off, p["override_ids"]), self.fb.g,
+                          self.fb.policy)
         front, _ = self._front(case_id, off, p, out)
         out |= front
         out["amount_at_risk"], out["inflow_7d"] = self.fb._amounts(case_id, out["agent_verdict"]["top"], off)
@@ -322,8 +395,10 @@ class Submitter:
         if life.status != "challenging" or sub is None:
             raise ToolError("semantic", "nothing_to_challenge")
         off = self._head()
-        out, _ = verdicts(self.tb, case_id, off, {}, (), self.fb.g, self.fb.policy)
-        front, _ = self._front(case_id, off, shape(self.tb.decode(sub["input"])), out)
+        sp = shape(self.tb.decode(sub["input"]))
+        out, _ = verdicts(self.tb, case_id, off, {}, self._effective(case_id, off, sp["override_ids"]), self.fb.g,
+                          self.fb.policy)
+        front, _ = self._front(case_id, off, sp, out)
         board = {f"{r['typology_id']}:{r['indicator_id']}": r["state"] for r in out["indicator_table"]}
         against = {e["payload"]["claim_id"] for e in self._events(case_id)
                    if e["type"] == "EvidenceAttached" and e["payload"]["stance"] == "contradicts"}

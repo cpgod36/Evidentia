@@ -20,7 +20,7 @@ is (10.S5).
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from pathlib import Path
 
@@ -33,6 +33,7 @@ from .decision import DecisionPolicy, Scoring
 from .detect import ANOMALY, Detection, PackRun, anomaly_definition, policy_in_force
 from .fallback import Fallback
 from .ledger import Identity, Ledger, Submission
+from .override import OverrideDesk
 from .packs import Pack, detector_payloads, load_code, load_pack, payload, read_pack_file
 from .submit import Submitter, registry_of
 from .tools import Toolbox, ToolError
@@ -49,6 +50,7 @@ class Setup:
     runs: dict[str, PackRun]                                     # "typology@version" -> run
     values: dict[str, str]
     g: GModel | None = None
+    refset: object | None = None                                 # refset.ReferenceSet; None: overrides are refused
 
     def by_version(self) -> dict[tuple[str, int], PackRun]:
         return {(r.pack.typology_id, r.pack.version): r for r in self.runs.values()}
@@ -74,6 +76,12 @@ def load_setup(packs: list[tuple[str | Path, str | Path]], policy: str | Path, g
         runs[f"{pack.typology_id}@{pack.version}"] = PackRun(pack, load_code(str(code_file)))
     values = {str(k): str(v) for k, v in yaml.safe_load(Path(policy).read_text(encoding="utf-8"))["values"].items()}
     return Setup(runs, values, _g(g, [r.pack for r in runs.values()]) if g is not None else None)
+
+
+def with_reference_set(setup: Setup, recipes: str | Path, per_type: int = 50, periods: int = 17) -> Setup:
+    """The setup with its frozen reference set (5 section 6.1). Clusters are built on first use, per type."""
+    from .refset import ReferenceSet, load_recipes
+    return replace(setup, refset=ReferenceSet(load_recipes(recipes), per_type, periods, setup=setup))
 
 
 def install(led: Ledger, setup: Setup, staff: tuple[str, ...] = STAFF) -> bool:
@@ -117,7 +125,9 @@ class CoreRun:
             maker = None
             if self.setup.g is not None:                       # the system's own dossier needs C1+, so g
                 tb = Toolbox(self.led, packs=self.setup.by_version())
-                maker = Submitter(Checker(tb, registry_of(tb)), Fallback(tb, self.setup.g))
+                ck = Checker(tb, registry_of(tb))
+                desk = OverrideDesk(ck, self.setup.g, self.setup.refset) if self.setup.refset is not None else None
+                maker = Submitter(ck, Fallback(tb, self.setup.g), desk)
             self.co = Coordinator(self.led, pool=list(STAFF), dossier_maker=maker)
         self.detection = Detection(self.led, self.setup.runs)
         self.seen = self.led.head()["ledger_offset"]

@@ -54,7 +54,8 @@ REPLY = "reply"                                    # the step of an answer that 
 STOP = ("not_its_turn", "stopped", "no_model", "leased", "denied")
 KEEP_RESULTS = 2                                   # results shown in full; older ones are named as dropped
 RESUME_STEPS = 2                                   # results a new session starts with
-WRITE_TOOLS = {"propose_hypothesis": "investigator", "submit_dossier": "investigator", "challenge": "challenger"}
+WRITE_TOOLS = {"propose_hypothesis": "investigator", "propose_override": "investigator", "submit_dossier": "investigator",
+               "challenge": "challenger"}
 HYPOTHESIS_KINDS = {"typology": "typology_id", "look_alike": "look_alike_id", "novel_legit": "explains",
                     "unclassified": None}
 
@@ -155,6 +156,17 @@ def claims_back(claims, proj: Projection, tool_of, reg) -> list:
         return e
 
     return [c | {"expr": expr(c["expr"])} if isinstance(c, dict) and "expr" in c else c for c in claims]
+
+
+def override_params(params: dict) -> dict:
+    """The fields of `propose_override` (3 section 2.4): the override, and for a down flip the legitimate hypothesis
+    it belongs to. What the override holds is the checker's to judge (3.V1, listed in full)."""
+    if not isinstance(params, dict) or set(params) - {"override", "hypothesis_id"}:
+        raise ToolError("semantic", "schema")
+    o, h = params.get("override"), params.get("hypothesis_id")
+    if not isinstance(o, dict) or (h is not None and not isinstance(h, str)):
+        raise ToolError("semantic", "schema")
+    return {"override": dict(o), "hypothesis_id": h}
 
 
 def hypothesis_params(params: dict) -> dict:
@@ -306,6 +318,15 @@ class Runtime:
                 got = self.writer.ck.propose_hypothesis(agent_id=agent_id, agent_version=version, case_id=case_id,
                                                         phase=phase, **p)
                 return Turn("ok", got["step_id"], tool)
+            if tool == "propose_override":
+                p = override_params(params)
+                steps = {s["step_id"]: s["tool"] for s in self.tb.steps(case_id)}
+                p["override"]["claims"] = claims_back(p["override"].get("claims"), proj,
+                                                      lambda ref: steps.get(ref) if isinstance(ref, str) else None,
+                                                      self.writer.ck.reg)
+                got = self.writer.propose_override(agent_id=agent_id, agent_version=version, case_id=case_id,
+                                                   phase=phase, **p)
+                return Turn("ok" if got["passed"] else "returned", got["step_id"], tool)
             if tool == "challenge":
                 got = self.writer.challenge(agent_id=agent_id, agent_version=version, case_id=case_id,
                                             params=params, phase=phase)

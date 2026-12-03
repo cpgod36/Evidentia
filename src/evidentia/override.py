@@ -128,7 +128,7 @@ class OverrideDesk:
                    "explains": sorted(kept.explains) if kept else [], "measured": sorted(kept.measured) if kept else []}
         self.ck._record(VALIDATOR, "core", case_id, CHECK, record, {}, phase)
         if group is not None:
-            self._return(case_id, phase, group)
+            self._return(case_id, phase, group, errors)
         out = {"passed": group is None, "failed_group": group, "override_id": oid, "step_id": proposal["step_id"]}
         if errors:
             out["errors"] = errors
@@ -137,13 +137,16 @@ class OverrideDesk:
         return out
 
     def passed(self, case_id: str) -> dict[str, dict]:
-        """override_id -> the validator's record, for every override of the case that passed step 1."""
+        """override_id -> the validator's record, for every override of the case that passed step 1, with the
+        override as the agent proposed it (`override`)."""
+        steps = self.tb.steps(case_id)
+        proposals = {s["step_id"]: self.tb.decode(s["input"]) for s in steps if s["tool"] == TOOL}
         out = {}
-        for s in self.tb.steps(case_id):
+        for s in steps:
             if s["tool"] == CHECK and s["agent_id"] == VALIDATOR:
                 r = self.tb.decode(s["input"])
                 if r.get("passed"):
-                    out[r["override_id"]] = r
+                    out[r["override_id"]] = r | {"override": proposals[r["proposal"]]["override"]}
         return out
 
     # ---------- groups ----------
@@ -354,14 +357,26 @@ class OverrideDesk:
 
     # ---------- the answer ----------
 
-    def _return(self, case_id: str, phase: str, group: str) -> None:
+    def _return(self, case_id: str, phase: str, group: str, errors: list[str]) -> None:
+        """Every schema error is listed; past the schema, only the group's name (6.3)."""
         attempt = 1 + sum(1 for e in self._events(case_id)
                           if e["type"] == "DossierReturned" and e["payload"]["return_kind"] == "override")
+        codes = [_code(e) for e in errors] if group == "schema" else [group]
+        fails = [{"check": c, "at": "override"} for c in dict.fromkeys(codes)]
         ret = {"case_id": case_id, "return_kind": "override", "phase": phase, "attempt": attempt,
-               "failed_checks": [{"check": group, "at": "override"}]}
+               "failed_checks": fails}
         last = self.ck._last(case_id)
         self.tb.led.append([Submission("DossierReturned", ret, fmt_time(self.tb.led.clock.now_us()), "observed")],
                            Identity("system", VALIDATOR, "core"), {case_id: last})
+
+
+def _code(err: str) -> str:
+    """A schema error as a code the agent can be shown: `schema_<field>`, or `claim<n>_<check>` for a claim."""
+    if err.startswith("claims["):
+        n = err[len("claims["):err.index("]")]
+        parts = err.split(":")
+        return f"claim{n}_{parts[1].lower() if len(parts) > 1 else 'schema'}"
+    return f"schema_{err}"
 
 
 def _body(o: dict) -> dict:

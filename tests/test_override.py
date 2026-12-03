@@ -31,6 +31,9 @@ class Ref:
     def clusters(self, t):
         return [t]
 
+    def version(self):
+        return "refset:test"
+
 
 class Counts:
     """Stands in for discrimination.counts: (true, evaluable) per type from `table`, and every call kept."""
@@ -91,7 +94,8 @@ def test_6_3_a_schema_error_lists_every_error_and_returns_the_override(desk, c):
     [r] = checks(desk, c)
     assert r["passed"] is False and r["failed_group"] == "schema"          # written whether or not it passed
     [ret] = returns(c)
-    assert ret["failed_checks"] == [{"check": "schema", "at": "override"}] and ret["attempt"] == 1
+    assert ret["failed_checks"] == [{"check": f"schema_{e}", "at": "override"} for e in out["errors"]]
+    assert ret["attempt"] == 1
 
 
 def test_5_1_only_the_four_kinds_and_their_explains(desk, c):
@@ -147,6 +151,7 @@ def test_V1_a_claim_out_of_schema_is_listed_with_its_place(desk, c):
     o["claims"][0]["expr"]["predicate"] = "no_such_predicate"
     out = propose(desk, c, o, h)
     assert out["failed_group"] == "schema" and all(e.startswith("claims[0]:") for e in out["errors"])
+    assert {f["check"] for f in returns(c)[-1]["failed_checks"]} == {"claim0_v1"}      # a code the agent can read
 
 
 # ---------- attempts (5.1) ----------
@@ -298,3 +303,123 @@ def test_6_G7_every_reference_type_of_the_pack_is_a_type_of_the_reference_set():
     ids = {t.id for t in load_recipes(ROOT / "packs/ponzi/refset.yaml")}
     named = {rt for la in pack["look_alikes"].values() for rt in la["reference_types"]}
     assert named <= ids and json.dumps(sorted(named))
+
+
+# ---------- through the runtime, and step 2 at the hand-in (3 sections 2.4, 6.3) ----------
+
+def board(c):
+    from evidentia.verdict import situation
+    return situation(c.writer.tb, c.w.case, c.led.head()["ledger_offset"], c.writer.fb.g).raw
+
+
+def up_ready(c, desk, monkeypatch):
+    """A failed cell of the case, the look-alikes run, and counts that let an up flip through."""
+    c.writer.desk = desk
+    monkeypatch.setattr(ov, "counts", Counts({"L1_hui_thuong": (0, 30), "L6_startup": (0, 30), "P1": (20, 30)}))
+    c.turn("score_typology", typology_id="ponzi")
+    return min(x for x, s in board(c).items() if s == "failed")
+
+
+def via_runtime(c, cell, direction="up", amount=None, hid=None):
+    o = {"target_kind": "indicator", "target_id": cell, "direction": direction,
+         "explains": [cell] if direction == "down" else [], "claims": [c.claim(amount or c.total // 3)]}
+    params = {"override": o} | ({"hypothesis_id": c.w.alias(hid)} if hid else {})
+    return c.turn("propose_override", **params)
+
+
+def test_3_2_4_without_a_reference_set_no_override_is_taken(c):
+    t = via_runtime(c, "ponzi:I3")
+    assert t.outcome == "semantic" and t.code == "not_allowed"
+
+
+def test_3_2_4_an_override_through_the_runtime_answers_with_the_call_to_cite(desk, c, monkeypatch):
+    cell = up_ready(c, desk, monkeypatch)
+    t = via_runtime(c, cell)
+    assert t.outcome == "ok" and t.tool == "propose_override"
+    assert [s.template_id for s in c.w.rt.prompt.result(c.w.case, t.step_id)] == ["returns.override"]
+    bad = via_runtime(c, cell, amount=c.total * 3)
+    assert bad.outcome == "returned"
+    assert [s.template_id for s in c.w.rt.prompt.result(c.w.case, bad.step_id)] == ["returns.override_check"]
+    assert "value" in c.text(bad.step_id) and not any(ch.isdigit() for ch in c.text(bad.step_id))
+    assert [s.template_id for s in c.w.rt.prompt.result(c.w.case, t.step_id)] == ["returns.override"]   # not the later one
+
+
+def test_3_V11_a_dossier_names_only_overrides_that_passed_step_1(desk, c, monkeypatch):
+    cell = up_ready(c, desk, monkeypatch)
+    good = via_runtime(c, cell).step_id
+    bad = via_runtime(c, cell, amount=c.total * 3).step_id
+    c.propose_both()
+    t = c.submit(override_ids=[c.w.alias(good), c.w.alias(bad)])
+    assert t.outcome == "returned"
+    [ret] = [e["payload"] for e in c.events("DossierReturned") if e["payload"]["return_kind"] == "dossier"]
+    assert ret["failed_checks"] == [{"check": "v11", "at": bad}]
+    assert c.submit(override_ids=[c.w.alias(good)]).outcome == "ok"
+
+
+def test_5_2_1_down_flips_from_two_legitimate_hypotheses_send_the_dossier_back(desk, c, monkeypatch):
+    c.writer.desk = desk
+    monkeypatch.setattr(ov, "counts", Counts({"P1": (0, 30), "P2": (0, 30), "L1_hui_thuong": (15, 30)}))
+    c.turn("propose_hypothesis", kind="look_alike", look_alike_id="hui", claims=[c.claim(c.total // 3)])
+    h1 = c.hyp("look_alike")
+    c.turn("propose_hypothesis", kind="look_alike", look_alike_id="hui", claims=[c.claim(c.total // 4)])
+    h2 = c.hyp("look_alike")
+    assert h1 != h2
+    a = via_runtime(c, "ponzi:I3", "down", hid=h1).step_id
+    b = via_runtime(c, "ponzi:I4", "down", hid=h2).step_id
+    c.turn("propose_hypothesis", kind="typology", typology_id="ponzi", claims=[c.claim(c.total // 2)])
+    c.submit(override_ids=[c.w.alias(a), c.w.alias(b)])
+    [ret] = [e["payload"] for e in c.events("DossierReturned") if e["payload"]["return_kind"] == "dossier"]
+    assert {"check": "mixed_hypotheses", "at": "override_ids"} in ret["failed_checks"]
+
+
+def test_6_3_step_2_an_up_flip_reaches_the_dossier_and_a_down_flip_waits_for_the_challenger(desk, c, monkeypatch):
+    cell = up_ready(c, desk, monkeypatch)
+    up = via_runtime(c, cell).step_id
+    c.propose_both()
+    assert c.submit(override_ids=[c.w.alias(up)]).outcome == "ok"
+    d = c.writer.build(c.led.life(c.w.case), "not_run")
+    [o] = d["overrides"]
+    assert o["target_id"] == cell and o["direction"] == "up" and o["id"] in desk.passed(c.w.case)
+    row = next(r for r in d["indicator_table"] if f"{r['typology_id']}:{r['indicator_id']}" == cell)
+    assert row["state"] == "met"                                                 # 7.4: an up flip takes effect
+    assert board(c)[cell] == "failed"                                            # C1 keeps the deterministic table
+
+
+def test_6_3_step_2_an_override_whose_claim_went_stale_leaves_the_cell_as_it_was(desk, c, monkeypatch):
+    from evidentia.checker import Verdict
+    from evidentia.claims import FALSE
+    cell = up_ready(c, desk, monkeypatch)
+    up = via_runtime(c, cell).step_id
+    c.propose_both()
+    assert c.submit(override_ids=[c.w.alias(up)]).outcome == "ok"
+    monkeypatch.setattr(c.writer.ck, "at_dossier",
+                        lambda case_id, claim, offset, ctx=None: Verdict(FALSE, "x", errors=["stale_data"]))
+    d = c.writer.build(c.led.life(c.w.case), "not_run")                         # built, not returned
+    assert [o["direction"] for o in d["overrides"]] == ["up"]
+    row = next(r for r in d["indicator_table"] if f"{r['typology_id']}:{r['indicator_id']}" == cell)
+    assert row["state"] == "failed"
+
+
+def test_3_2_4_the_core_takes_overrides_only_with_a_reference_set():
+    from evidentia.run_core import with_reference_set
+
+    from .test_runtime import SETUP, World
+    w = World(setup=with_reference_set(SETUP, ROOT / "packs/ponzi/refset.yaml", per_type=1, periods=2))
+    assert isinstance(w.rt.writer.desk, OverrideDesk) and w.rt.writer.desk.refset.per_type == 1
+    assert World().rt.writer.desk is None
+
+
+def test_7_4_a_down_flip_that_passed_step_1_has_no_effect_until_the_challenger_lets_it_stand(desk, c, monkeypatch):
+    c.writer.desk = desk
+    monkeypatch.setattr(ov, "counts", Counts({"P1": (0, 30), "P2": (0, 30), "L1_hui_thuong": (15, 30)}))
+    met = [x for x in ("ponzi:I3", "ponzi:I4", "ponzi:I7") if board(c)[x] == "met"]
+    assert met, "the plain Ponzi has a met cell that hui explains"
+    c.turn("propose_hypothesis", kind="look_alike", look_alike_id="hui", claims=[c.claim(c.total // 3)])
+    down = via_runtime(c, met[0], "down", hid=c.hyp("look_alike"))
+    assert down.outcome == "ok"
+    c.turn("propose_hypothesis", kind="typology", typology_id="ponzi", claims=[c.claim(c.total // 2)])
+    assert c.submit(override_ids=[c.w.alias(down.step_id)]).outcome == "ok"
+    d = c.writer.build(c.led.life(c.w.case), "not_run")
+    assert [o["direction"] for o in d["overrides"]] == ["down"]
+    row = next(r for r in d["indicator_table"] if f"{r['typology_id']}:{r['indicator_id']}" == met[0])
+    assert row["state"] == "met"                                                 # not_run: it does not take effect
