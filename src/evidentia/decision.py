@@ -418,7 +418,8 @@ def admit(o: Override, claims: list[ClaimFacts], cores: Iterable[str], policy: D
 
 def _unclassified(claims: list[ClaimFacts], ran_all: bool) -> list[str]:
     why = [] if ran_all else ["look_alikes_not_all_run"]
-    good = [c for c in claims if not c.tainted and c.operators <= ONE_WAY and c.rare_in_legit]
+    good = [c for c in claims if not c.tainted and c.operators <= ONE_WAY and c.rare_in_legit
+            and c.discriminates]                                      # 6.3 rules 1 and 2 still hold
     if len(good) < 2 or not _two_tools(good):
         why.append("unclassified_needs_two_tools_one_way")
     return why
