@@ -21,10 +21,10 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from fractions import Fraction
 
-from .claims import NE, TOOL_ROWS, TRUE, Context, Evaluator, Policy, Step, leaves
+from .claims import FALSE, NE, TOOL_ROWS, TRUE, Context, Evaluator, Policy, Step, leaves
 from .predicates import Registry
 from .rows import ROW_TYPES
-from .tools import Toolbox, ToolError
+from .tools import Toolbox, ToolError, indicator_state
 from .world import period_of
 
 ROLES = ("core", "extended", "new_payer", "returning_payer", "depositor", "net_winner", "verified_org", "operator",
@@ -333,6 +333,13 @@ def counts(tpl: Template, clusters: dict[str, list], age: int, reg: Registry, pe
            packs: dict | None = None) -> dict[str, tuple[int, int]]:
     """type -> (clusters where the claim is true, clusters where it is evaluable), each cluster read at the same
     age (6.1). `keep(cluster, offset)` filters clusters first, e.g. "indicator j is met there" (6.3)."""
+    return tally(lambda c, off: state_on(tpl, Frame(Toolbox(c.led, packs=packs), c.case_id, off, period_days), reg,
+                                         policy), clusters, age, keep)
+
+
+def tally(state: Callable[[object, int], str], clusters: dict[str, list], age: int,
+          keep: Callable[[object, int], bool] | None = None) -> dict[str, tuple[int, int]]:
+    """`counts` for any statement: `state(cluster, offset)` is true, false or not_evaluable."""
     out = {}
     for tid, cs in sorted(clusters.items()):
         true = n = 0
@@ -342,14 +349,22 @@ def counts(tpl: Template, clusters: dict[str, list], age: int, reg: Registry, pe
                 continue
             if keep is not None and not keep(c, off):
                 continue
-            fr = Frame(Toolbox(c.led, packs=packs), c.case_id, off, period_days)
-            s = state_on(tpl, fr, reg, policy)
+            s = state(c, off)
             if s == NE:
                 continue
             n += 1
             true += s == TRUE
         out[tid] = (true, n)
     return out
+
+
+def indicator_at(packs: dict, typology_id: str, indicator_id: str, knobs: dict[str, int]
+                 ) -> Callable[[object, int], str]:
+    """A `state` for `tally`: "indicator j is met with these params" (5 section 7.2, a test request)."""
+    def state(c, offset: int) -> str:
+        got = indicator_state(Toolbox(c.led, packs=packs), c.case_id, offset, typology_id, indicator_id, knobs)
+        return TRUE if got == "met" else NE if got in (None, "not_evaluable") else FALSE
+    return state
 
 
 def indicator_met(packs: dict, typology_id: str, indicator_id: str) -> Callable[[object, int], bool]:

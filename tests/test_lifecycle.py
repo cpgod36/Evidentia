@@ -988,3 +988,50 @@ def test_a_clone_shares_nothing_a_fold_changes():
     twin.reviewed[u].append("x")
     twin.counters["round"] = 99
     assert life == L.life                                                  # the original is as it was
+
+
+# ---------- the key of HypothesisChallenged across visits (round starts again at U1, U2, M1, M3) ----------
+
+def grant(L, rnd):
+    u = min(L.life.assignees)
+    L.review(u, "more_requested")
+    L.put("CaseBudgetGranted", {"case_id": L.case, "granted_by": u, "round": rnd,
+                                "budget_delta": {"tool_calls": 30, "tokens": 200_000, "deadline": L.now(0.5)}}, human(u))
+    assert L.tick() == ["U1"]
+
+
+def test_1_W5_the_same_hypothesis_is_challenged_again_after_more_was_requested():
+    L = Life()
+    L.to_review()
+    hid = L.hyps()[-1]
+    for rnd in (1, 2):
+        grant(L, rnd)
+        assert L.life.visit == rnd and L.life.counters["round"] == 0
+        L.submit()                                                     # the latest hypothesis, not a new one
+        L.tick()
+        L.challenge("pass")
+        L.dossier()
+        L.tick()
+    got = [(e["payload"]["hypothesis_id"], e["payload"]["visit"], e["payload"]["round"])
+           for e in L.b.led.case_events(L.case) if e["type"] == "HypothesisChallenged"]
+    assert got == [(hid, 0, 1), (hid, 1, 1), (hid, 2, 1)]
+
+
+@pytest.mark.parametrize("step", ["U2", "M1", "M3", "I1"])
+def test_visit_counts_the_returns_to_investigating_only(step):
+    from evidentia.lifecycle import CaseLife
+    life = CaseLife.__new__(CaseLife)
+    life.history = [{"step": "O1"}, {"step": "U1"}, {"step": step}]
+    assert life.visit == (1 if step == "I1" else 2)
+
+
+def test_W11_a_challenge_of_another_visit_is_refused():
+    L = Life()
+    L.to_review()
+    grant(L, 1)
+    L.submit()
+    L.tick()
+    hid = L.hypothesis()
+    rejected("W11", L.put, "HypothesisChallenged", {"hypothesis_id": hid, "case_id": L.case, "visit": 3, "round": 1,
+                                                    "verdict": "pass", "override_verdicts": [],
+                                                    "tests_run": [L.last_step()]}, CHALLENGER)
