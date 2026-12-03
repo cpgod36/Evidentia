@@ -12,10 +12,11 @@ from typing import Any
 
 from evidentia.canon import canonical
 from evidentia_gen.answers import (
-    DEFAULT_CODE_ROOT,
     VALID_SEED_USES,
-    ProtectedPathError,
     SeedUse,
+    _coerce_dir_path,
+    _ensure_outside_protected_roots,
+    _validate_int,
     validate_output_dir,
 )
 
@@ -35,31 +36,6 @@ class RegistryLockError(BlockingIOError):
     """Raised when the exclusive registry lock cannot be acquired (busy or stale)."""
 
 
-def _coerce_path(value: Path | str, name: str) -> Path:
-    if isinstance(value, str):
-        if not value.strip():
-            raise ValueError(f"{name} must be a non-empty path")
-        return Path(value)
-    if isinstance(value, os.PathLike):
-        text = str(os.fspath(value))
-        if not text.strip():
-            raise ValueError(f"{name} must be a non-empty path")
-        return Path(value)
-    raise TypeError(f"{name} must be a Path or str, got {type(value).__name__}")
-
-
-def _validate_seed(seed: Any) -> int:
-    if isinstance(seed, bool):
-        raise TypeError("seed must be an int, not bool")
-    if isinstance(seed, float):
-        raise TypeError("seed must be an int, not float")
-    if not isinstance(seed, int):
-        raise TypeError(f"seed must be an int, got {type(seed).__name__}")
-    if seed < 0:
-        raise ValueError(f"seed must be >= 0, got {seed}")
-    return seed
-
-
 def _validate_seed_use(seed_use: Any) -> SeedUse:
     if not isinstance(seed_use, str):
         raise TypeError(f"seed_use must be a str, got {type(seed_use).__name__}")
@@ -69,25 +45,7 @@ def _validate_seed_use(seed_use: Any) -> SeedUse:
 
 
 def _check_not_in_protected_roots(raw_path: Path, protected_roots: Sequence[Path | str]) -> None:
-    roots = [DEFAULT_CODE_ROOT]
-    for idx, item in enumerate(protected_roots):
-        roots.append(_coerce_path(item, f"protected_roots[{idx}]"))
-
-    lexical_path = Path(os.path.abspath(raw_path))
-    resolved_path = raw_path.resolve()
-
-    for root in roots:
-        lexical_root = Path(os.path.abspath(root))
-        resolved_root = root.resolve()
-        if (
-            resolved_path.is_relative_to(resolved_root)
-            or lexical_path.is_relative_to(lexical_root)
-            or resolved_path.is_relative_to(lexical_root)
-            or lexical_path.is_relative_to(resolved_root)
-        ):
-            raise ProtectedPathError(
-                f"registry_path {str(raw_path)!r} resolves inside protected code root {str(root)!r}"
-            )
+    _ensure_outside_protected_roots(raw_path, protected_roots, path_label="registry_path")
 
 
 def _reject_json_float(token: str) -> Any:
@@ -231,7 +189,7 @@ class SeedRegistry:
         *,
         protected_roots: Sequence[Path | str] = (),
     ) -> None:
-        raw_path = _coerce_path(registry_path, "registry_path")
+        raw_path = _coerce_dir_path(registry_path, "registry_path")
         if raw_path.name in ("", ".", ".."):
             raise ValueError(f"registry_path must name a file, got {str(raw_path)!r}")
 
@@ -275,7 +233,7 @@ class SeedRegistry:
 
     def get(self, seed: int) -> SeedUse | None:
         """Return the bound role for ``seed``, or ``None`` if unbound."""
-        checked_seed = _validate_seed(seed)
+        checked_seed = _validate_int(seed, "seed", minimum=0)
         state = self._load_unlocked()
         return state.get(checked_seed)
 
@@ -291,7 +249,7 @@ class SeedRegistry:
         unchanged. Binding an already-reserved seed to the opposite role raises
         ``SeedConflictError`` without modifying state.
         """
-        checked_seed = _validate_seed(seed)
+        checked_seed = _validate_int(seed, "seed", minimum=0)
         checked_use = _validate_seed_use(seed_use)
 
         self._validate_file_paths()

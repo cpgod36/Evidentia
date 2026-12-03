@@ -508,13 +508,12 @@ def _resolve_protected_roots(protected_roots: Sequence[Path | str]) -> list[Path
     return roots
 
 
-def validate_output_dir(
-    output_dir: Path | str,
+def _ensure_outside_protected_roots(
+    raw_path: Path,
+    protected_roots: Sequence[Path | str],
     *,
-    protected_roots: Sequence[Path | str] = (),
+    path_label: str,
 ) -> Path:
-    """Resolve output_dir and forbid any path inside protected code roots (fail-closed)."""
-    raw_path = _coerce_dir_path(output_dir, "output_dir")
     roots = _resolve_protected_roots(protected_roots)
 
     lexical_out = Path(os.path.abspath(raw_path))
@@ -530,8 +529,19 @@ def validate_output_dir(
             or lexical_out.is_relative_to(resolved_root)
         ):
             raise ProtectedPathError(
-                f"output_dir {str(raw_path)!r} resolves inside protected code root {str(root)!r}"
+                f"{path_label} {str(raw_path)!r} resolves inside protected code root {str(root)!r}"
             )
+    return resolved_out
+
+
+def validate_output_dir(
+    output_dir: Path | str,
+    *,
+    protected_roots: Sequence[Path | str] = (),
+) -> Path:
+    """Resolve output_dir and forbid any path inside protected code roots (fail-closed)."""
+    raw_path = _coerce_dir_path(output_dir, "output_dir")
+    resolved_out = _ensure_outside_protected_roots(raw_path, protected_roots, path_label="output_dir")
 
     if resolved_out.exists() and not resolved_out.is_dir():
         raise NotADirectoryError(f"output_dir exists and is not a directory: {resolved_out}")
