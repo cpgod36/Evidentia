@@ -26,15 +26,34 @@ from tests.gen.test_fault_operations import assert_bookkeeping
 SPEC = Path(__file__).resolve().parents[2] / "docs/dac-ta/kich-ban.yaml"
 
 
-def build_k4_world(path=":memory:", *, seed: int = 41, population: int = 45,
+def small_timing_money(*, period_days: int = 7, contribution_amount: int = 5000,
+                       first_ring_delay_seconds: int = 3600, contribution_spacing_seconds: int = 1800,
+                       payout_delay_seconds: int = 3600) -> RingTimingMoneyPolicy:
+    return RingTimingMoneyPolicy(
+        version=2,
+        period_days=period_days,
+        contribution_amount=contribution_amount,
+        max_income_share_numerator=1,
+        max_income_share_denominator=5,
+        first_ring_delay_seconds=first_ring_delay_seconds,
+        contribution_spacing_seconds=contribution_spacing_seconds,
+        payout_delay_seconds=payout_delay_seconds,
+    )
+
+
+def build_k4_world(path=":memory:", *, seed: int = 41, population: int = 140,
                    background_weeks: int = 2, scenario_weeks: int = 7,
+                   income_min: int | None = None, income_max: int | None = None,
                    timing_money: RingTimingMoneyPolicy | None = None,
                    attach: bool = True):
+    policy = load_background_policy()
     policy = replace(
-        load_background_policy(),
+        policy,
         population=population,
         background_weeks=background_weeks,
         scenario_weeks=scenario_weeks,
+        income_min=policy.income_min if income_min is None else income_min,
+        income_max=policy.income_max if income_max is None else income_max,
     )
     composition = PopulationComposition(
         population=population,
@@ -73,16 +92,23 @@ def test_S8_load_k4_policy_reads_normative_ops_and_versioned_yaml():
     assert policy.added_legs == 1
     assert policy.add_leg_at_period == 2
     assert policy.host_fee_rate == Fraction(3, 100)
-    assert policy.timing_money.version == 1
+    assert policy.timing_money.version == 2
     assert policy.period_days == 7
-    assert policy.contribution_amount == 5000
+    assert policy.contribution_amount == 200000
+    assert policy.max_income_share == Fraction(1, 5)
 
 
-def test_S1_S8_first_ring_six_periods_hand_counts_and_unique_recipients():
-    ledger, world, _, scenario = build_k4_world()
+def test_S1_S8_default_first_ring_six_periods_hand_counts_affordability_and_unique_recipients():
+    ledger, world, policy, scenario = build_k4_world()
     try:
         with ledger.group():
             world.advance(world.policy.end)
+
+        resident_indices = {r.account: i for i, r in enumerate(world.residents)}
+        for ring in scenario.rings:
+            for member in ring.initial_members + ring.late_members:
+                idx = resident_indices[member.account]
+                assert world._weekly_income(idx) >= 5 * policy.contribution_amount
 
         ring0 = scenario.rings[0]
         host = scenario.host.account
@@ -109,31 +135,35 @@ def test_S1_S8_first_ring_six_periods_hand_counts_and_unique_recipients():
         gross_by_period = {p: 0 for p in range(1, 7)}
         for tid, (period, member) in in_ids.items():
             tx = transfers[tid]
-            assert tx["from_ref"] == member and tx["to_ref"] == host and tx["amount"] == 5000
+            assert tx["rail"] == "internal"
+            assert tx["from_ref"] == member and tx["to_ref"] == host and tx["amount"] == 200000
             in_by_member[member].append(tx["amount"])
             gross_by_period[period] += tx["amount"]
 
-        assert gross_by_period == {1: 25000, 2: 30000, 3: 30000, 4: 30000, 5: 30000, 6: 30000}
-        assert sum(gross_by_period.values()) == 175000
+        assert gross_by_period == {
+            1: 1_000_000, 2: 1_200_000, 3: 1_200_000, 4: 1_200_000, 5: 1_200_000, 6: 1_200_000,
+        }
+        assert sum(gross_by_period.values()) == 7_000_000
         for acc in initial_accounts:
-            assert in_by_member[acc] == [5000] * 6
+            assert in_by_member[acc] == [200000] * 6
         for acc in late_accounts:
-            assert in_by_member[acc] == [5000] * 5
+            assert in_by_member[acc] == [200000] * 5
 
         recipients = []
         net_total = 0
         for tid, (period, winner) in sorted(out_ids.items(), key=lambda item: item[1][0]):
             tx = transfers[tid]
-            expected_net = 24250 if period == 1 else 29100
+            expected_net = 970_000 if period == 1 else 1_164_000
+            assert tx["rail"] == "internal"
             assert tx["from_ref"] == host and tx["to_ref"] == winner and tx["amount"] == expected_net
             recipients.append(winner)
             net_total += tx["amount"]
 
         assert len(recipients) == 6 and set(recipients) == cohort0
         assert recipients[-1] in late_accounts
-        assert net_total == 169750
-        assert scenario.host_fee_total(0) == 5250
-        assert 175000 - net_total == 5250
+        assert net_total == 6_790_000
+        assert scenario.host_fee_total(0) == 210_000
+        assert 7_000_000 - net_total == 210_000
         assert all(scenario.pool_balance(r.index) == 0 for r in scenario.rings)
         assert all(
             scenario.remaining_dues(m.account) == 0
@@ -142,6 +172,45 @@ def test_S1_S8_first_ring_six_periods_hand_counts_and_unique_recipients():
         )
     finally:
         ledger.db.close()
+
+
+def test_S1_selects_only_contributors_within_twenty_percent_weekly_income_cap():
+    ledger, world, policy, scenario = build_k4_world(
+        population=200,
+        background_weeks=2,
+        scenario_weeks=1,
+        income_min=950_000,
+        income_max=1_000_000,
+    )
+    try:
+        incomes = {world.residents[i].account: world._weekly_income(i) for i in world._people}
+        assert any(amount < 5 * policy.contribution_amount for amount in incomes.values())
+        selected = [
+            member.account
+            for ring in scenario.rings
+            for member in ring.initial_members + ring.late_members
+        ]
+        assert len(selected) == 6
+        assert all(incomes[acc] == 1_000_000 for acc in selected)
+        with ledger.group():
+            world.advance(world.policy.end)
+        assert_bookkeeping(ledger)
+    finally:
+        ledger.db.close()
+
+    ledger_low, world_low, base_policy, _ = build_k4_world(
+        population=60,
+        background_weeks=2,
+        scenario_weeks=1,
+        income_min=200000,
+        income_max=990000,
+        attach=False,
+    )
+    try:
+        with pytest.raises(ValueError, match="income"):
+            K4Scenario(world_low, base_policy)
+    finally:
+        ledger_low.db.close()
 
 
 def test_S2_S3_S4_raw_ledger_invariants_no_negatives_and_no_public_labels():
@@ -207,23 +276,24 @@ def test_S1_protects_member_dues_and_host_pools_under_forced_personal_spending()
         world.advance(world.policy.scenario_start)
         member_bal = world.ops.balance(member0)
         expected_reserve = policy.contribution_amount * min(4, scenario.remaining_dues(member0))
+        assert expected_reserve == 800000
         assert world.available_balance(member0) == max(0, member_bal - expected_reserve)
         world._spend("forced-member-spend", member_idx, outside, member_bal + 1000)
         assert world.ops.balance(member0) >= expected_reserve
 
-        # Dây 0 đã thu xong kỳ 1 (trước giờ chi): phần 25000 giữ cho dây 0 không bị rút mất.
+        # Dây 0 đã thu xong kỳ 1 (trước giờ chi): phần 1.000.000 giữ cho dây 0 không bị rút mất.
         ring0_collect_done = (
             world.policy.scenario_start
             + policy.first_ring_delay_seconds * SECOND
             + 4 * policy.contribution_spacing_seconds * SECOND
         )
         world.advance(ring0_collect_done)
-        assert scenario.pool_balance(0) == 25000
+        assert scenario.pool_balance(0) == 1_000_000
         host_bal = world.ops.balance(host)
-        assert world.available_balance(host) == host_bal - 25000
+        assert world.available_balance(host) == host_bal - 1_000_000
 
         world._spend("forced-host-spend", host_idx, outside, host_bal + 1000)
-        assert world.ops.balance(host) == 25000
+        assert world.ops.balance(host) == 1_000_000
 
         with ledger.group():
             world.advance(world.policy.end)
@@ -242,14 +312,14 @@ def test_S1_blocks_cross_ring_payout_when_target_pool_empty_and_other_pool_funde
             + 4 * policy.contribution_spacing_seconds * SECOND
         )
         world.advance(ring0_collect_done)
-        assert scenario.pool_balance(0) == 25000
+        assert scenario.pool_balance(0) == 1_000_000
         assert scenario.pool_balance(1) == 0
 
         head_before = ledger.head()
         with pytest.raises(ValueError, match="insufficient ring pool funds"):
-            scenario._payout(1, 1, scenario.rings[1].winners[0], 25000, 750, 24250, "resident/0")
+            scenario._payout(1, 1, scenario.rings[1].winners[0], 1_000_000, 30_000, 970_000, "resident/0")
         assert ledger.head() == head_before
-        assert scenario.pool_balance(0) == 25000
+        assert scenario.pool_balance(0) == 1_000_000
         assert scenario.pool_balance(1) == 0
 
         world.advance(world.policy.end)
@@ -297,7 +367,7 @@ def test_S4_S8_retry_after_accepted_ring_in_and_ring_out_matches_uninterrupted_h
         assert ledger.head() == expected_head
         assert canonical(ledger.scan()) == expected_events
         assert scenario.pool_balance(0) == 0
-        assert scenario.host_fee_total(0) == 5250
+        assert scenario.host_fee_total(0) == 210_000
     finally:
         ledger.db.close()
 
@@ -322,27 +392,28 @@ def test_S8_T2_sqlite_bytes_match_across_partitioned_advance_with_ledger_group(t
     assert (tmp_path / "one.db.keys").read_bytes() == (tmp_path / "split.db.keys").read_bytes()
 
 
-def test_S8_truncated_horizon_keeps_cohort_size_and_partial_round_pool():
-    # Chân trời 3 tuần: dây 0..2 vẫn đủ 6 người rời nhau, không co quy mô dây.
-    ledger, world, _, scenario = build_k4_world(population=30, background_weeks=2, scenario_weeks=3)
+def test_S8_small_explicit_policy_hand_counts_and_truncated_horizon():
+    # Fixture nhỏ tường minh (5.000 đ) giữ lại phép tính tay gọn và kiểm cắt ngang chân trời.
+    small_tm = small_timing_money()
+    ledger_s, world_s, _, scenario_s = build_k4_world(
+        population=30, background_weeks=2, scenario_weeks=3, timing_money=small_tm,
+    )
     try:
-        assert len(scenario.rings) == 3
-        assert all(len(r.initial_members) == 5 and len(r.late_members) == 1 for r in scenario.rings)
-        with ledger.group():
-            world.advance(world.policy.end)
-        assert all(scenario.pool_balance(r.index) == 0 for r in scenario.rings)
-        assert scenario.host_fee_total(0) == 750 + 900 + 900
-        assert scenario.host_fee_total(1) == 750 + 900
-        assert scenario.host_fee_total(2) == 750
-        assert_bookkeeping(ledger)
+        assert len(scenario_s.rings) == 3
+        assert all(len(r.initial_members) == 5 and len(r.late_members) == 1 for r in scenario_s.rings)
+        with ledger_s.group():
+            world_s.advance(world_s.policy.end)
+        assert all(scenario_s.pool_balance(r.index) == 0 for r in scenario_s.rings)
+        assert scenario_s.host_fee_total(0) == 750 + 900 + 900
+        assert scenario_s.host_fee_total(1) == 750 + 900
+        assert scenario_s.host_fee_total(2) == 750
+        assert_bookkeeping(ledger_s)
     finally:
-        ledger.db.close()
+        ledger_s.db.close()
 
     # Chân trời cắt ngang giữa vòng chi khi payout vượt quá world.policy.end.
-    timing = RingTimingMoneyPolicy(
-        version=1,
+    timing = small_timing_money(
         period_days=8,
-        contribution_amount=5000,
         first_ring_delay_seconds=6 * 86400 + 70000,
         contribution_spacing_seconds=600,
         payout_delay_seconds=15000,
@@ -383,19 +454,26 @@ def test_S8_spec_drift_unaffordable_insufficient_pop_and_duplicate_attach_leave_
     with pytest.raises(ValueError, match="total legs"):
         load_k4_policy(bad_spec)
 
-    # Mức góp không chia hết 3% ra nguyên đồng bị từ chối.
+    # Mức góp không chia hết 3% ra nguyên đồng hoặc sai version/tỷ lệ bị từ chối.
     base_policy = load_k4_policy(SPEC)
     with pytest.raises(ValueError, match="exact integer fee"):
-        K4Policy(ops=base_policy.ops, timing_money=replace(base_policy.timing_money, contribution_amount=5050))
+        K4Policy(ops=base_policy.ops, timing_money=replace(base_policy.timing_money, contribution_amount=200050))
+    with pytest.raises(ValueError, match="version"):
+        replace_v1 = replace(base_policy.timing_money, version=1)
+        assert replace_v1 is None
+    with pytest.raises(ValueError, match="max_income_share"):
+        replace(base_policy.timing_money, max_income_share_numerator=0)
+    with pytest.raises(ValueError, match="max_income_share"):
+        replace(base_policy.timing_money, max_income_share_numerator=6, max_income_share_denominator=5)
 
-    # Mức góp vượt thu nhập nền tối thiểu bị từ chối trước khi sửa hook hay lịch.
-    ledger_u, world_u, _, _ = build_k4_world(population=45, attach=False)
+    # Mức góp đòi hỏi thu nhập tuần > income_max (5 * 500000 > 2000000) bị từ chối sạch.
+    ledger_u, world_u, _, _ = build_k4_world(population=140, attach=False)
     try:
         hook_before = world_u.available_balance
         keys_before = set(world_u.schedule._keys)
         unaffordable = K4Policy(
             ops=base_policy.ops,
-            timing_money=replace(base_policy.timing_money, contribution_amount=150000),
+            timing_money=replace(base_policy.timing_money, contribution_amount=500000),
         )
         with pytest.raises(ValueError, match="income"):
             K4Scenario(world_u, unaffordable)
@@ -404,7 +482,19 @@ def test_S8_spec_drift_unaffordable_insufficient_pop_and_duplicate_attach_leave_
     finally:
         ledger_u.db.close()
 
-    # Dân số thiếu cho 7 tuần (cần 43 cá nhân, chỉ có 20) bị từ chối sạch.
+    # Dân số thiếu người đủ ngưỡng 20% thu nhập cho 7 tuần (45 khách không đủ 42 người >= 1tr) bị từ chối sạch.
+    ledger_a, world_a, _, _ = build_k4_world(population=45, attach=False)
+    try:
+        hook_before = world_a.available_balance
+        keys_before = set(world_a.schedule._keys)
+        with pytest.raises(ValueError, match="population"):
+            K4Scenario(world_a, base_policy)
+        assert world_a.available_balance == hook_before
+        assert set(world_a.schedule._keys) == keys_before
+    finally:
+        ledger_a.db.close()
+
+    # Dân số tổng thiếu cho 7 tuần (cần 43 cá nhân, chỉ có 20) bị từ chối sạch.
     ledger_s, world_s, _, _ = build_k4_world(population=22, attach=False)
     try:
         hook_before = world_s.available_balance
@@ -417,7 +507,7 @@ def test_S8_spec_drift_unaffordable_insufficient_pop_and_duplicate_attach_leave_
         ledger_s.db.close()
 
     # Gắn lần hai hoặc gắn sau setup_start bị từ chối mà không phá bản đã gắn.
-    ledger_d, world_d, k4_pol, first = build_k4_world(population=45, attach=True)
+    ledger_d, world_d, k4_pol, first = build_k4_world(population=140, attach=True)
     try:
         hook_first = world_d.available_balance
         keys_first = set(world_d.schedule._keys)

@@ -410,25 +410,39 @@ hay tạo kho riêng `evidentia-dap-an`. Khi nối ở bước sau, bộ sinh c�
 
 `load_k4_policy(specification)` đọc các tham số quy phạm từ `scenarios.K4.ops` trong `kich-ban.yaml` bằng parser
 nghiêm ngặt (`người lạ`, `5` chân ban đầu, `6` kỳ, mở mỗi `1` kỳ, thêm `1` chân ở kỳ `2`, phí `3%` dưới dạng
-`Fraction`), ghép với chính sách tiền và thời gian chưa định lượng trong `k4.yaml` (`version: 1`). Hiện dùng mức
-góp `5000` VND/kỳ, chu kỳ `7` ngày, trễ mở vòng `3600` giây, giãn cách góp `1800` giây và trễ chi `3600` giây để
-phù hợp thu nhập nền tối thiểu và bảo đảm phí `3%` luôn nguyên đồng.
+`Fraction`), ghép với chính sách tiền và thời gian chưa định lượng trong `k4.yaml` (`version: 2`). Hiện dùng mức
+góp `200000` VND/kỳ, tỷ lệ thu nhập tuần tối đa `max_income_share = 1/5` (`max_income_share_numerator: 1`,
+`max_income_share_denominator: 5`, tức người góp phải có thu nhập tuần `>= 5` lần mức góp, tối thiểu `1.000.000`
+VND/tuần ở cấu hình nền mặc định), chu kỳ `7` ngày, trễ mở vòng `3600` giây, giãn cách góp `1800` giây và trễ chi
+`3600` giây để bảo đảm khả năng chi trả không nạp bù và phí `3%` luôn nguyên đồng.
 
 `K4Scenario(world, policy)` gắn trên `BackgroundPopulation` tại `setup_start` bằng thao tác nguồn chung
 (`Operations.session`, `Operations.transfer`, `EventSchedule`) và hàm `available_balance` mở rộng từ
 `background.py`:
 
 - Mỗi kỳ trong chân trời kịch bản mở một dây mới, lấy `1` người giữ quỹ chung ngoài tất cả chân và các cohort
-  `6` cá nhân rời nhau từ dân số nền hiện có (`select_members`), không tạo thêm khách hay nạp bù. Chân trời
-  ngắn chỉ cắt cụt các lượt sau `world.policy.end`, không co quy mô dây.
+  `6` cá nhân rời nhau từ tập cá nhân đủ điều kiện thu nhập (`weekly_income * num >= contribution_amount * den`,
+  tức mức góp `<= max_income_share` thu nhập tuần) trong dân số nền hiện có (`select_members`), không tạo thêm
+  khách, không nạp bù tiền mặt và không tự hạ mức góp. Chân trời ngắn chỉ cắt cụt các lượt có thời điểm `>=
+  world.policy.end`, không co quy mô dây.
+- Lịch từng kỳ bắt đầu sau `first_ring_delay_seconds` (`3600` giây), các lượt góp theo thứ tự HMAC giãn cách
+  `contribution_spacing_seconds` (`1800` giây), và lượt chi diễn ra sau lượt góp cuối `payout_delay_seconds`
+  (`3600` giây); mọi khoảng thời gian phải lọt gọn trong một chu kỳ `period_days` (`7` ngày).
 - Quy tắc góp và chọn người lĩnh tự chọn ở bộ sinh: 5 chân ban đầu góp cả 6 kỳ và lĩnh theo thứ tự HMAC ở kỳ
   1..5; chân thứ 6 gia nhập từ kỳ 2, góp 5 kỳ (kỳ 2..6) và lĩnh ở kỳ 6 (mỗi người lĩnh đúng 1 lần). Đây là
   quy tắc vận hành tổng hợp, không khẳng định tính công bằng tài chính hay kết luận hợp pháp.
-- Mỗi dây giữ số dư pool riêng, không vay chéo quỹ. Ở mỗi kỳ đã thu đủ (`25000` ở kỳ 1, `30000` ở kỳ 2..6),
-  pool trừ toàn bộ `gross`, chuyển `97%` cho người lĩnh và giữ lại `3%` trực tiếp tại tài khoản người giữ quỹ
-  như tiền tự do mà không tạo giao dịch tự chuyển nội bộ.
+- Mỗi dây giữ số dư pool riêng, không vay chéo quỹ. Ở mỗi kỳ đã thu đủ (`1.000.000` VND ở kỳ 1, `1.200.000` VND ở
+  kỳ 2..6 với mức mặc định), pool trừ toàn bộ `gross`, chuyển `97%` cho người lĩnh (`970.000` hoặc `1.164.000` VND)
+  và giữ lại `3%` (`30.000` hoặc `36.000` VND) trực tiếp tại tài khoản người giữ quỹ như tiền tự do mà không tạo giao
+  dịch tự chuyển nội bộ.
 - `available_balance` dành riêng `contribution_amount * min(max_income_period, remaining_dues)` cho từng thành
   viên và tổng số dư các pool đang giữ cho người giữ quỹ; cập nhật kế toán nội bộ và lưu biên nhận idempotent
   chỉ sau khi `ops.transfer` chấp nhận.
-- Phạm vi và giới hạn: chỉ mới dựng phần nguồn (source-only) cho K4; chưa nối `build_world` hay kho đáp án L3,
-  và chưa có bộ phân loại/bộ phát hiện lõi cho K4 hoặc chuẩn đánh giá công bằng.
+- `tests/gen/test_k4.py` kiểm tra đọc đặc tả và `k4.yaml` (`version: 2`, `200000` VND, `max_income_share = 1/5`),
+  số học 6 kỳ của dây đầu (`7.000.000` tổng thu, `210.000` phí 3%, `6.790.000` tổng chi ròng), lọc ngưỡng thu nhập
+  `>= 5` lần mức góp, bảo vệ `available_balance`, chặn chi chéo pool, thử lại idempotent sau lỗi ghi, bất biến sổ
+  thô S2/S3/S4, giống byte SQLite/khóa khi chia `advance`, cùng fixture tường minh cỡ nhỏ (`5000` VND) để kiểm tra
+  cắt ngang chân trời.
+- Phạm vi hiện tại chỉ là phần nguồn K4 (`source-only`): chưa nối `build_world` của L2 hay bộ nghiệm thu L5, không
+  bao gồm công cụ đo lõi ngoài kho, và chưa kiểm chứng thực tế `first_alert` hay `c1` trên `CoreRun` (đang chờ API
+  đọc chính thức từ Cao cho thành viên cụm vụ/cảnh báo và offset ảnh chụp bằng chứng).

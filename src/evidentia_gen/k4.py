@@ -62,6 +62,8 @@ class RingTimingMoneyPolicy:
     version: int
     period_days: int
     contribution_amount: int
+    max_income_share_numerator: int
+    max_income_share_denominator: int
     first_ring_delay_seconds: int
     contribution_spacing_seconds: int
     payout_delay_seconds: int
@@ -69,12 +71,18 @@ class RingTimingMoneyPolicy:
     def __post_init__(self):
         for field in fields(self):
             _require_int(getattr(self, field.name), field.name)
-        if self.version != 1:
+        if self.version != 2:
             raise ValueError("unsupported ring policy version")
         if self.period_days < 1:
             raise ValueError("period_days must be positive")
         if self.contribution_amount <= 0:
             raise ValueError("contribution_amount must be positive")
+        if (
+            self.max_income_share_numerator <= 0
+            or self.max_income_share_denominator <= 0
+            or self.max_income_share_numerator > self.max_income_share_denominator
+        ):
+            raise ValueError("max_income_share must be a positive ratio at most 1")
         if self.first_ring_delay_seconds < 0:
             raise ValueError("first_ring_delay_seconds must be non-negative")
         if self.contribution_spacing_seconds <= 0 or self.payout_delay_seconds <= 0:
@@ -139,6 +147,21 @@ class K4Policy:
     @property
     def contribution_amount(self) -> int:
         return self.timing_money.contribution_amount
+
+    @property
+    def max_income_share_numerator(self) -> int:
+        return self.timing_money.max_income_share_numerator
+
+    @property
+    def max_income_share_denominator(self) -> int:
+        return self.timing_money.max_income_share_denominator
+
+    @property
+    def max_income_share(self) -> Fraction:
+        return Fraction(
+            self.timing_money.max_income_share_numerator,
+            self.timing_money.max_income_share_denominator,
+        )
 
     @property
     def first_ring_delay_seconds(self) -> int:
@@ -227,16 +250,28 @@ def load_k4_policy(specification: str | Path, *, timing_money_path: str | Path |
     return K4Policy(ops=parse_ring_ops(ops_raw), timing_money=load_ring_timing_money_policy(timing_money_path))
 
 
-def _validate_affordable(background: BackgroundPolicy, policy: K4Policy) -> int:
+def _min_contributor_income(background: BackgroundPolicy, policy: K4Policy) -> int:
     min_weekly = ((background.income_min + background.income_step - 1) // background.income_step)
     min_weekly *= background.income_step
+    max_weekly = (background.income_max // background.income_step) * background.income_step
+    num = policy.max_income_share_numerator
+    den = policy.max_income_share_denominator
+    required_weekly = (policy.contribution_amount * den + num - 1) // num
+    if required_weekly > max_weekly:
+        raise ValueError("ring contribution exceeds maximum background income share")
+    min_eligible = ((required_weekly + background.income_step - 1) // background.income_step) * background.income_step
+    return max(min_weekly, min_eligible)
+
+
+def _validate_affordable(background: BackgroundPolicy, policy: K4Policy) -> int:
+    min_contributor_weekly = _min_contributor_income(background, policy)
     max_income_period = max(profile.period_weeks for profile in background.income_profiles)
     period_us = policy.period_days * DAY
     dues_in_max_window = min(policy.ring_periods, (max_income_period * WEEK + period_us - 1) // period_us)
     if dues_in_max_window > max_income_period:
         raise ValueError("ring cadence exceeds income-period protection window")
     min_pre_income = min(
-        profile.period_weeks * min_weekly * (
+        profile.period_weeks * min_contributor_weekly * (
             (background.background_weeks + profile.period_weeks - 1) // profile.period_weeks
         )
         for profile in background.income_profiles
@@ -246,8 +281,8 @@ def _validate_affordable(background: BackgroundPolicy, policy: K4Policy) -> int:
         raise ValueError("background income before scenario cannot cover ring reserve")
     for profile in background.income_profiles:
         dues_in_profile = min(policy.ring_periods, (profile.period_weeks * WEEK + period_us - 1) // period_us)
-        if dues_in_profile * policy.contribution_amount > profile.period_weeks * min_weekly:
-            raise ValueError("ring contribution exceeds minimum background income")
+        if dues_in_profile * policy.contribution_amount > profile.period_weeks * min_contributor_weekly:
+            raise ValueError("ring contribution exceeds contributor minimum background income")
     return max_income_period
 
 
@@ -280,17 +315,29 @@ class K4Scenario:
             raise ValueError("scenario horizon cannot open any ring")
 
         cohort_size = policy.initial_legs + policy.added_legs
-        selected = world.select_members(1 + ring_count * cohort_size, "ring-cohort")
-        host = selected[0]
+        needed_contributors = ring_count * cohort_size
+        if len(world._people) < 1 + needed_contributors:
+            raise ValueError("insufficient population for ring cohorts")
+        ranked_people = world.select_members(len(world._people), "ring-cohort")
         resident_indices = {resident.account: index for index, resident in enumerate(world.residents)}
+        host = ranked_people[0]
+        num = policy.max_income_share_numerator
+        den = policy.max_income_share_denominator
+        eligible = [
+            resident for resident in ranked_people[1:]
+            if world._weekly_income(resident_indices[resident.account]) * num >= policy.contribution_amount * den
+        ]
+        if len(eligible) < needed_contributors:
+            raise ValueError("insufficient affordable population for ring cohorts")
+        selected_contributors = eligible[:needed_contributors]
 
         plans: list[RingPlan] = []
         scheduled_items: list[tuple[int, str, object]] = []
         remaining_dues: dict[str, int] = {}
 
         for ring_index in range(ring_count):
-            offset = 1 + ring_index * cohort_size
-            cohort = selected[offset:offset + cohort_size]
+            offset = ring_index * cohort_size
+            cohort = tuple(selected_contributors[offset:offset + cohort_size])
             initial = cohort[:policy.initial_legs]
             late = cohort[policy.initial_legs:]
             ordered_initial = tuple(sorted(
