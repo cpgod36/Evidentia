@@ -119,6 +119,7 @@ class CoreRun:
     turns: int = 10                                           # agent turns per case per pass
     seen: int = field(default=0)
     blocked: dict[str, str] = field(default_factory=dict)   # case -> the state it cannot leave yet
+    staff: tuple[str, ...] = STAFF                            # who the coordinator may draw (an auditor is not)
 
     def __post_init__(self):
         if self.co is None:
@@ -128,7 +129,7 @@ class CoreRun:
                 ck = Checker(tb, registry_of(tb))
                 desk = OverrideDesk(ck, self.setup.g, self.setup.refset) if self.setup.refset is not None else None
                 maker = Submitter(ck, Fallback(tb, self.setup.g), desk)
-            self.co = Coordinator(self.led, pool=list(STAFF), dossier_maker=maker)
+            self.co = Coordinator(self.led, pool=list(self.staff), dossier_maker=maker)
         self.detection = Detection(self.led, self.setup.runs)
         self.seen = self.led.head()["ledger_offset"]
 
