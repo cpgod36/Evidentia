@@ -2,6 +2,7 @@
 
 import contextlib
 import types
+from fractions import Fraction
 
 import pytest
 
@@ -10,6 +11,7 @@ from evidentia import run_core as rc
 from evidentia.canon import fmt_time
 from evidentia.ledger import Identity, Submission, WriteRejected
 from evidentia.packapi import View
+from evidentia.rows import ratio_text
 from evidentia.tools import Toolbox
 
 from .test_ponzi_predicates import ponzi
@@ -295,7 +297,7 @@ def test_3_4_2_a_leaf_with_no_coverage_saw_everything(w, monkeypatch):
                                         {"indicator_id": "ponzi:I2", "coverage": "1/2"}])
     monkeypatch.setattr(fb, "boards", lambda tb, case_id, offset: [board])
     rows = w.run.co.dossier_maker.fb._rows(w.case, 0)
-    assert [r["coverage"] for r in rows] == ["1", "1/2"]
+    assert [r["coverage"] for r in rows] == ["1", "0.5"]                         # a decimal, as the catalogue writes it
 
 
 def test_the_coordinator_does_not_prepare_on_a_move_that_stays_with_an_agent(w):
@@ -308,3 +310,28 @@ def test_the_coordinator_does_not_prepare_on_a_move_that_stays_with_an_agent(w):
     with contextlib.suppress(Exception):
         w.run.co.move(w.led.life(w.case), "I1")                          # investigating -> challenging
     assert seen == []
+
+
+# ---------- coverage goes into the ledger as a decimal (catalogue: IndicatorRow.coverage is a ratio) ----------
+
+def test_a_partial_coverage_from_score_typology_is_written_as_a_decimal(w, monkeypatch):
+    """Found on a generated world: score_typology gives coverage as "n/d" and the write layer refused the dossier."""
+    real = fb.boards
+
+    def partial(*a, **k):
+        out = real(*a, **k)
+        for bd in out:
+            for r in bd.rows:
+                r["coverage"] = "2/3"
+        return out
+    monkeypatch.setattr(fb, "boards", partial)
+    out = w.next_day()
+    assert out["cases"][0]["status"] == "under_review"
+    assert {r["coverage"] for r in w.dossier()["indicator_table"]} == {"0.666"}
+
+
+@pytest.mark.parametrize(("v", "want"), [(Fraction(2, 3), "0.666"), (Fraction(1), "1"), (Fraction(0), "0"),
+                                         (Fraction(1, 2), "0.5"), (Fraction(999, 1000), "0.999"),
+                                         (Fraction(9999, 10000), "0.999"), (Fraction(1, 1000), "0.001")])
+def test_ratio_text_cuts_down_to_three_places(v, want):
+    assert ratio_text(v) == want
