@@ -150,6 +150,8 @@ class Situation:
     demoted: frozenset[str] = frozenset()         # refuted by the data, and their pack demotes them (5.B6)
     detectors_on: frozenset[str] = frozenset()    # packs whose detection rule fired on the cluster
     alert_open: bool = False                      # an AlertRaised on the cluster within the case window
+    look_alike_rank: tuple[str, ...] = ()         # packs in publication order, look-alikes as each pack declares
+                                                  # them: the tie order when the policy sets none (section 9)
 
 
 @dataclass(frozen=True)
@@ -239,7 +241,7 @@ def rank(sit: Situation, board: dict[str, str], legit: list[tuple[str, str, froz
         if Fraction(s.g(sit.raw)) >= policy.tau and any(board[c] not in (FAILED, EXPLAINED) for c in s.core_cells()):
             return UNSORTED, excluded
     if related:
-        la_order = {x: i for i, x in enumerate(policy.look_alike_order)}
+        la_order = {x: i for i, x in enumerate(policy.look_alike_order or sit.look_alike_rank)}
 
         def covered(x):
             return sum((s.weight(c) for s in sit.scorings for c in x[2] if board.get(c) == EXPLAINED), Fraction(0))

@@ -211,7 +211,14 @@ def test_a_fake_ring_pays_a_premium_over_what_was_paid_in():
 def test_a_ring_whose_operator_holds_the_first_leg():
     c = one("ring", periods=3, legs=3, level=10, op_first=1, fee=0)
     assert not paid(c, "acc:r00_0", "acc:op") and not paid(c, "acc:op", "acc:r00_0")
-    assert paid(c, "acc:op", "acc:r00_1") == [20 * UNIT]
+    assert paid(c, "acc:op", "acc:r00_1") == paid(c, "acc:op", "acc:r00_2") == [30 * UNIT]   # its share goes in
+    assert sum(paid(c, to="acc:op")) == sum(paid(c, "acc:op")) == 60 * UNIT    # over the cycle it is even
+
+
+def test_an_investor_scheme_can_start_from_a_circle_bigger_than_who_joins_later():
+    c = one("investors", periods=3, start=4, joins=1, deposit=10, rate=0)
+    assert len(paid(c, to="acc:op")) == 4 + 1 + 1
+    assert len(paid(one("investors", periods=3, joins=2, deposit=10, rate=0), to="acc:op")) == 2 * 3
 
 
 def test_a_leg_that_stops_after_it_won():
@@ -265,3 +272,40 @@ def test_an_account_pays_at_most_its_balance():
 def test_the_inflow_counts_payments_into_the_operator_from_the_cluster_only():
     c = one("investors", periods=2, joins=1, until=1, deposit=100, rate=0)
     assert c.inflow == [100 * UNIT, 0]                                 # its own opening balance is not counted
+
+
+# ---------- ties between people (builder version 2) ----------
+
+def devices(c):
+    out = {}
+    for e in c.led.scan(type_="DeviceBound"):
+        out.setdefault(e["payload"]["device_id"], set()).add(e["payload"]["account_id"])
+    return out
+
+
+def test_a_ring_operator_collects_every_ring_before_paying_out():
+    """With all money in first, a fake ring pays its premium from the newer ring: the cap does not hide it."""
+    c = one("ring", periods=2, legs=3, level=10, premium=10, every=1, rings=2)
+    assert paid(c, "acc:op", "acc:r00_0") == [30 * UNIT]                   # period 0: one ring, nothing else in
+    assert paid(c, "acc:op", "acc:r00_1") == [33 * UNIT]                   # period 1: ring 1's money pays the premium
+
+
+def test_a_sham_intermediary_shares_the_operator_device():
+    c = one("investors", periods=2, joins=1, deposit=100, rate=10, via=1)
+    assert {"acc:op", "acc:i0via"} in devices(c).values()
+    assert not devices(one("investors", periods=2, joins=1, deposit=100, rate=10))
+
+
+def test_a_shop_owner_moves_part_of_the_margin_to_a_personal_account_on_the_same_device():
+    c = one("shop", periods=1, buyers=4, spend=10, supplier=50, owner=50)
+    assert paid(c, "acc:op", "acc:s0own") == [10 * UNIT]                   # half of the 20 left after the supplier
+    assert {"acc:op", "acc:s0own"} in devices(c).values()
+    assert not paid(one("shop", periods=1, buyers=4, spend=10), "acc:op", "acc:s0own")
+
+
+@pytest.mark.parametrize("ties,pairs", [(100, 3), (50, 1), (0, 0)])
+def test_fund_members_who_knew_one_another_share_a_device_in_pairs(ties, pairs):
+    c = one("fund", periods=1, members=6, monthly=10, ties=ties)
+    shared = [a for a in devices(c).values() if len(a) == 2]
+    assert len(shared) == pairs
+    assert all(a <= {f"acc:f0{i}" for i in range(6)} for a in shared)

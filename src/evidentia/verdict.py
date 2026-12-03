@@ -92,7 +92,22 @@ def situation(tb: Toolbox, case_id: str, offset: int, g: GModel) -> Situation:
                 standing.add(r["look_alike_id"])
         demoted |= set(bd.demoted)
     fired, in_window = alerts_on(tb, case_id, offset)
-    return Situation(raw, tuple(scorings), las, frozenset(standing), frozenset(demoted), fired, in_window)
+    return Situation(raw, tuple(scorings), las, frozenset(standing), frozenset(demoted), fired, in_window,
+                     look_alike_rank(tb, bs, offset))
+
+
+def look_alike_rank(tb: Toolbox, bs: list[Board], offset: int) -> tuple[str, ...]:
+    """Packs in the order they were first published, each pack's look-alikes in the order it declares them
+    (part 5 section 9: the default of `look_alike_order`)."""
+    first: dict[str, int] = {}
+    for e in tb.led.scan(1, offset, "TypologyPublished"):
+        if e.get("payload") is not None:
+            first.setdefault(e["payload"]["typology_id"], e["ledger_offset"])
+    out: list[str] = []
+    for bd in sorted(bs, key=lambda b: (first.get(b.typology_id, offset + 1), b.typology_id)):
+        run = tb.packs.get((bd.typology_id, bd.version))
+        out += [x for x in (run.pack.look_alikes if run is not None else ()) if x not in out]
+    return tuple(out)
 
 
 def verdicts(tb: Toolbox, case_id: str, offset: int, payload: dict, overrides: Iterable[Override], g: GModel,

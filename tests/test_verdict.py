@@ -150,3 +150,26 @@ def test_6_T13_a_startup_paying_from_revenue_stands_as_its_look_alike():
     assert top(out["c1_verdict"]) == top(out["agent_verdict"]) == ("look_alike", "goi_von")
     assert d.c1.explained_by["ponzi:I1"] == "goi_von"                        # both cores met, both explained
     assert {x["indicator_id"]: x["state"] for x in out["indicator_table"]}["I2"] == "explained"
+
+
+def test_section9_look_alikes_tie_in_the_order_the_pack_declares_them():
+    r, _, _ = world(make=charity)
+    declared = tuple(PACKS[("ponzi", 1)].pack.look_alikes)
+    assert sit(r).look_alike_rank == declared != tuple(sorted(declared))      # the pack's order, not by name
+    r, _, _ = world(make=charity, publish_pack=False)
+    assert sit(r).look_alike_rank == ()                                        # no pack in force: nothing declared
+
+
+def test_section9_packs_tie_in_the_order_they_were_first_published():
+    from types import SimpleNamespace as NS
+
+    from evidentia.verdict import look_alike_rank
+
+    class Led:
+        def scan(self, a, b, type_):
+            yield from ({"ledger_offset": o, "payload": {"typology_id": t}} for o, t in ((3, "zz"), (5, "aa"), (7, "zz")))
+
+    packs = {("aa", 1): NS(pack=NS(look_alikes={"x": 0, "shared": 0})),
+             ("zz", 2): NS(pack=NS(look_alikes={"shared": 0, "y": 0}))}
+    bs = [NS(typology_id="aa", version=1), NS(typology_id="zz", version=2)]
+    assert look_alike_rank(NS(led=Led(), packs=packs), bs, 9) == ("shared", "y", "x")   # zz first; shared once

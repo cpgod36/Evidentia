@@ -43,7 +43,7 @@ SYS = Identity("system", "refset", "core")
 COORD = Identity("coordinator", "refset", "core")
 CASE = "case:ref"
 CLUSTER = "ent:ref"
-BUILDER_VERSION = 1
+BUILDER_VERSION = 2
 
 
 class RecipeError(Exception):
@@ -159,6 +159,12 @@ class Writer:
                      ("TransferCompleted", {"transfer_id": tid, "completed_at": self.now()}, "observed"),
                      self._posting(tid, frm, "debit", amount), self._posting(tid, to, "credit", amount)])
 
+    def link(self, a: str, b: str) -> None:
+        """Two accounts used from one device: their holders are linked (part 2, 3.2)."""
+        self.clock.advance(seconds=1)
+        self._write([("DeviceBound", {"account_id": x, "device_id": f"dev:{a}", "binding_method": "otp"}, "observed")
+                     for x in (a, b)])
+
     def days(self, n: int) -> None:
         self.clock.advance(seconds=n * DAY_S)
 
@@ -182,7 +188,9 @@ class Part:
 
 
 class Investors(Part):
-    """joins, grow, deposit, rate (% a period), lag, lock, top_up_every, top_up (% of the deposit), via, until."""
+    """start (who join in the first period; joins when absent), joins, grow, deposit, rate (% a period), lag, lock,
+    top_up_every, top_up (% of the deposit), until, via (an intermediary the operator pays the interest through: a
+    sham, run from the operator's own device)."""
 
     def __init__(self, *a):
         super().__init__(*a)
@@ -193,8 +201,9 @@ class Investors(Part):
         w, g = self.w, self.get
         if g("via") and self.via is None:
             self.via = w.party(f"{self.tag}via", "organization", verified=True)
+            w.link(op, self.via)
         if k < g("until", 10 ** 6):
-            for i in range(g("joins") + g("grow") * k):
+            for i in range(g("start", g("joins")) if k == 0 else g("joins") + g("grow") * k):
                 who = w.party(f"{self.tag}{len(self.joined)}")
                 dep = g("deposit", 10) * UNIT
                 w.pay(f"ext:{who}", who, dep)
@@ -245,6 +254,7 @@ class Ring(Part):
         if not self.rings or (every and k % every == 0 and len(self.rings) < most):
             self._open(k)
         level = g("level", 10) * UNIT
+        due = []                                         # the operator collects from every ring, then pays out
         for start, legs in self.rings:
             r = k - start
             n = len(legs)
@@ -261,18 +271,26 @@ class Ring(Part):
                 w.pay(leg, op, pay)
                 pot += pay
             if g("op_first") and r == 0:
-                continue
-            out = n * level * (100 + g("premium")) // 100 if g("premium") else pot * (100 - g("fee", 3)) // 100
-            w.pay(op, legs[r], out)
+                continue                                 # the operator keeps the first pot as a guarantee
+            if g("op_first"):
+                pot += level                             # and from then on owes its own share like a leg
+            due.append((legs[r], n * level * (100 + g("premium")) // 100 if g("premium")
+                        else pot * (100 - g("fee", 3)) // 100))
+        for leg, out in due:
+            w.pay(op, leg, out)
 
 
 class Shop(Part):
-    """buyers (a period), spend (each), supplier (% paid on), verified (the operator is a verified business)."""
+    """buyers (a period), spend (each), supplier (% paid on), verified (the operator is a verified business), owner
+    (% of the margin the owner moves to a personal account on the same device)."""
 
     def step(self, k: int, op: str) -> None:
         g, w = self.get, self.w
         if k == 0:
             self.sup = w.party(f"{self.tag}sup", "organization", verified=True)
+            if g("owner"):
+                self.own = w.party(f"{self.tag}own")
+                w.link(op, self.own)
         total = 0
         for i in range(g("buyers", 10)):
             who = w.party(f"{self.tag}b{k}_{i}")
@@ -281,15 +299,20 @@ class Shop(Part):
             w.pay(who, op, amt)
             total += amt
         w.pay(op, self.sup, total * g("supplier", 50) // 100)
+        if g("owner"):
+            w.pay(op, self.own, total * (100 - g("supplier", 50)) * g("owner") // 10_000)
 
 
 class Fund(Part):
-    """members, monthly (each, every 4 periods), vendors (% spent outside), payout_every (a member is paid)."""
+    """members, monthly (each, every 4 periods), vendors (% spent outside), payout_every (a member is paid), ties (%
+    of the members who share a device with the next one: a household, people who knew each other before)."""
 
     def step(self, k: int, op: str) -> None:
         g, w = self.get, self.w
         if k == 0:
             self.members = [w.party(f"{self.tag}{i}") for i in range(g("members", 10))]
+            for i in range(0, len(self.members) * g("ties") // 100 - 1, 2):
+                w.link(self.members[i], self.members[i + 1])
             self.vendor = w.party(f"{self.tag}vendor", "organization", verified=True)
         if k % 4 == 0:
             got = 0
