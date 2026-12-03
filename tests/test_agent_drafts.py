@@ -202,3 +202,63 @@ def test_9_A10_a_draft_whose_claims_went_stale_is_left_out(c, monkeypatch):
     d = challenged_in(c, t)
     assert not [e for e in requested(c) if e["payload"]["produced_by"] == "agent"]
     assert c.writer.left[(c.w.case, d["payload"]["version"])] == [{"draft": t.step_id, "reason": "stale_justification"}]
+
+
+# ---------- the reasons are in the ledger (3.V12, 3.V13, 9.A5) ----------
+
+def report_of(c, d):
+    [s] = [x for x in c.w.steps("validator_report") if x["step_id"] == d["payload"]["validator_report"]]
+    return s, c.writer.tb.decode(s["input"])
+
+
+def test_3_V13_the_drafts_left_out_and_why_are_in_the_ledger_before_the_dossier(c, monkeypatch):
+    c.propose_both()
+    keep, gone = draft(c, act.SAR), draft(c, "contact_customer", "party:boss")
+    monkeypatch.setattr(ad, "eligible", lambda m, pol: "below_threshold")
+    d = challenged_in(c, keep, gone)
+    s, rep = report_of(c, d)
+    assert s["agent_id"] == "validator" and s["status"] == "ok"
+    assert rep["left_drafts"] == [{"draft": gone.step_id, "reason": "draft_target"}]
+    assert (rep["dossier_id"], rep["version"]) == (d["payload"]["dossier_id"], d["payload"]["version"])
+    step_ev = next(e for e in c.events("AgentStepRecorded") if e["payload"]["step_id"] == s["step_id"])
+    assert step_ev["ledger_offset"] < d["ledger_offset"]
+
+
+def test_3_V12_what_the_checker_filled_in_over_the_agents_word_is_in_the_ledger(c):
+    c.propose_both()
+    assert c.submit(confidence="1/3", decisive_refs=["ponzi:I7"]).outcome == "ok"
+    c.w.run.co.tick(c.w.case)
+    assert c.turn("challenge", role="challenger").outcome == "ok"
+    [d] = c.events("DossierSubmitted")
+    _, rep = report_of(c, d)
+    assert sorted(x["field"] for x in rep["filled_in"]) == ["confidence", "decisive_refs"]
+    assert rep["left_drafts"] == []
+    said = {x["field"]: x["said"] for x in rep["filled_in"]}
+    assert said == {"confidence": "1/3", "decisive_refs": ["ponzi:I7"]}
+
+
+def test_5_Q7_the_agents_do_not_read_the_validators_report(c):
+    c.propose_both()
+    challenged_in(c)
+    for role in ("investigator", "challenger"):
+        got = c.writer.tb.call(agent_id=f"agent:{role}", agent_version="v1", case_id=c.w.case, tool="get_case",
+                               params={}, role=role)
+        mine = [r["payload"] for r in got["rows"] if r["type"] == "AgentStepRecorded"
+                and r["payload"]["tool"] == "validator_report"]
+        assert mine and all("input" not in p for p in mine)
+
+
+def test_3_V13_building_a_dossier_to_look_at_it_writes_nothing(c):
+    c.propose_both()
+    assert c.submit().outcome == "ok"
+    c.writer.build(c.led.life(c.w.case), "not_run")
+    assert not c.w.steps("validator_report")                     # it is filed only as the dossier goes in
+
+
+def test_9_1_the_systems_own_dossier_keeps_the_C1_step(c):
+    from evidentia.fakes import Silent
+    c.w.model = c.w.gate.model = Silent()
+    c.w.rt.run(c.w.case, 20)
+    c.w.run.co.tick(c.w.case)
+    [d] = c.events("DossierSubmitted")
+    assert d["payload"]["produced_by"] == "rule_fallback" and not c.w.steps("validator_report")

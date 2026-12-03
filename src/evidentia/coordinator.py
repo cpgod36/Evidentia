@@ -295,6 +295,7 @@ class Coordinator:
         if self.dossier_maker is None:
             raise RuntimeError("the coordinator needs a dossier_maker to hand in a dossier by itself")
         p = self.dossier_maker(life, kind)
+        getattr(self.dossier_maker, "file_report", lambda _: None)(p)             # 3.V12, 3.V13: what was filled in
         drafts = getattr(self.dossier_maker, "actions", lambda _: [])(p)          # the agent's drafts ride along (9.A1)
         self._write(life.case_id, [Submission("DossierSubmitted", p, fmt_time(self.now()), "inferred",
                                               derived_from=[self.led.case_events(life.case_id)[0]["id"]]),

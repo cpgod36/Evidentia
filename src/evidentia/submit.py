@@ -74,6 +74,8 @@ from .verdict import situation, verdicts
 TOOL = "submit_dossier"
 CHALLENGE = "challenge"
 MANDATORY = "mandatory_test"
+REPORT = "validator_report"
+STEP_PHASES = ("investigating", "challenging", "revising", "sealed_scoring", "under_review")
 VALIDATOR = Identity("system", "validator", "core")
 LISTS = ("decisive_refs", "override_ids", "draft_action_ids")
 DECISIVE_MAX = 3
@@ -161,6 +163,7 @@ class Submitter:
         self.drafts = DraftDesk(checker)
         self._requests: dict[tuple[str, int], list[dict]] = {}
         self.left: dict[tuple[str, int], list[dict]] = {}    # drafts left out at hand-in, with why (9.A5, 9.A6)
+        self.reports: dict[tuple[str, int], dict] = {}       # what file_report writes for a dossier built here
 
     @property
     def tb(self) -> Toolbox:
@@ -396,14 +399,28 @@ class Submitter:
             base["reference_set_version"] = self.desk.refset.version()
         out, _ = verdicts(self.tb, case_id, off, base, self._effective(case_id, off, p["override_ids"]), self.fb.g,
                           self.fb.policy)
-        front, _ = self._front(case_id, off, p, out)
+        front, report = self._front(case_id, off, p, out)
         out |= front
         out["amount_at_risk"], out["inflow_7d"] = self.fb._amounts(case_id, out["agent_verdict"]["top"], off)
         reqs, left = self.drafts.requests(life, out, p["draft_action_ids"], stale, self.led.clock.now_us())
         out["draft_action_ids"] = [r["action_id"] for r in reqs]
         self._requests[(case_id, out["version"])] = reqs
         self.left[(case_id, out["version"])] = left
+        self.reports[(case_id, out["version"])] = {"filled_in": report, "left_drafts": left}
         return out
+
+    def file_report(self, payload: dict) -> None:
+        """3.V12, 3.V13, 9.A5: what the checker filled in over what the agent said, and the drafts it left out with
+        why, written as the validator's own step just before the dossier, which names it in `validator_report`. Only
+        for a dossier built here from the agent's submit; the system's own dossier keeps the C1+ step."""
+        got = self.reports.pop((payload["case_id"], payload["version"]), None)
+        if got is None:
+            return
+        status = self.led.life(payload["case_id"]).status
+        step = self.ck._record("validator", "core", payload["case_id"], REPORT,
+                               {"dossier_id": payload["dossier_id"], "version": payload["version"], **got}, {},
+                               status if status in STEP_PHASES else "investigating")
+        payload["validator_report"] = step["step_id"]
 
     def hand_in(self, life: CaseLife, agent_id: str, contradictions: list[str] | None = None) -> dict | None:
         """The accepted dossier goes in: after the challenge (C1, C3, C4), or at once on a case already challenged on
@@ -423,6 +440,7 @@ class Submitter:
         payload = self.build(life, "run")
         if contradictions is not None:
             payload["top_contradictions"] = contradictions
+        self.file_report(payload)
         now = fmt_time(self.led.clock.now_us())
         batch = [Submission("DossierSubmitted", payload, now, "inferred", derived_from=[step["_id"]])]
         batch += [Submission("ActionRequested", a, now, "observed") for a in self.actions(payload)]

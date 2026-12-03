@@ -417,7 +417,9 @@ def test_4_Q12_when_the_challenger_cannot_run_the_investigators_dossier_goes_in(
     d = to_c5(c, decisive_refs=["ponzi:I2"], confidence="1/2")
     assert d["produced_by"] == "agent" and d["challenge_status"] == "not_run"
     assert d["top_hypothesis"] == c.hyp()
-    assert d["validator_report"] == c.w.steps("submit_dossier")[-1]["step_id"]
+    [rep] = [x for x in c.w.steps("validator_report") if x["step_id"] == d["validator_report"]]
+    filled = c.writer.tb.decode(rep["input"])["filled_in"]
+    assert rep["agent_id"] == "validator" and [x["field"] for x in filled] == ["confidence"]      # 3.T18
     assert [r["ref"] for r in d["decisive_refs"] if r["stance"] == "supports"] == ["I2"]     # 9 section 1.3
     assert d["confidence"] != "1/2" and d["confidence"] is not None                        # 3.V12: g's, not the agent's
     assert d["flags"] == [] and "fallback_reason" not in d
