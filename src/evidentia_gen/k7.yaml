@@ -1,0 +1,12 @@
+# Chỉ tham số chưa có trong kich-ban.yaml. Phần tiền ra tới nhà cung cấp đọc từ đặc tả.
+# Lãi và nhịp tăng lấy cùng mức với câu của K1 (3%/kỳ, 20%/kỳ); phần còn lại do Cao chọn, chưa hiệu chỉnh.
+version: 1
+initial_depositors: 5      # người nạp mới ở kỳ 1
+growth: "1/5"              # người nạp mới tăng 20% mỗi kỳ
+interest: "3/100"          # lãi mỗi kỳ trên gốc, từ kỳ sau kỳ nạp
+deposit_min: 1000000       # mỗi người nạp một lần một số trong khoảng, chọn HMAC, chặn ở số dư
+deposit_max: 5000000
+deposit_step: 500000
+deposit_day: 2
+forward_day: 3             # người điều hành chuyển phần của nhà cung cấp
+payout_day: 5              # nhà cung cấp trả lãi
