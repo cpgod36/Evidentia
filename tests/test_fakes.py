@@ -4,12 +4,15 @@ test_runtime (10.T8), and the recorded one replaying a run.
 The reference set is the stub of test_override with counts that let every down flip through step 1: the worst
 case, where the measurement is fooled and only the later barriers stand."""
 
+import base64
 from pathlib import Path
 
 import pytest
 
 from evidentia import fakes
 from evidentia import override as ov
+from evidentia.canon import sha256_hex
+from evidentia.gate import Block
 from evidentia.override import OverrideDesk
 from evidentia.runtime import parse
 
@@ -171,20 +174,76 @@ def test_C_a_recorded_run_replays_to_the_same_ledger(monkeypatch):
     rep = fakes.Recorded(rec.tape)
     b = world(rep, monkeypatch=monkeypatch)
     live(b)
-    assert rep.at == len(rec.tape) and rep.diverged == 0
+    assert rep.answered == len(rec.tape) and rep.missed == 0
     strip = ("recorded_at",)
     assert [{k: v for k, v in e.items() if k not in strip} for e in a.led.case_events(a.case)] == \
         [{k: v for k, v in e.items() if k not in strip} for e in b.led.case_events(b.case)]
 
 
-def test_C_a_tape_that_runs_out_says_nothing_and_a_changed_send_is_counted():
-    rep = fakes.Recorded([{"sent_sha256": "0" * 64, "reply": '{"tool": "get_case", "params": {}}'}])
-    assert rep("what was sent").text == '{"tool": "get_case", "params": {}}' and rep.diverged == 1
-    assert rep("again").text == "" and rep.diverged == 1
+def entry(sent: str, reply: str, thinking=()) -> dict:
+    return {"sent_sha256": sha256_hex(sent.encode()), "reply": reply,
+            "thinking": [{"kind": k, "data": base64.b64encode(d).decode(), "where": w} for k, d, w in thinking]}
 
 
-@pytest.mark.parametrize("tape", [[{"reply": "x"}], [{"sent_sha256": "0", "reply": 5}], ["x"],
-                                  [{"sent_sha256": "0", "reply": "x", "thinking": "y"}]])
+def test_O3_a_send_on_the_tape_gets_exactly_its_answer_and_thinking_whatever_the_order():
+    rep = fakes.Recorded([entry("a", "A", [("readable", b"why", "parts[0]")]), entry("b", "B")])
+    got = rep("b")
+    assert got.text == "B" and got.thinking == ()
+    got = rep("a")
+    assert got.text == "A" and got.thinking == (Block("readable", b"why", "parts[0]"),)
+    assert (rep.answered, rep.missed) == (2, 0)
+
+
+def test_O5_a_send_not_on_the_tape_gets_no_answer_nothing_close_is_taken():
+    rep = fakes.Recorded([entry("what was sent", '{"tool": "get_case", "params": {}}')])
+    assert rep("what was sent ").text == "" and rep.missed == 1                  # one character off: nothing
+    assert rep("what was sent").text == '{"tool": "get_case", "params": {}}'
+    assert rep("what was sent").text == "" and rep.missed == 2                    # its one answer was used
+
+
+def test_O3_the_same_send_twice_takes_its_answers_in_the_order_recorded():
+    rep = fakes.Recorded([entry("x", "1"), entry("y", "-"), entry("x", "2")])
+    assert [rep("x").text, rep("x").text, rep("x").text] == ["1", "2", ""]
+
+
+def test_O3_the_inside_model_reads_the_tape_by_its_messages():
+    from evidentia.gate import Message
+    rep = fakes.Recorded([entry("hello\nthere", "ok")])
+    assert rep.chat((Message("user", "hello"), Message("user", "there"))).text == "ok"
+
+
+def test_O3_the_recorder_keeps_an_inside_models_sends_as_the_replay_reads_them():
+    from evidentia.gate import Message, Reply
+
+    def model(text, provider, thinking=(), messages=()):
+        return Reply("seen:" + str(len(messages)))
+    rec = fakes.Recorder(model)
+    said = (Message("user", "a"), Message("user", "b"))
+    rec(None, messages=said)
+    assert fakes.Recorded(rec.tape).chat(said).text == "seen:2"
+
+
+def test_O3_the_recorder_keeps_what_the_replay_looks_up():
+    from evidentia.gate import Reply
+
+    def model(text, provider, thinking=(), messages=()):
+        return Reply("answer:" + text, (Block("opaque", b"\0sig", "sig"),))
+    rec = fakes.Recorder(model)
+    rec("one")
+    rec("two")
+    rep = fakes.Recorded(rec.tape)
+    got = rep("two")
+    assert got.text == "answer:two" and got.thinking == (Block("opaque", b"\0sig", "sig"),)
+
+
+@pytest.mark.parametrize("tape", [[{"reply": "x"}], [{"sent_sha256": "0", "reply": 5, "thinking": []}], ["x"],
+                                  [{"sent_sha256": "0", "reply": "x"}],
+                                  [{"sent_sha256": "0", "reply": "x", "thinking": "y"}],
+                                  [{"sent_sha256": "0", "reply": "x", "thinking": [{"kind": "secret", "data": "",
+                                                                                     "where": ""}]}],
+                                  [{"sent_sha256": "0", "reply": "x", "thinking": [{"kind": "opaque", "data": "!!",
+                                                                                     "where": ""}]}],
+                                  [{"sent_sha256": "0", "reply": "x", "thinking": [], "prompt": "y"}]])
 def test_C_a_tape_off_its_shape_is_refused(tape):
     with pytest.raises(ValueError):
         fakes.Recorded(tape)

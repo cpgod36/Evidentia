@@ -79,10 +79,11 @@ def catch_up(trial: Trial, now: float, policy: DemoPolicy) -> int:
     return steps
 
 
-def core_step(trial: Trial, setup: Setup) -> Callable[[int], None]:
+def core_step(trial: Trial, setup: Setup, runtime=None) -> Callable[[int], None]:
     """One pass of the core at the end of a simulated day, on the trial's own coordinator: the same pass the
-    black box runs (`run_core.CoreRun.step`): detection, triage, then every case not closed."""
-    return CoreRun(trial.led, setup, co=trial.co).step
+    black box runs (`run_core.CoreRun.step`): detection, triage, then every case not closed, with the agents'
+    turns when a runtime is given (`models.agent`)."""
+    return CoreRun(trial.led, setup, co=trial.co, runtime=runtime).step
 
 
 __all__ = ["DAY_US", "Clock", "DemoPolicy", "WorldControl", "WorldRefused", "catch_up", "core_step"]
