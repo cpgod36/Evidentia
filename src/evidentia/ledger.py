@@ -657,6 +657,10 @@ class Ledger:
                 raise WriteRejected("W11", "RecordAccessed names a case, or a queue item when triaging or approving a request", i)
             if p.get("reason_code") is not None and (p["purpose"] != "review" or len(p["refs"]) != 1):
                 raise WriteRejected("W11", "a reason code goes with naming one counterparty on a case (7 section 4.2)", i)
+            if p.get("approved_by") is not None and not self._approves_reveal(p, s, batch):
+                raise WriteRejected("W11", "a second person approves one reveal request of the reader (7 section 6)", i)
+        if spec.name == "RevealRequested" and p["requested_by"] != who.id:
+            raise WriteRejected("W11", "a person requests a reveal for themselves", i)
         if spec.name == "CaseOpened" and not is_corr:
             if p["trigger_kind"] in ("data_revision", "inbound_trace"):
                 raise WriteRejected("W11", f"the demo core does not open cases from {p['trigger_kind']}", i)
@@ -846,6 +850,23 @@ class Ledger:
                 lives[src] = self.life(src)
             if lives[src] is not None and lives[src].trigger_kind == "linked_case":
                 raise LifeError("W12", f"{src} was itself opened by linked_case; LINKED_CASE goes one step only")
+
+    def _approves_reveal(self, p: dict, s: Submission, batch: list[Submission]) -> bool:
+        """RecordAccessed.approved_by (7 section 6): a reader who is not the approver, and a RevealRequested of that
+        reader for the same case, counterparty and reason code among its sources."""
+        if p["approved_by"] == p["reader"]:
+            return False
+        for ref in s.derived_from:
+            if ref.startswith(LOCAL_REF_PREFIX):
+                x = batch[int(ref[1:])]
+                ev = {"type": x.type, "payload": x.payload}
+            else:
+                ev = self._event_in_batch_or_ledger(ref, [])
+            q = (ev or {}).get("payload") or {}
+            if (ev or {}).get("type") == "RevealRequested" and (q["case_id"], q["requested_by"], q["unit"],
+                                                                 q["reason_code"]) ==                     (p.get("case_id"), p["reader"], p["refs"][0], p.get("reason_code")):
+                return True
+        return False
 
     def _event_in_batch_or_ledger(self, ref: str, prepared: list[dict]) -> dict | None:
         if ref.startswith(LOCAL_REF_PREFIX):

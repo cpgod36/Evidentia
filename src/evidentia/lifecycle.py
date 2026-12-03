@@ -225,8 +225,9 @@ ACCEPTS: dict[str, frozenset[str]] = {
     "sealed_scoring": (_INVESTIGATING | _CHALLENGING | {"InvestigationDecided", "ConflictCheckPerformed"}) - {"CaseBudgetExhausted"},
     "submitted": _WAITING, "insufficient": _WAITING, "fallback_delivered": _WAITING,
     "under_review": frozenset({"RecordAccessed", "DossierReviewed", "DossierQuestionAnswered", "AgentStepRecorded",
-                               "DispositionRecorded", "CaseBudgetGranted", "ActionRequested", "ConflictCheckPerformed"}),
-    "monitoring": frozenset({"RecordAccessed"}),
+                               "DispositionRecorded", "CaseBudgetGranted", "ActionRequested", "ConflictCheckPerformed",
+                               "RevealRequested"}),
+    "monitoring": frozenset({"RecordAccessed", "RevealRequested"}),
     "closed": frozenset({"RecordAccessed", "ActionRevoked", "EvidenceRevalidated"}),
 }
 ANY_OPEN = frozenset({"EvidenceRevalidated", "CasesLinked", "AlertTriaged", "PopulationCapReached"})

@@ -189,7 +189,8 @@ def open_case(t: Trial, person: str, case_id: str, version: int | None = None) -
             "independent": person not in life.signatures and bool(others),
             "signed": person in life.signatures,
             "model": t.model_label,
-            "questions": qa_.answers(t.led, case_id, person, person not in life.signatures and bool(others))}
+            "questions": qa_.answers(t.led, case_id, person, person not in life.signatures and bool(others)),
+            "reveal_requests": [] if life.read_mode == "sealed" else ds.requests_for(t.tb, case_id, person)}
 
 
 # ---------- leave one account out (section 3) ----------
@@ -244,12 +245,38 @@ def unmask(t: Trial, person: str, case_id: str, alias: str, reason_code: str, ve
     _assigned(life, person)
     if life.read_mode == "sealed":
         raise ApiError(403, "sealed_case")
+    limit = t.co.policy.reveal_per_case
     try:
-        return ds.reveal(t.tb, case_id, person, alias, reason_code, t.co.policy.reveal_per_case, version)
+        try:
+            return ds.reveal(t.tb, case_id, person, alias, reason_code, limit, version)
+        except ds.RevealRefused as e:
+            if e.code != "reveal_limit":
+                raise
+            return ds.request_reveal(t.tb, case_id, person, alias, reason_code, limit, version)   # 7 section 6
     except ds.BuildError:
         raise ApiError(404, "no_dossier") from None
     except ds.RevealRefused as e:
         raise ApiError(422, e.code) from None
+    except (WriteRejected, sqlite3.Error):
+        raise ApiError(503, "write_failed") from None
+
+
+REQUEST_REFUSED = {"unknown_request": 404, "own_request": 403}
+
+
+def approve_reveal(t: Trial, person: str, case_id: str, request_id: str) -> dict:
+    """7 section 6: a second person on the case approves a request to name one more counterparty past the limit.
+    They are not told the name."""
+    life = _life(t, case_id)
+    _assigned(life, person)
+    if life.read_mode == "sealed":
+        raise ApiError(403, "sealed_case")
+    try:
+        return ds.approve_reveal(t.tb, case_id, person, request_id)
+    except ds.BuildError:
+        raise ApiError(404, "no_dossier") from None
+    except ds.RevealRefused as e:
+        raise ApiError(REQUEST_REFUSED[e.code], e.code) from None
     except (WriteRejected, sqlite3.Error):
         raise ApiError(503, "write_failed") from None
 

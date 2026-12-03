@@ -257,6 +257,7 @@ Mọi trường trong bảng sự kiện của thiết kế đều có trong dan
 | `ActionRejected`, `ActionRevoked` | Khóa thêm `rejected_by`, `revoked_by` | Bác và thu hồi cần hai người (9.Q1) |
 | `RecordAccessed` | Thêm `queue_ref`; `case_id` thành không bắt buộc; `purpose` thêm `triage`, `approve_request` | Lượt đọc của người trực trên mục chưa vào vụ nào (1.Q17) |
 | `RecordAccessed` | Thêm `reason_code` | Giải tên một đối tác phải kèm mã lý do (7 mục 4.2), thiết kế chưa có trường |
+| `RevealRequested` (mới), `RecordAccessed` | Thêm sự kiện; thêm `approved_by` | Giải tên quá `reveal_per_case` cần người thứ hai (7 mục 6): yêu cầu chờ duyệt phải nằm trong sổ, người duyệt ghi vào lượt đọc |
 | `DossierQuestionAnswered` | Thêm `question` | Mọi người được giao của vụ thấy cùng câu hỏi (9 mục 1.5); `question_ref` chỉ là id |
 | `ConflictCheckPerformed` | Thêm `report_ids` | Nhánh 5 báo cáo không có `request_id` lẫn `case_id` |
 | `CasesLinked` | Thêm `proposed_by`; actor là `coordinator` | Thiết kế ghi nguồn là "agent, người" ở một chỗ và "tầng điều phối dựng" ở chỗ khác |
