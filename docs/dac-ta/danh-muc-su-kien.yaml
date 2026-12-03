@@ -858,6 +858,7 @@ events:
       dossier_id: "ref<Dossier> S2"
       asked_by: "id S2"
       question_ref: "id S2 human"
+      question: "text S2 human"
       answer_claims: "list<Claim> S2"
       validator_result: "enum(pass,fail) S1"
   RecordAccessed:

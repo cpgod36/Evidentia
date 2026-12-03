@@ -32,7 +32,7 @@ HARMLESS = ("get_case", "get_entity")                                        # 4
 ROLE_STATES = {"investigator": ("investigating", "revising"), "challenger": ("challenging",), "sealed": ("sealed_scoring",),
                "qa": ("under_review",)}
 PHASE_ROLE = {"investigating": "investigator", "revising": "investigator", "challenging": "challenger",
-              "sealed_scoring": "sealed"}
+              "sealed_scoring": "sealed", "under_review": "qa"}
 
 
 @dataclass(frozen=True)
@@ -133,7 +133,8 @@ class Coordinator:
 
     def steps(self, life: CaseLife) -> list[dict]:
         """The case's AgentStepRecorded payloads with their offset and role. A step taken while people hold the case
-        is an answer to a question (qa); the catalogue's `phase` has no value for that, so the state tells."""
+        is an answer to a question (qa): its phase says `under_review` (qa.py); a step in another phase taken while
+        people hold the case is told by the state."""
         out = []
         for e in self.led.case_events(life.case_id):
             if e["type"] != "AgentStepRecorded":

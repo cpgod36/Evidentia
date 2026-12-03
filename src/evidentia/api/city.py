@@ -23,6 +23,7 @@ IDLE, THINKING, FOCUS, TRACING, FILING, MODEL_ERROR = "idle", "thinking", "focus
 TRACE_TOOLS = frozenset({"trace_funds"})
 FILE_TOOLS = frozenset({"submit_dossier", "challenge", "draft_action"})
 LOOK_BACK = 64                                   # agent steps looked at to find the agent's last one
+WITH_AGENT = frozenset(s for s, role in PHASE_ROLE.items() if role != "qa")   # under_review is with people
 
 
 def _name(t: Trial, kind: str, ref: str) -> str:
@@ -53,7 +54,7 @@ def evi(t: Trial) -> dict:
             continue
         p = e["payload"]
         life = t.led.life(p["case_id"])
-        if life is None or life.status not in PHASE_ROLE:
+        if life is None or life.status not in WITH_AGENT:
             break
         cluster = _cluster_of(t, p["case_id"])
         where = _name(t, "c", cluster) if cluster else None
