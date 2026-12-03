@@ -7,6 +7,7 @@ two entity-resolution events are read, so nothing that belongs to a case can ent
 
 from __future__ import annotations
 
+import copy
 import json
 import sys
 import weakref
@@ -200,11 +201,41 @@ class World:
         if key in kept:
             kept.move_to_end(key)
             return kept[key]
-        w = cls(ledger, off, drop, facts_at(ledger, off))
+        w = cls._same_world(ledger, kept, key) or cls(ledger, off, drop, facts_at(ledger, off))
         kept[key] = w
         while len(kept) > _KEPT:
             kept.popitem(last=False)
         return w
+
+    @classmethod
+    def _same_world(cls, ledger: Ledger, kept: OrderedDict, key: tuple[int, frozenset[str]]) -> World | None:
+        """A kept world read at an earlier offset, when no world event came between: the same world, only its
+        offset and date move. The case, alert and cluster events a core pass writes leave the world as it was, so
+        the pass does not read the whole world again after each write."""
+        off, drop = key
+        earlier = [o for o, d in kept if d == drop and o < off]
+        if not earlier:
+            return None
+        o = max(earlier)
+        marks = ",".join("?" * (2 * len(READ_TYPES)))
+        if ledger.db.execute(
+                f"SELECT 1 FROM events WHERE ledger_offset > ? AND ledger_offset <= ? AND type IN ({marks}) LIMIT 1",
+                (o, off, *READ_TYPES, *(t + "Corrected" for t in READ_TYPES))).fetchone():
+            return None
+        w = copy.copy(kept[(o, drop)])
+        w._stamp(ledger, off)
+        f = _facts.get(ledger)
+        if f is not None and f.upto < off:
+            f.extend(ledger, off)                                     # nothing to read; keeps them level with the head
+        return w
+
+    def _stamp(self, ledger: Ledger, offset: int) -> None:
+        """The offset and the date of the world: when the last event up to the offset was recorded, never the
+        clock (2.P1)."""
+        self.offset = offset
+        self._check_batch_end(ledger)
+        last = ledger.db.execute("SELECT MAX(recorded_at) FROM events WHERE ledger_offset <= ?", (self.offset,)).fetchone()[0]
+        self.today = day_of(last or 0)
 
     def __init__(self, ledger: Ledger, offset: int | None = None, drop: frozenset[str] = frozenset(),
                  facts: Facts | None = None):
@@ -212,12 +243,7 @@ class World:
         (part 7 section 1: the signal without the people who raised a trigger)."""
         self.drop = frozenset(drop)
         self.dropped: set[str] = set()
-        head = ledger.head()["ledger_offset"]
-        self.offset = head if offset is None else offset
-        self._check_batch_end(ledger)
-        # the date of this offset: when its last event was recorded, never the clock (2.P1)
-        last = ledger.db.execute("SELECT MAX(recorded_at) FROM events WHERE ledger_offset <= ?", (self.offset,)).fetchone()[0]
-        self.today = day_of(last or 0)
+        self._stamp(ledger, ledger.head()["ledger_offset"] if offset is None else offset)
         self.parties: dict[str, dict] = {}
         self.kyc: dict[str, list[int]] = defaultdict(list)
         self.accounts: dict[str, dict] = {}

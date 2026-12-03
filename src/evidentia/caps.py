@@ -9,6 +9,7 @@ with an early effective date once a meter reached 80% (7.C7). No pack name is wr
 
 from __future__ import annotations
 
+import weakref
 from collections import defaultdict
 from dataclasses import dataclass
 from fractions import Fraction
@@ -74,11 +75,24 @@ def _offset_at(led: Ledger, us: int, upto: int) -> int:
     return row[0] or 0
 
 
+_active: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()   # ledger -> (offset, start, days) -> count
+
+
 def active_customers(led: Ledger, p: str, offset: int, days: int = 90) -> int:
-    """Parties with a completed transfer in the `days` before the period began, fixed at its start (4.3)."""
-    from .world import World
+    """Parties with a completed transfer in the `days` before the period began, fixed at its start (4.3).
+    The count is a function of the world at the period's start offset, which the ledger never changes, so it is
+    counted once per ledger and kept: the meters ask for it at every gate check."""
     start = period_start(p)
-    w = World.at(led, _offset_at(led, start, offset))
+    key = (_offset_at(led, start, offset), start, days)
+    kept = _active.setdefault(led, {})
+    if key not in kept:
+        kept[key] = _count_active(led, *key)
+    return kept[key]
+
+
+def _count_active(led: Ledger, at: int, start: int, days: int) -> int:
+    from .world import World
+    w = World.at(led, at)
     since = start - days * 86_400_000_000
     out: set[str] = set()
     for t in w.transfers.values():

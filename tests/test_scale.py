@@ -11,7 +11,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from evidentia import caps
-from evidentia.canon import fmt_time, parse_time
+from evidentia.canon import content_hash, fmt_time, parse_time
 from evidentia.catalog import load_catalog
 from evidentia.gate import Gate
 from evidentia.ledger import Identity, Ledger, SimClock, Submission, WriteRejected
@@ -174,6 +174,34 @@ def test_the_world_at_an_offset_is_built_once_and_is_the_world_built_fresh():
     assert World.at(led, head).transfers == w.transfers              # an old offset still answers the same
 
 
+def dump(w):
+    return [(k, sorted(v) if isinstance(v, set) else
+             [(a, sorted(x) if isinstance(x, set) else x) for a, x in v.items()] if isinstance(v, dict) else v)
+            for k, v in sorted(vars(w).items())]
+
+
+def test_P1_a_world_kept_from_before_case_events_is_the_world_read_fresh():
+    """Writes that are not world events leave the world as it was; only its offset and its date move (2.P1)."""
+    from .test_caps import HUMAN_ID
+    b, _ = world()
+    led = b.led
+    w = World.at(led)
+    b.days(2)
+    q = [Submission("PolicyVersionActivated", {"policy_version": f"policy:{v}", "values": {}, "values_hash": content_hash({}),
+                                               "change_kind": "neutral", "activated_by": ["u:cao", "u:long"],
+                                               "effective_from": b.now()}, b.now(), "attested") for v in (8, 9)]
+    led.append(q, HUMAN_ID)                                         # one batch of two events, none of the world
+    head = led.head()["ledger_offset"]
+    later = World.at(led)
+    assert later is not w and later.offset == head and later.today > w.today
+    assert dump(later) == dump(World(led, head))
+    assert dump(World.at(led, head, frozenset({"acc:p1"}))) == dump(World(led, head, frozenset({"acc:p1"})))
+    with pytest.raises(ValueError, match="2.P2"):
+        World.at(led, head - 1)                                     # inside that batch
+    b.pay("acc:p1", "acc:boss", S)
+    assert dump(World.at(led)) == dump(World(led, led.head()["ledger_offset"]))
+
+
 def test_only_a_few_worlds_are_kept():
     b, _ = world()
     first = World.at(b.led)
@@ -326,11 +354,6 @@ def test_the_world_built_from_grown_facts_is_the_world_read_from_the_start():
     b, _ = world()
     led = b.led
     ends = [r[0] for r in led.db.execute("SELECT MAX(ledger_offset) FROM events GROUP BY recorded_at ORDER BY 1")]
-
-    def dump(w):
-        return [(k, sorted(v) if isinstance(v, set) else
-                 [(a, sorted(x) if isinstance(x, set) else x) for a, x in v.items()] if isinstance(v, dict) else v)
-                for k, v in sorted(vars(w).items())]
 
     for off in ends[::3] + [ends[-1]]:
         assert dump(World.at(led, off)) == dump(World(led, off))
