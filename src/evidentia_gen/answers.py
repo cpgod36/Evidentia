@@ -10,12 +10,15 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
 
 from evidentia.canon import canonical, sha256_hex
 from evidentia.ledger import Ledger
+
+if TYPE_CHECKING:
+    from evidentia_gen.seed_registry import SeedRegistry
 
 SeedUse = Literal["tuning", "report"]
 WorldProfile = Literal["full", "demo"]
@@ -505,13 +508,12 @@ def _resolve_protected_roots(protected_roots: Sequence[Path | str]) -> list[Path
     return roots
 
 
-def validate_output_dir(
-    output_dir: Path | str,
+def _ensure_outside_protected_roots(
+    raw_path: Path,
+    protected_roots: Sequence[Path | str],
     *,
-    protected_roots: Sequence[Path | str] = (),
+    path_label: str,
 ) -> Path:
-    """Resolve output_dir and forbid any path inside protected code roots (fail-closed)."""
-    raw_path = _coerce_dir_path(output_dir, "output_dir")
     roots = _resolve_protected_roots(protected_roots)
 
     lexical_out = Path(os.path.abspath(raw_path))
@@ -527,8 +529,19 @@ def validate_output_dir(
             or lexical_out.is_relative_to(resolved_root)
         ):
             raise ProtectedPathError(
-                f"output_dir {str(raw_path)!r} resolves inside protected code root {str(root)!r}"
+                f"{path_label} {str(raw_path)!r} resolves inside protected code root {str(root)!r}"
             )
+    return resolved_out
+
+
+def validate_output_dir(
+    output_dir: Path | str,
+    *,
+    protected_roots: Sequence[Path | str] = (),
+) -> Path:
+    """Resolve output_dir and forbid any path inside protected code roots (fail-closed)."""
+    raw_path = _coerce_dir_path(output_dir, "output_dir")
+    resolved_out = _ensure_outside_protected_roots(raw_path, protected_roots, path_label="output_dir")
 
     if resolved_out.exists() and not resolved_out.is_dir():
         raise NotADirectoryError(f"output_dir exists and is not a directory: {resolved_out}")
@@ -591,12 +604,28 @@ def seal_answers(
     ledger: Ledger,
     *,
     protected_roots: Sequence[Path | str] = (),
+    seed_registry: SeedRegistry | None = None,
 ) -> SealedAnswerRef:
-    """Seal an answer manifest after binding it to its ledger, without overwriting."""
+    """Seal an answer manifest after binding it to its ledger, without overwriting.
+
+    When the opt-in ``seed_registry`` is provided, ``seed_registry.reserve``
+    is called before creating or writing ``answers.json`` and
+    ``answers.sha256``. If reservation succeeds and a subsequent artifact write
+    fails, the reservation can remain in ``seed_registry``.
+    """
     if not isinstance(manifest, AnswerManifest):
         raise TypeError(f"manifest must be an AnswerManifest, got {type(manifest).__name__}")
     if not isinstance(ledger, Ledger):
         raise TypeError(f"ledger must be an evidentia.ledger.Ledger, got {type(ledger).__name__}")
+
+    reserve_fn = None
+    if seed_registry is not None:
+        reserve_fn = getattr(seed_registry, "reserve", None)
+        if not callable(reserve_fn):
+            raise TypeError(
+                "seed_registry must provide a callable reserve(seed, seed_use), "
+                f"got {type(seed_registry).__name__}"
+            )
 
     target_dir = validate_output_dir(output_dir, protected_roots=protected_roots)
     validate_manifest_ledger(manifest, ledger)
@@ -604,10 +633,18 @@ def seal_answers(
     digest = sha256_hex(payload)
     seal_payload = f"{digest}  {ANSWERS_FILENAME}\n".encode()
 
-    target_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = target_dir / ANSWERS_FILENAME
     seal_path = target_dir / SEAL_FILENAME
 
+    if target_dir.exists():
+        for existing in (manifest_path, seal_path):
+            if existing.exists() or existing.is_symlink():
+                raise FileExistsError(f"refusing to overwrite existing answer artifact: {existing}")
+
+    if reserve_fn is not None:
+        reserve_fn(manifest.seed, manifest.seed_use)
+
+    target_dir.mkdir(parents=True, exist_ok=True)
     for existing in (manifest_path, seal_path):
         if existing.exists() or existing.is_symlink():
             raise FileExistsError(f"refusing to overwrite existing answer artifact: {existing}")

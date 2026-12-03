@@ -356,12 +356,12 @@ chỉ dùng `evidentia.canon` (`canonical`, `sha256_hex`) và `evidentia.ledger`
   `ledger_head_hash` (SHA-256 64 ký tự hex thường của đầu sổ), `generator_version`, `cases`,
   `manifest_version` và `metadata`. Cấm `float` ở mọi cấp.
 - Ràng buộc với sổ thật khi niêm phong (thay đổi phá vỡ API nội bộ `seal_answers`):
-  `seal_answers(manifest, output_dir, ledger, *, protected_roots=())` bắt buộc nhận `ledger: Ledger`
-  (fail-closed nếu thiếu hoặc sai kiểu). Hàm gọi `validate_manifest_ledger(manifest, ledger)` để đối chiếu
-  `ledger.head()["hash"] == manifest.ledger_head_hash`, đồng thời quét `PartyRegistered` (`party_id`) và
-  `AccountOpened` (`account_id`) tới đúng `ledger_offset` của đầu sổ đó để bảo đảm mọi `entity_ids` đều có
-  thật trong sổ. Mọi lỗi lệch đầu sổ hoặc mã không thuộc sổ đều bị từ chối trước khi tạo thư mục hay tệp.
-  `verify_sealed_answers(..., ledger=None)` cũng hỗ trợ truyền thêm `ledger` để đối chiếu lại nếu cần.
+  `seal_answers(manifest, output_dir, ledger, *, protected_roots=(), seed_registry=None)` bắt buộc nhận
+  `ledger: Ledger` (fail-closed nếu thiếu hoặc sai kiểu). Hàm gọi `validate_manifest_ledger(manifest, ledger)` để
+  đối chiếu `ledger.head()["hash"] == manifest.ledger_head_hash`, đồng thời quét `PartyRegistered` (`party_id`)
+  và `AccountOpened` (`account_id`) tới đúng `ledger_offset` của đầu sổ đó để bảo đảm mọi `entity_ids` đều có
+  thật trong sổ. Mọi lỗi lệch đầu sổ hoặc mã không thuộc sổ đều bị từ chối trước khi giữ chỗ seed hay tạo thư
+  mục/tệp. `verify_sealed_answers(..., ledger=None)` cũng hỗ trợ truyền thêm `ledger` để đối chiếu lại nếu cần.
 - Bảo vệ đường dẫn cho cả chạy từ mã nguồn lẫn cài từ wheel: `discover_code_root()` tìm gốc kho mã theo
   `pyproject.toml` (không fallback về vị trí cài đặt thư viện). `validate_output_dir` và `seal_answers`
   từ chối ghi vào trong gốc kho mã, và **từ chối an toàn (fail-closed)** với `ProtectedPathError` nếu
@@ -375,9 +375,33 @@ test dựng sổ `BackgroundPopulation` nhỏ rồi niêm phong ca lấy `party_
 từ chối mã `id:<64 hex>` lạ hoặc không phải thực thể (`device_id`, `onboarding_point_id`) và đầu sổ lệch
 trước khi tạo artifact, đồng bộ YAML đặc tả, đột biến tệp `.sha256`/khóa lạ, giả lập wheel và dọn tệp khi lỗi.
 
-**Giới hạn và đề xuất cho các PR nối tiếp (`#86` / `#88`):** chưa nối vào bộ sinh thế giới hay tạo kho riêng
-`evidentia-dap-an`. Đây là thay đổi phá vỡ API niêm phong nội bộ: ở các PR nối tiếp (`#86`, `#88`),
-registry/bộ sinh cần cập nhật sang chữ ký mới `seal_answers(manifest, output_dir, ledger, *, protected_roots=...)`,
-truyền tường minh `ledger` đã dựng cùng `protected_roots` khi chạy từ wheel, gắn đúng `profile`,
+### Sổ đăng ký seed tách tinh chỉnh / báo cáo (`seed_registry.py`)
+
+`SeedRegistry` quản lý một tệp JSON đơn có phiên bản (`seed_registry.json`, trường `registry_version` và
+`seeds`) để tách biệt seed `tuning` và `report` theo 10.S6:
+
+- Gắn cùng seed với cùng vai trò giữ nguyên tệp byte-đối-byte; gắn với vai trò ngược lại báo `SeedConflictError`
+  và không sửa tệp.
+- Encode tất định bằng `evidentia.canon.canonical`, ghi nguyên tử qua tệp tạm (`fsync` + `os.replace`) và khóa
+  độc quyền bằng `O_CREAT | O_EXCL` (`RegistryLockError` khi bận hoặc còn khóa cũ); chặn khóa JSON trùng, `float`
+  và khóa seed không chuẩn (`SeedRegistryCorruptError`).
+- Kế thừa trực tiếp bộ kiểm tra gốc kho mã từ `answers.py`: chặn cả đường dẫn tệp lẫn thư mục cha/symlink
+  trỏ vào gốc kho mã, và từ chối an toàn (`ProtectedPathError`) khi chạy ở môi trường kiểu wheel mà không có
+  `protected_roots` hợp lệ.
+- `seal_answers(manifest, output_dir, ledger, *, protected_roots=..., seed_registry=reg)` chạy
+  `validate_output_dir` và `validate_manifest_ledger(manifest, ledger)` trước khi gọi
+  `reg.reserve(manifest.seed, manifest.seed_use)` và trước khi tạo/ghi `answers.json`/`answers.sha256`.
+  Vì vậy mã thực thể lạ hoặc lệch đầu sổ bị chặn trước khi giữ chỗ seed hay ghi tệp. Nếu `reserve` đạt mà
+  bước ghi đĩa sau đó lỗi, bản giữ chỗ trong registry vẫn có thể còn lại.
+
+`tests/gen/test_seed_registry.py` kiểm bằng sổ tổng hợp thật nhỏ và fixture khớp lược đồ kiểu của `answers.py`
+(`id:<64 hex>` và `ledger.head()["hash"]`), bao gồm tính tất định theo thứ tự chèn, xung đột vai trò, tải lại
+sau khởi động lại, trạng thái hỏng, khóa bận/đua đa luồng, fail-closed ở môi trường kiểu wheel và tích hợp
+`seal_answers` (kể cả chặn mã lạ/lệch sổ trước khi giữ chỗ hoặc tạo tệp).
+
+**Giới hạn và đề xuất cho bước nối tiếp (`#88`):** chưa nối vào bộ sinh thế giới (`build_world` / kịch bản)
+hay tạo kho riêng `evidentia-dap-an`. Khi nối ở bước sau, bộ sinh cần dùng
+`seal_answers(manifest, output_dir, ledger, *, protected_roots=..., seed_registry=...)`, truyền tường minh
+`ledger` đã dựng cùng `protected_roots` khi chạy dưới dạng wheel, gắn đúng `profile`,
 `ledger_head_hash = ledger.head()["hash"]`, `started_at` theo đồng hồ giả lập và `entity_ids` là mã
 `id:<64 ký tự hex thường>` lấy trực tiếp từ `PartyRegistered.party_id` / `AccountOpened.account_id` của sổ đó.
