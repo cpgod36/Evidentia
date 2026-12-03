@@ -33,6 +33,7 @@ from .decision import DecisionPolicy, Scoring
 from .detect import ANOMALY, Detection, PackRun, anomaly_definition, policy_in_force
 from .fallback import Fallback
 from .ledger import Identity, Ledger, Submission
+from .network import recorded_clusters, version_members
 from .override import OverrideDesk
 from .packs import Pack, detector_payloads, load_code, load_pack, payload, read_pack_file
 from .submit import Submitter, registry_of
@@ -164,12 +165,15 @@ class CoreRun:
 
 def report(led: Ledger, since: int, setup: Setup) -> dict:
     """Alerts and triage outcomes written after `since`, every case with its state, and C1+ on the cases not
-    closed (when the setup has a g)."""
+    closed (when the setup has a g). An alert carries the members of the cluster version it names; a case, the
+    version of its cluster that C1+ reads (the one in force at `head`) and its members; C1+ is read at `head`."""
     head = led.head()["ledger_offset"]
     alerts = [{"offset": e["ledger_offset"], "alert_id": p["alert_id"], "detector_id": p["detector_id"],
                "typology_id": p.get("typology_id"), "subject_refs": list(p["subject_refs"]),
-               "reason_codes": list(p["reason_codes"])}
+               "reason_codes": list(p["reason_codes"]),
+               "members": {r: version_members(led, r, e["ledger_offset"]) for r in p["subject_refs"]}}
               for e in led.scan(since + 1, head, "AlertRaised") if (p := e.get("payload"))]
+    now = recorded_clusters(led, head)
     triaged = [{"offset": e["ledger_offset"], "alert_id": p["alert_id"], "outcome": p["triage_outcome"],
                 "case_id": p.get("case_id")}
                for e in led.scan(since + 1, head, "AlertTriaged") if (p := e.get("payload"))]
@@ -180,8 +184,11 @@ def report(led: Ledger, since: int, setup: Setup) -> dict:
         if p is None:
             continue
         life = led.life(p["case_id"])
+        c = now.get(p["subject_cluster_ref"].split("@", 1)[0])
         cases.append({"case_id": p["case_id"], "opened_at": e["ledger_offset"], "cluster": p["subject_cluster_ref"],
-                      "read_mode": p["read_mode"], "trigger_kind": p["trigger_kind"], "status": life.status})
+                      "read_mode": p["read_mode"], "trigger_kind": p["trigger_kind"], "status": life.status,
+                      "c1_cluster": f"{c.id}@{c.version}" if c else None,
+                      "c1_members": [{"ref": r, "tier": t} for r, _, t in c.members] if c else []})
         if setup.g is not None and life.status != "closed":
             try:
                 v, _ = verdicts(tb, p["case_id"], head, {}, (), setup.g, DecisionPolicy())
@@ -190,7 +197,7 @@ def report(led: Ledger, since: int, setup: Setup) -> dict:
             else:
                 top = v["c1_verdict"]["top"]
                 c1[p["case_id"]] = {"top": {"kind": top["hypothesis_kind"], "id": top["id"]},
-                                    "confidence": v.get("confidence")}
+                                    "confidence": v.get("confidence"), "at": head}
     return {"head": head, "alerts": alerts, "triaged": triaged, "cases": cases, "c1": c1}
 
 
