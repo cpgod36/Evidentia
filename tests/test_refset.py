@@ -36,7 +36,7 @@ def paid(c, frm=None, to=None):
 def test_6_7_the_pack_declares_nine_suspect_and_ten_legitimate_types():
     s = ReferenceSet(load_recipes(PACK), per_type=1, periods=1)
     assert s.side("suspect") == sorted(f"P{i}" for i in range(1, 10))
-    assert s.side("legit") == sorted(f"L{i}" for i in range(1, 11))
+    assert sorted(t.split("_")[0] for t in s.side("legit")) == sorted(f"L{i}" for i in range(1, 11))   # 6.7's codes
     assert set(s.types) == set(s.side("suspect")) | set(s.side("legit"))          # nothing else (6.Q10)
 
 

@@ -267,7 +267,7 @@ def test_T3_every_row_of_the_example_table():
     # kiểu mới, ca quỹ nhóm đứng, unclassified đứng
     s = sit("ffffmfff", standing=frozenset({"quy"}), detectors_on=frozenset({"P"}))
     unc = Override("ov:x", UNCLASSIFIED, UNCLASSIFIED, UP)
-    rare = [facts("cl:a", {"t1"}, set(), rare=True), facts("cl:b", {"t2"}, set(), rare=True)]
+    rare = [facts("cl:a", {"t1"}, {UNCLASSIFIED}, rare=True), facts("cl:b", {"t2"}, {UNCLASSIFIED}, rare=True)]
     rows.append((s, [(unc, rare)], None, "0.069", (LOOK_ALIKE, "quy"), (UNCLASSIFIED, UNCLASSIFIED)))
     # ca đứng không liên quan, còn cảnh báo
     s = sit("fffffmff", standing=frozenset({"hui"}), alert_open=True)
@@ -391,11 +391,13 @@ def test_T13_novel_legit_with_an_interval_is_refused():
 
 def test_T14_unclassified_before_every_look_alike_ran_is_refused():
     unc = Override("ov:x", UNCLASSIFIED, UNCLASSIFIED, UP)
-    rare = [facts("cl:a", {"t1"}, set(), rare=True), facts("cl:b", {"t2"}, set(), rare=True)]
+    rare = [facts("cl:a", {"t1"}, {UNCLASSIFIED}, rare=True), facts("cl:b", {"t2"}, {UNCLASSIFIED}, rare=True)]
     assert admit(unc, rare, P.core_cells(), POL, ran_all_look_alikes=False) == (None, ["look_alikes_not_all_run"])
     assert admit(unc, rare, P.core_cells(), POL)[0] is unc
-    common = [rare[0], facts("cl:b", {"t2"}, set(), rare=False)]
+    common = [rare[0], facts("cl:b", {"t2"}, {UNCLASSIFIED}, rare=False)]
     assert admit(unc, common, P.core_cells(), POL)[0] is None
+    unmeasured = [rare[0], facts("cl:b", {"t2"}, set(), rare=True)]          # rare, but its power was not measured
+    assert admit(unc, unmeasured, P.core_cells(), POL)[0] is None
 
 
 def test_T25_an_up_flip_resting_only_on_external_category_is_refused():
