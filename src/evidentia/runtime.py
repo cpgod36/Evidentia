@@ -56,7 +56,7 @@ STOP = ("not_its_turn", "stopped", "no_model", "leased", "denied")
 KEEP_RESULTS = 2                                   # results shown in full; older ones are named as dropped
 RESUME_STEPS = 2                                   # results a new session starts with
 WRITE_TOOLS = {"propose_hypothesis": "investigator", "propose_override": "investigator", "submit_dossier": "investigator",
-               "challenge": "challenger"}
+               "draft_action": "investigator", "challenge": "challenger"}
 HYPOTHESIS_KINDS = {"typology": "typology_id", "look_alike": "look_alike_id", "novel_legit": "explains",
                     "unclassified": None}
 
@@ -328,6 +328,10 @@ class Runtime:
                 got = self.writer.propose_override(agent_id=agent_id, agent_version=version, case_id=case_id,
                                                    phase=phase, **p)
                 return Turn("ok" if got["passed"] else "returned", got["step_id"], tool)
+            if tool == "draft_action":
+                got = self.writer.draft_action(agent_id=agent_id, agent_version=version, case_id=case_id,
+                                               params=params, phase=phase)
+                return Turn("ok", got["step_id"], tool)
             if tool == "challenge":
                 p = challenge_shape(params)
                 steps = {s["step_id"]: s["tool"] for s in self.tb.steps(case_id)}
