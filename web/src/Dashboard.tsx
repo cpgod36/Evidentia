@@ -7,7 +7,7 @@ import { clockText, count, remaining } from "./format";
 import { LABELS, UNCLASSIFIED } from "./text";
 
 function Row({ r, n }: { r: DashboardRow; n: number }) {
-  const kind = r.verdict === "unclassified" ? UNCLASSIFIED : "";
+  const kind = r.name ?? (r.verdict === "unclassified" ? UNCLASSIFIED : "");
   const labels = r.labels.map((l) => (l === "data_changed" && r.data_changed
     ? `${LABELS[l]}, lần ${count(r.data_changed)}` : LABELS[l]));
   const due = remaining(r.remaining, r.overdue);
