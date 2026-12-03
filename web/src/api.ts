@@ -43,6 +43,18 @@ export interface WorldDescription {
   generator_version: number | string;
 }
 
+export interface Evi {
+  state: "idle" | "thinking" | "focus" | "tracing" | "filing" | "model_error";
+  cluster: string | null;
+}
+
+/** 2.1: houses and clusters under opaque names; a tone only for the people on the case (12.G5, 12.H4). */
+export interface City {
+  houses: { house: string; kind: string | null; cluster: string | null }[];
+  clusters: { cluster: string; tone: "suspicious" | "unclassified" | "legit" | null }[];
+  evi: Evi;
+}
+
 export interface ModelLabel {
   name: string;
   fake?: boolean;
@@ -101,6 +113,7 @@ async function inSession<T>(method: string, path: string, body?: unknown): Promi
 export const api = {
   dashboard: () => inSession<Dashboard>("GET", "/api/dashboard"),
   world: () => inSession<WorldView>("GET", "/api/world"),
+  city: () => inSession<City>("GET", "/api/city"),
   rebuild: (b: { scenario: string; model: string; data: string; seed: number }) =>
     inSession<WorldView>("POST", "/api/world/rebuild", b),
   clock: (b: { running: boolean; speed: number }) => inSession<WorldView>("POST", "/api/world/clock", b),

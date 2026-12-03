@@ -6,7 +6,11 @@ The scans read the source the screens are built from, and the build in web/dist 
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 from evidentia.dossier import FORBIDDEN_TERMS
 
@@ -70,3 +74,16 @@ def test_the_scans_flag_what_they_should():
     assert secrets("{email:!0,password:!0,range:!0}") == []                     # the input types React knows
     assert secrets("http://127.0.0.1:" + "11434/api") == [SECRETS[7]]
     assert secrets('fetch("/api/world")') == []
+
+
+def test_the_screens_own_tests_pass():
+    """The screens' logic that is not drawing (which city cluster, which class) is tested in TypeScript with Node's
+    own runner; this runs them with the rest."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("no node on this machine")
+    files = sorted(str(p) for p in (WEB / "src").glob("*.test.ts"))
+    assert files
+    r = subprocess.run([node, "--test", *files], check=False, cwd=WEB, capture_output=True, text=True,
+                       encoding="utf-8")
+    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
