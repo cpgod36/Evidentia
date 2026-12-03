@@ -187,6 +187,20 @@ def conclusions(t: Trial, person: str, life) -> list[str]:
                                                    hashlib.sha256).digest())
 
 
+def names(t: Trial, case_id: str, blind: bool) -> dict:
+    """What the screens call a pack's things (12.G4): the packs the case's dossiers were built on, read from the pack
+    files the institution holds. The dossier carries ids only (10.N6), the screens show these names beside them. A
+    sealed case is graded blind (12.H4): only the indicators are named, never the pattern or a look-alike."""
+    used = {(tid, v) for e in t.led.case_events(case_id) if e["type"] == "DossierSubmitted" and e.get("payload")
+            for tid, v in (e["payload"].get("typology_versions") or {}).items()}
+    packs = sorted((r.pack for key, r in t.tb.packs.items() if key in used), key=lambda pk: (pk.typology_id, pk.version))
+    out = {"indicators": {pk.typology_id: {i: x.name for i, x in sorted(pk.indicators.items())} for pk in packs}}
+    if not blind:
+        out["typologies"] = {pk.typology_id: pk.name for pk in packs}
+        out["look_alikes"] = {pk.typology_id: {i: x.name for i, x in sorted(pk.look_alikes.items())} for pk in packs}
+    return out
+
+
 def open_case(t: Trial, person: str, case_id: str, version: int | None = None) -> dict:
     life = _life(t, case_id)
     _assigned(life, person)
@@ -205,7 +219,9 @@ def open_case(t: Trial, person: str, case_id: str, version: int | None = None) -
             "signed": person in life.signatures,
             "model": t.model_label,
             "questions": qa_.answers(t.led, case_id, person, person not in life.signatures and bool(others)),
-            "reveal_requests": [] if life.read_mode == "sealed" else ds.requests_for(t.tb, case_id, person)}
+            "reveal_requests": [] if life.read_mode == "sealed" else ds.requests_for(t.tb, case_id, person),
+            "names": names(t, case_id, life.read_mode == "sealed"),
+            "texts": dict(ds.TEXTS)}
 
 
 # ---------- leave one account out (section 3) ----------
