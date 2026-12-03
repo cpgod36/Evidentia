@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import heapq
 import json
 from collections import defaultdict
 from dataclasses import dataclass
@@ -214,10 +215,30 @@ class Network:
 
     @cached_property
     def circulating(self) -> dict[str, int]:
-        """transfer that reaches the cluster -> upper bound of its money that had left the cluster before."""
+        """transfer that reaches the cluster -> upper bound of its money that had left the cluster before.
+
+        Money is marked when it leaves the broad cluster and the marks follow it for up to k_hops. A flow changes
+        nothing unless it leaves the broad cluster or starts at an end that holds marks, so only those flows are
+        read: the cluster's own, then each marked end's from the moment it was first marked, in the world's order
+        (the flows' sort key is unique). Same result as reading every flow of the world, without the world's size
+        in every account's cost."""
         marks: dict[str, list[list[int]]] = defaultdict(list)   # end -> [amount, hops, left_at], oldest first
         out: dict[str, int] = {}
         life = self.p.circ_days * DAY_US
+        queue: list[tuple[tuple, Flow]] = []
+        reached: set[str] = set()
+
+        def order(f: Flow) -> tuple:
+            return (f.at, f.in_id or "", f.out_id or "")
+
+        def reach(end: str, after: tuple | None) -> None:
+            if end in reached:
+                return                                          # its later flows are queued already
+            reached.add(end)
+            for f in self.w.flows_from.get(end, ()):
+                k = order(f)
+                if after is None or k > after:
+                    heapq.heappush(queue, (k, f))
 
         def take(end: str, amount: int, at: int) -> list[list[int]]:
             got = []
@@ -232,19 +253,26 @@ class Network:
             marks[end] = keep
             return got
 
-        for f in self.w.flows:
-            if f.frm is None or f.to is None:
+        for acc in sorted(a for a, t in self.tier.items() if t in BROAD):
+            reach(acc, None)
+        while queue:
+            k, f = heapq.heappop(queue)
+            if f.to is None:
                 continue
             a, b = self.in_broad(f.frm), self.in_broad(f.to)
             if a and not b:
                 marks[f.to].append([f.amount, 1, f.at])
+                reach(f.to, k)
             elif not a:
                 got = take(f.frm, f.amount, f.at)
                 if b:
                     if got and f.in_id:
                         out[f.in_id] = sum(m[0] for m in got)
                 else:
-                    marks[f.to] += [[x, h + 1, t] for x, h, t in got if h + 1 <= self.p.k_hops]
+                    more = [[x, h + 1, t] for x, h, t in got if h + 1 <= self.p.k_hops]
+                    if more:
+                        marks[f.to] += more
+                        reach(f.to, k)
         return out
 
     # ---------- section 8: net positions ----------

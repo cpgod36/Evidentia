@@ -12,6 +12,7 @@ from hypothesis import strategies as st
 from evidentia.funded_by import METHODS, all_methods, edge_id, funded_by, funded_share, judge, operator_capital
 from evidentia.ledger import Ledger, SimClock, Submission
 from evidentia.params import Params
+from evidentia.world import DAY_US
 
 from .bank import CAT, SYS, Bank
 from .support import registry_for
@@ -265,12 +266,74 @@ def test_T24_supplier_kickback_is_not_operator_capital():
     assert funded_by(b.net("x", params=Params(k_hops=2)), "fifo").k == 50
 
 
+def test_T22_money_that_left_twice_through_one_end_comes_back_once():
+    b = xy("m1", "m2")
+    b.pay("acc:x", "acc:m1", 50)
+    b.pay("acc:x", "acc:m1", 50)                       # m1 is marked twice; its later flows are read once
+    b.pay("acc:m1", "acc:m2", 50)
+    b.pay("acc:m2", "acc:x", 100, "back")
+    assert b.net("x").circulating["back"] == 50
+
+
 def test_circulating_marks_expire():
     b = xy("m")
     b.pay("acc:x", "acc:m", 50)
     b.days(91)
     b.pay("acc:m", "acc:x", 50, "back")
     assert "back" not in b.net("x").circulating
+
+
+def circulating_by_every_flow(net):
+    """The first way `circulating` was written: every flow of the world, in order. Kept as the reference."""
+    marks, out, life = defaultdict(list), {}, net.p.circ_days * DAY_US
+
+    def take(end, amount, at):
+        got, keep = [], [m for m in marks[end] if at - m[2] <= life]
+        while keep and amount > 0:
+            x = min(amount, keep[0][0])
+            got.append([x, keep[0][1], keep[0][2]])
+            amount -= x
+            keep[0][0] -= x
+            if keep[0][0] == 0:
+                keep.pop(0)
+        marks[end] = keep
+        return got
+
+    for f in net.w.flows:
+        if f.frm is None or f.to is None:
+            continue
+        a, b = net.in_broad(f.frm), net.in_broad(f.to)
+        if a and not b:
+            marks[f.to].append([f.amount, 1, f.at])
+        elif not a:
+            got = take(f.frm, f.amount, f.at)
+            if b:
+                if got and f.in_id:
+                    out[f.in_id] = sum(m[0] for m in got)
+            else:
+                marks[f.to] += [[x, h + 1, t] for x, h, t in got if h + 1 <= net.p.k_hops]
+    return out
+
+
+WHO = ["x", "y", "m1", "m2", "m3", "m4"]
+END = st.sampled_from([f"acc:{n}" for n in WHO] + ["ext:z", "ext:w"])
+
+
+@settings(max_examples=60, deadline=None)
+@given(st.lists(st.tuples(END, END, st.integers(1, 90), st.integers(0, 40)), min_size=1, max_size=40),
+       st.sets(st.sampled_from(WHO), min_size=1, max_size=3), st.integers(1, 4), st.sampled_from([30, 90]))
+def test_T22_circulating_reads_only_the_flows_that_can_change_it(pays, inside, hops, life):
+    b = Bank()
+    b.people(*WHO)
+    for frm, to, amount, gap in pays:
+        if frm == to or (frm.startswith("ext:") and to.startswith("ext:")):
+            continue
+        b.days(gap)
+        b.pay(frm, to, amount)
+    core = sorted(inside)
+    for net in (b.net(*core[:1], extended=core[1:], params=Params(k_hops=hops, circ_days=life)),
+                b.net(*core, params=Params(k_hops=hops, circ_days=life))):
+        assert net.circulating == circulating_by_every_flow(net)
 
 
 def test_T25_deposit_and_refund_fifty_times_changes_nothing():

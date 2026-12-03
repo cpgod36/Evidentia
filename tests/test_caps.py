@@ -184,6 +184,15 @@ def test_4_3_active_customers_are_fixed_at_the_period_start():
     assert active_customers(b.led, "2026-01", b.led.head()["ledger_offset"]) == 0
 
 
+def test_4_3_active_customers_kept_per_window():
+    """The count is kept once worked out; a different window is counted for itself, not served the kept one."""
+    b = town(n=12)
+    head = b.led.head()["ledger_offset"]
+    assert active_customers(b.led, "2026-02", head, 90) == 12
+    assert active_customers(b.led, "2026-02", head, 1) == 0
+    assert active_customers(b.led, "2026-02", head, 90) == 12
+
+
 def test_4_3_a_cap_is_the_larger_of_its_floor_and_its_share():
     b = town(n=40, values={"cap.total.min": "3", "cap.total.share": "0.1"})
     assert meters(b).caps()[(TOTAL, None)] == 4                  # ceil(10% × 40)
