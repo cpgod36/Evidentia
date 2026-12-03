@@ -405,3 +405,30 @@ hay tạo kho riêng `evidentia-dap-an`. Khi nối ở bước sau, bộ sinh c�
 `ledger` đã dựng cùng `protected_roots` khi chạy dưới dạng wheel, gắn đúng `profile`,
 `ledger_head_hash = ledger.head()["hash"]`, `started_at` theo đồng hồ giả lập và `entity_ids` là mã
 `id:<64 ký tự hex thường>` lấy trực tiếp từ `PartyRegistered.party_id` / `AccountOpened.account_id` của sổ đó.
+
+## Kịch bản nguồn K4 (`k4.py`, `k4.yaml`)
+
+`load_k4_policy(specification)` đọc các tham số quy phạm từ `scenarios.K4.ops` trong `kich-ban.yaml` bằng parser
+nghiêm ngặt (`người lạ`, `5` chân ban đầu, `6` kỳ, mở mỗi `1` kỳ, thêm `1` chân ở kỳ `2`, phí `3%` dưới dạng
+`Fraction`), ghép với chính sách tiền và thời gian chưa định lượng trong `k4.yaml` (`version: 1`). Hiện dùng mức
+góp `5000` VND/kỳ, chu kỳ `7` ngày, trễ mở vòng `3600` giây, giãn cách góp `1800` giây và trễ chi `3600` giây để
+phù hợp thu nhập nền tối thiểu và bảo đảm phí `3%` luôn nguyên đồng.
+
+`K4Scenario(world, policy)` gắn trên `BackgroundPopulation` tại `setup_start` bằng thao tác nguồn chung
+(`Operations.session`, `Operations.transfer`, `EventSchedule`) và hàm `available_balance` mở rộng từ
+`background.py`:
+
+- Mỗi kỳ trong chân trời kịch bản mở một dây mới, lấy `1` người giữ quỹ chung ngoài tất cả chân và các cohort
+  `6` cá nhân rời nhau từ dân số nền hiện có (`select_members`), không tạo thêm khách hay nạp bù. Chân trời
+  ngắn chỉ cắt cụt các lượt sau `world.policy.end`, không co quy mô dây.
+- Quy tắc góp và chọn người lĩnh tự chọn ở bộ sinh: 5 chân ban đầu góp cả 6 kỳ và lĩnh theo thứ tự HMAC ở kỳ
+  1..5; chân thứ 6 gia nhập từ kỳ 2, góp 5 kỳ (kỳ 2..6) và lĩnh ở kỳ 6 (mỗi người lĩnh đúng 1 lần). Đây là
+  quy tắc vận hành tổng hợp, không khẳng định tính công bằng tài chính hay kết luận hợp pháp.
+- Mỗi dây giữ số dư pool riêng, không vay chéo quỹ. Ở mỗi kỳ đã thu đủ (`25000` ở kỳ 1, `30000` ở kỳ 2..6),
+  pool trừ toàn bộ `gross`, chuyển `97%` cho người lĩnh và giữ lại `3%` trực tiếp tại tài khoản người giữ quỹ
+  như tiền tự do mà không tạo giao dịch tự chuyển nội bộ.
+- `available_balance` dành riêng `contribution_amount * min(max_income_period, remaining_dues)` cho từng thành
+  viên và tổng số dư các pool đang giữ cho người giữ quỹ; cập nhật kế toán nội bộ và lưu biên nhận idempotent
+  chỉ sau khi `ops.transfer` chấp nhận.
+- Phạm vi và giới hạn: chỉ mới dựng phần nguồn (source-only) cho K4; chưa nối `build_world` hay kho đáp án L3,
+  và chưa có bộ phân loại/bộ phát hiện lõi cho K4 hoặc chuẩn đánh giá công bằng.

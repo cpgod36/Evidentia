@@ -358,9 +358,12 @@ class BackgroundPopulation:
             self.ops.pay_external(key, resident.account, amount, clearing=self._clearing,
                                   external_key=f"supplier/{supplier}")
 
+    def available_balance(self, account: str) -> int:
+        return self.ops.balance(account)
+
     def _expense_amount(self, key: str, i: int, desired: int) -> int:
         if key not in self._expense_amounts:
-            self._expense_amounts[key] = min(desired, self.ops.balance(self.residents[i].account))
+            self._expense_amounts[key] = min(desired, self.available_balance(self.residents[i].account))
         return self._expense_amounts[key]
 
     def _spend(self, key: str, i: int, target: str, desired: int, *, rail: str = "internal") -> None:
