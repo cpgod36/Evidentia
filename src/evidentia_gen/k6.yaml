@@ -1,0 +1,11 @@
+# Chỉ tham số chưa có trong kich-ban.yaml. Số người mỗi kỳ và phần tiền ra đọc từ đặc tả.
+# Phân bố khởi điểm do Cao chọn, không hiệu chỉnh theo bộ phát hiện.
+version: 1
+amount_min: 500000         # mỗi người trả một lần một số trong khoảng, chọn HMAC, chặn ở số dư
+amount_max: 3000000
+amount_step: 100000
+plan_hour: 1               # đầu kỳ: chọn người trả của kỳ
+collect_last_day: 4        # người trả rải từ đầu kỳ tới hết ngày này
+drain_day: 5               # cùng kỳ: tiền ra tiền mặt và ra ngoài mạng
+cash_share: "1/2"          # phần ra tiền mặt; phần còn lại ra ngoài mạng
+destinations: 3            # số đích ngoài mạng
