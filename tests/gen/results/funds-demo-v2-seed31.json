@@ -1,0 +1,128 @@
+{
+  "status": "measured_broad_loop_timing",
+  "profile": "demo",
+  "seed": 31,
+  "seed_use": "tuning_only",
+  "fund_policy_version": 2,
+  "memory": {
+    "method": "https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex",
+    "build_peak_mib": 159.9453125,
+    "resume_daily_peak_mib": 175.43359375,
+    "restore_seconds": 2.153447800083086,
+    "database_bytes": 642064384,
+    "limits": [
+      "Windows process working-set/commit peaks, not whole server or Linux cgroup RAM",
+      "No core detector/API/frontend memory measured; no certification of a 1GB server",
+      "Checkpoint supports only default source at committed end of background",
+      "Logical heads compared; physical database byte equality not claimed for different commit grouping"
+    ]
+  },
+  "timing": {
+    "days": 7,
+    "summary": {
+      "days": 7,
+      "advance": {
+        "count": 7,
+        "total_seconds": 20.16467099986039,
+        "mean_seconds": 2.8806672856943414,
+        "min_seconds": 0.00598730007186532,
+        "median_seconds": 2.907160900067538,
+        "p95_seconds": 8.651909400010481,
+        "max_seconds": 8.651909400010481
+      },
+      "core": {
+        "count": 7,
+        "total_seconds": 229.85459179989994,
+        "mean_seconds": 32.836370257128564,
+        "min_seconds": 23.736062600044534,
+        "median_seconds": 31.322065999964252,
+        "p95_seconds": 53.14083859999664,
+        "max_seconds": 53.14083859999664
+      },
+      "combined": {
+        "count": 7,
+        "total_seconds": 250.01928499992937,
+        "mean_seconds": 35.717040714275626,
+        "min_seconds": 23.74205320002511,
+        "median_seconds": 32.29331140010618,
+        "p95_seconds": 53.31561870011501,
+        "max_seconds": 53.31561870011501
+      },
+      "days_combined_over_2s": 7,
+      "total_events_added": 18984,
+      "total_alerts_raised": 5
+    },
+    "limits": [
+      "perf_counter wall-clock time on local host, not an isolated hardware benchmark",
+      "No model calls and no private answers used",
+      "Measures background + CoreRun.day(until) only, without scenario injection or web API"
+    ]
+  },
+  "sources": {
+    "gen/__init__.py": "21b082822addbc7b36a12734c96996313b38485e9272c8f2f5f38980ae9a793f",
+    "gen/background.py": "f351583e22eca9f063d89d85001fbbe605bcc39b65f2c6a5f3ac1d6679bf3312",
+    "gen/background.yaml": "9bf539c08daaefce5f9bf448893c48a0f749249be242d2e9d99d2a79fe0b902a",
+    "gen/checkpoint.py": "84f46dbd611c9a0c72e20f0c9444fdd6d71189fd10016ef90b270d489c1dc1db",
+    "gen/clock.py": "086bb1417ff03cbf9cb59333b32327dbde71015c361da94eb9b64a375dbc77dd",
+    "gen/commerce.py": "d52baae36e47cc9c8f6e696e801415662070058be5289ba779fe9647279b522f",
+    "gen/commerce.yaml": "f749223d1b8021437d9358b7bf42e748a9110145dbb6d7b9329a289e6fe4a6ce",
+    "gen/funds.py": "6a8d160b798b808996bfd17a0fa8dad21953e43311acab1d7f3430c0ef3b5943",
+    "gen/funds.yaml": "a8fcbc11ae6d57f0196c1afd9ddab7a21a43001b0fd83d654ce232527ce4f3d0",
+    "gen/groups.py": "e1cc645293012f2f4c9d1eca88f890d1487e410d7d1136274ab6c55b81bc0d2d",
+    "gen/operations.py": "1119bfca365b200a0be30701f4be7a35601c697dc92a6cb9e28e1fbebc4619b0",
+    "gen/population.py": "85e30a2ca69dab2dff84f11c48ebb8a39a16e1370725474d902701b9a0a4a58e",
+    "gen/profiles.py": "15aac84d691e5b306d16148023ac27d2f23f22289c9f2b827408e2cdb89e33e6",
+    "gen/seed.py": "688c4d407faec5afc46e4ddf42d281b5ddd74af03206ef0e1132db5c1324701c",
+    "core/ledger.py": "e73927315aa81ad234397ae20b498e62a21a3cec6759f50ae6a8b0883193af95",
+    "core/catalog.py": "f45f01112290287f49627ef37f7fe804950ac553254350b3c4e0a7005837e9bc",
+    "core/canon.py": "d197db2a76cae2cc493c2abc39995a2978fe8bccea9e8f267bd1301ec70219f8",
+    "specification": "0410ad953913b0d4fdc85f0831f675a3879e85ea871e06b11b7090b935283d0e",
+    "catalog": "2a6dff8243b509de6561094114123ca0a966a8e0f571f31c8678d4e35357ff4c"
+  },
+  "control": {
+    "status": "complete",
+    "days": 1,
+    "include_funds": false,
+    "profile": "demo",
+    "seed": 31,
+    "summary": {
+      "days": 1,
+      "advance": {
+        "count": 1,
+        "total_seconds": 3.0098239998333156,
+        "mean_seconds": 3.0098239998333156,
+        "min_seconds": 3.0098239998333156,
+        "median_seconds": 3.0098239998333156,
+        "p95_seconds": 3.0098239998333156,
+        "max_seconds": 3.0098239998333156
+      },
+      "core": {
+        "count": 1,
+        "total_seconds": 24.48793170019053,
+        "mean_seconds": 24.48793170019053,
+        "min_seconds": 24.48793170019053,
+        "median_seconds": 24.48793170019053,
+        "p95_seconds": 24.48793170019053,
+        "max_seconds": 24.48793170019053
+      },
+      "combined": {
+        "count": 1,
+        "total_seconds": 27.497758500045165,
+        "mean_seconds": 27.497758500045165,
+        "min_seconds": 27.497758500045165,
+        "median_seconds": 27.497758500045165,
+        "p95_seconds": 27.497758500045165,
+        "max_seconds": 27.497758500045165
+      },
+      "days_combined_over_2s": 1,
+      "total_events_added": 2934,
+      "total_alerts_raised": 0
+    },
+    "limits": [
+      "One matched no-funds day only, not a second seven-day benchmark",
+      "Windows local host; no claim about Linux/server budget",
+      "Already exceeds 2s without fund engine; does not prove funds add no cost"
+    ]
+  },
+  "scope_clarification": "Cao clarified 12.T23 measures World/detection/queue in core, not generator+entire CoreRun.day; these broad-loop timings are not exact 12.T23 acceptance and do not block source PR48."
+}

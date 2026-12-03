@@ -169,7 +169,7 @@ tệp ở quy mô này. Bằng chứng so byte SQLite và tệp khóa là các t
 Báo cáo quy mô trên là bản chụp phiên bản 1 trong PR #13; chưa chạy lại 10.000 khách với phiên bản 3.
 
 Chưa có K1–K14, dòng tiền hụi/quỹ, bộ cài lỗi, xuất đáp án, hồi phục trạng thái nguồn sau khởi động lại
-hay điều khiển từ giao diện. Chưa công bố `build_world` hoặc `inject` dạng giả để tránh bị hiểu là đã thực hiện
+hay điều khiển từ giao diện. Mốc nền có khôi phục giới hạn được mô tả ở mục checkpoint bên dưới. Chưa công bố `build_world` hoặc `inject` dạng giả để tránh bị hiểu là đã thực hiện
 hợp đồng đầy đủ. Các lớp nền ở đây chưa thay ba lối vào của hợp đồng PR #7; các bước sau mới nối chúng.
 
 ### Lệch pha thu nhập (phiên bản 4)
@@ -324,7 +324,7 @@ spec = "docs/dac-ta/kich-ban.yaml"
 policy = load_profile_policy(spec, "demo")
 clock = SimulatedClock(policy.setup_start)
 ledger = Ledger(":memory:", institution_id="inst:synthetic", ledger_kind="synthetic", clock=clock, seed=b"31")
-world = build_background(31, ledger, specification=spec)  # mặc định demo, nguồn nội bộ tại setup_start
+world = build_background(31, ledger, specification=spec)  # mặc định demo và quỹ nhóm, tại setup_start
 with ledger.group():
     world.advance(policy.scenario_start)  # đủ tám tuần nền
 ledger.db.close()
@@ -405,3 +405,104 @@ hay tạo kho riêng `evidentia-dap-an`. Khi nối ở bước sau, bộ sinh c�
 `ledger` đã dựng cùng `protected_roots` khi chạy dưới dạng wheel, gắn đúng `profile`,
 `ledger_head_hash = ledger.head()["hash"]`, `started_at` theo đồng hồ giả lập và `entity_ids` là mã
 `id:<64 ký tự hex thường>` lấy trực tiếp từ `PartyRegistered.party_id` / `AccountOpened.account_id` của sổ đó.
+
+## Lịch quỹ nhóm cùng đời sống nền
+
+`FundBackground(world, load_fund_policy())` gắn vào nguồn ghép trước lần `advance` đầu tiên. Số quỹ đọc
+từ `composition.groups`, theo khóa chính sách `L7_quy_nhom`; khi cơ cấu đã co cho demo thì số quỹ cũng co.
+Không thêm khách và không bịa thiết bị chung. Mỗi nhóm chọn ổn định theo seed 3–6 người góp và một
+người giữ từ pool cá nhân, cùng 1–3 tổ chức đã xác minh sẵn có trong nền (`world._businesses`, gồm shop
+và startup có `BusinessProfileVerified` kết quả `match`). Các nhóm có thể trùng người; thành viên và
+nhóm tổ chức nhận của mỗi quỹ cố định qua các tuần.
+
+Tham số có phiên bản ở `funds.yaml` (phiên bản 2):
+- **Quan hệ trước quỹ:** trước `start_week` (tuần 2), tối thiểu `prior_tie_numerator / prior_tie_denominator`
+  (3/4, luôn ≥ 50% kể cả khi tính thêm người giữ) thành viên của mỗi quỹ thực hiện chuyển tiền qua lại thật
+  (`prior_transfer_rounds: 2` lượt trong các tuần 0–1 của 8 tuần nền, mỗi chiều `prior_transfer_amount: 5000`
+  đồng giới hạn ở tiền khả dụng) bằng `Operations.session` và `Operations.transfer`. Các lượt này đặt ngay
+  sau `funding-time` của người gửi và trước giờ chi tiêu tuần nên mọi nhịp thu nhập quy chuẩn (1, 2 và 4 tuần,
+  với kỳ lương trước nền cho pha > 0 và kỳ tuần 0 cho pha 0) đều đủ số dư thật và hoàn tất trước khi quỹ bắt đầu thu.
+- **Thu và chi quỹ:** từ `start_week` (tuần 2), góp tối đa 10.000 vào ngày thứ 5, chi toàn bộ số dư quỹ vào
+  ngày thứ 6 mỗi hai tuần (`pay_period_weeks: 2`), chia đều cho 1–3 tổ chức đã xác minh đã chọn của quỹ
+  (100% ≥ 60% tới ≤ 3 tổ chức đã xác minh; không chi cho cá nhân ngoài nhóm hay hoàn quá số nạp).
+  Khoản góp giới hạn bởi tiền khả dụng thực tế; hết tiền thì không góp, không tự nạp bù. Đây là lựa chọn
+  khởi điểm cho quỹ chung mục đích, chưa hiệu chỉnh theo bộ phát hiện hoặc dữ liệu thực.
+
+Tiền đang giữ được trừ khỏi ngân sách sinh hoạt qua `world.available_balance`. Khi tính khoản chi cá nhân
+hoặc thương mại, nguồn dùng tiền chưa dành cho quỹ. Mỗi kỳ chi chỉ lấy tổng đã nhận của quỹ đó và chốt
+phân bổ cho các tổ chức nhận trước khi ghi từng giao dịch. Số tiền đã chọn được giữ khi thử lại sau lỗi
+ghi (cả chuyển tiền trước quỹ, góp quỹ và chi quỹ). Lịch dùng cùng `EventSchedule` và đồng hồ của nền;
+chia `advance` không đổi sổ.
+
+```python
+from evidentia_gen.funds import FundBackground, load_fund_policy
+
+# world là BackgroundPopulation ghép cơ cấu, còn ở setup_start.
+funds = FundBackground(world, load_fund_policy())
+with ledger.group():
+    world.advance(world.policy.end)
+```
+
+`build_background` mặc định `include_funds=True`, opt-out bằng `False`; bộ đo giữ cờ `--include-funds`.
+Không dựng hộ hụi/bỏ thăm/từ thiện và chưa kết luận rằng lõi nhận đúng hay không báo nhầm các nhóm này.
+Chưa có phục hồi trạng thái sau khởi động lại ở mốc tùy ý ngoài `checkpoint.py`, hoặc restate sau đính
+ chính/hoàn tiền từ ngoài lớp thao tác quỹ.
+
+### Đo demo có quỹ nhóm
+
+Bộ dựng `build_background(..., include_funds=True)` gắn quỹ trước khi tiến thời gian; cờ phải là boolean.
+Số quỹ lấy từ cơ cấu đã co: demo 3, full 30 với đặc tả hiện tại. Không co số người của kịch bản.
+CLI phép đo có thể tái lập đủ 20 tuần ra tệp mới:
+
+```console
+uv run python -m tests.gen.measure_composed_world --profile demo --include-funds --weeks 20 --seed 31 --storage sqlite --group-appends --output luu-tru/demo-funds
+```
+
+Các bản chụp dưới đây là **bản lịch sử thuộc `funds.yaml` phiên bản 1** (trước khi sửa sang chi 1–3 tổ chức
+đã xác minh và chuyển tiền qua lại từ trước); số đo trên phiên bản 2 đang chờ chạy lại:
+- [Báo cáo demo có quỹ (lịch sử v1)](../../tests/gen/results/demo-funds-1000-seed31.json) và
+  [đối chiếu hoạt động quỹ (lịch sử v1)](../../tests/gen/results/demo-funds-activity-seed31.json).
+
+## Lưu mốc nền và đo RAM khi mở lại
+
+`checkpoint.save_checkpoint` chỉ hỗ trợ cuối giai đoạn nền đã commit, tại `scenario_start - 1`, cho nguồn
+full/demo mặc định có/không quỹ. Không hỗ trợ kịch bản, hụi, callback tùy chỉnh hoặc mốc ngày bất kỳ.
+Nó lưu trạng thái nguồn JSON có phiên bản (tài khoản, giao dịch, khóa thử lại, quỹ), không lưu khóa mã hóa
+hoặc mã Python. Đường dẫn phải mới. Tệp chứa trạng thái tổng hợp nội bộ; giữ ngoài kho và ngoài API người xem.
+
+`resume_background(database, checkpoint, expected_sha256=..., specification=...)` yêu cầu SHA từ manifest
+tin cậy, cặp SQLite/khóa mặc định đã có, cùng mã nguồn/danh mục/chính sách và đúng head của mốc đã lưu.
+Kiểm chuỗi hash và đối chiếu số dư/sequence với bút toán cuối trước khi trả nguồn. Lịch tương lai được dựng
+lại từ seed/chính sách, không phát lại toàn bộ tám tuần hoặc deserialize closure/pickle. Caller đóng
+`world.ops.writer.ledger.db` khi xong; không coi checksum là xác thực một manifest do người lạ cung cấp.
+
+```console
+uv run python -m tests.gen.measure_memory --output luu-tru/demo-memory
+```
+
+Bộ đo Windows dùng tiến trình mới cho mỗi pha: dựng demo đủ 20 tuần và lưu mốc 8 tuần; sau đó mở bản 8 tuần
+và tiến 84 ngày tới hết 20 tuần. Mốc được sao chép cùng cặp SQLite/khóa khi writer duy nhất đã commit.
+Pha mở lại kiểm hash cuối phải bằng pha dựng liên tục. Tệp report chỉ có complete khi cả hai pha đạt.
+Thư mục kết quả phải mới; không commit tệp SQLite/khóa/checkpoint lớn.
+
+Số RAM là peak working set và peak commit của riêng tiến trình theo
+[GetProcessMemoryInfo](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex).
+Không dùng tracemalloc/cỡ tệp để suy RAM, không coi đây là đo Linux cgroup hoặc toàn bộ máy chủ 1 GB.
+Chưa đo phần lõi phát hiện/API/giao diện.
+
+Các bản chụp RAM dưới đây đều thuộc **bản lịch sử (`funds.yaml` v1)**; chưa chạy lại trên v2:
+- [Báo cáo RAM trước rebase (lịch sử v1, có `historical: true`)](../../tests/gen/results/demo-memory-seed31.json)
+- [Báo cáo RAM sau rebase (lịch sử v1)](../../tests/gen/results/demo-memory-rebased-seed31.json)
+
+## Đo chung bộ sinh quỹ và CoreRun theo ngày
+
+`tests/gen/measure_funds_core.py` đo riêng và gộp thời gian `perf_counter()` cho `world.advance(until)` và
+`CoreRun.day(until)` qua API công khai của `evidentia.run_core` (`load_setup`, `install`, `CoreRun`),
+không gọi model, không đọc đáp án riêng và không đọc mã nguồn lõi hay gói.
+
+```console
+uv run python -m tests.gen.measure_funds_core --profile demo --seed 31 --storage sqlite --output luu-tru/funds-core-demo
+```
+
+Số đo thực tế của `measure_funds_core.py` và `measure_memory.py` trên `funds.yaml` v2 hiện **chưa chạy**
+(chờ coordinator thực thi và báo cáo); không suy đoán hay khẳng định đạt ngưỡng 2 giây của 12.T23.

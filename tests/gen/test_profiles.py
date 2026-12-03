@@ -35,6 +35,7 @@ def test_T18_demo_world_has_exact_customer_count_and_full_twenty_week_horizon():
     ledger = Ledger(":memory:", institution_id="inst:synthetic", ledger_kind="synthetic", clock=clock, seed=b"31")
     try:
         world = build_background(31, ledger, specification=SPEC)
+        assert len(world._fund_background._funds) == 3
         with ledger.group():
             world.advance(policy.end)
         assert len(world.residents) == 1000
@@ -43,6 +44,7 @@ def test_T18_demo_world_has_exact_customer_count_and_full_twenty_week_horizon():
         assert len(ledger.scan(type_="BusinessProfileDeclared")) == 31
         assert clock.now_us() == policy.end
         assert ledger.verify_chain()
+        assert all(world._fund_background.ops.balance(f.pool) == 0 for f in world._fund_background._funds)
     finally:
         ledger.db.close()
 
@@ -85,6 +87,20 @@ def test_T18_background_yaml_drift_is_rejected(monkeypatch):
     monkeypatch.setattr("evidentia_gen.profiles.load_background_policy", lambda: policy)
     with pytest.raises(ValueError, match="differ"):
         load_profile_policy(SPEC)
+
+
+def test_T18_profile_can_disable_funds_and_rejects_invalid_switch():
+    policy = load_profile_policy(SPEC)
+    ledger = Ledger(":memory:", institution_id="inst:synthetic", ledger_kind="synthetic",
+                    clock=SimulatedClock(policy.setup_start), seed=b"31")
+    try:
+        with pytest.raises(ValueError, match="include_funds"):
+            build_background(31, ledger, specification=SPEC, include_funds=1)
+        assert ledger.head()["ledger_offset"] == 0
+        world = build_background(31, ledger, specification=SPEC, include_funds=False)
+        assert not hasattr(world, "_fund_background")
+    finally:
+        ledger.db.close()
 
 
 @given(population=st.integers(100, 10000))

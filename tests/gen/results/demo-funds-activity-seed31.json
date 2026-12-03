@@ -1,0 +1,9 @@
+{
+  "funds": 3,
+  "contribution_transfers": 238,
+  "payout_transfers": 30,
+  "total_contributed": 2380000,
+  "total_paid": 2380000,
+  "each_fund_balances": true,
+  "method": "raw TransferInitiated matched to deterministic source operation refs; aggregate only"
+}
