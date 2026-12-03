@@ -4,6 +4,8 @@
     open_case(t, person, case, version)  ->  RecordAccessed first, then the dossier (12.A1, 9.H6)
     review(t, person, case, body)        ->  one person's batch, all or nothing (12.A2), on the latest version (12.A4)
     what_if(t, person, case, account)    ->  leave one core account out and read the indicators again (12.B1-B8)
+    unmask(t, person, case, alias, why)  ->  name one counterparty, with a reason code (12.H8)
+    ask(t, person, case)                 ->  a question on the dossier; answered by the inside model only (12.H7)
     flows(t, person, case, week)         ->  the money map of the dossier up to a week (2.3)
     transactions(t, person, case, refs)  ->  the transfers behind an indicator, an edge or a step
 
@@ -228,6 +230,36 @@ def transactions(t: Trial, person: str, case_id: str, refs: list[str]) -> dict:
     return _read_map(t, person, case_id, lambda blind: flowmap.transactions(t.tb, case_id, person, refs, blind))
 
 
+# ---------- name a counterparty, ask the dossier (12.H8, 12.H7) ----------
+
+def unmask(t: Trial, person: str, case_id: str, alias: str, reason_code: str, version: int | None = None) -> dict:
+    """12.H8, 7 section 4.2: one pseudonym of this person on the case, with a reason code; RecordAccessed first.
+    A sealed case is graded blind on codes and bands (part 7 section 3): nobody is named on it."""
+    life = _life(t, case_id)
+    _assigned(life, person)
+    if life.read_mode == "sealed":
+        raise ApiError(403, "sealed_case")
+    try:
+        return ds.reveal(t.tb, case_id, person, alias, reason_code, t.co.policy.reveal_per_case, version)
+    except ds.BuildError:
+        raise ApiError(404, "no_dossier") from None
+    except ds.RevealRefused as e:
+        raise ApiError(422, e.code) from None
+    except (WriteRejected, sqlite3.Error):
+        raise ApiError(503, "write_failed") from None
+
+
+def ask(t: Trial, person: str, case_id: str) -> dict:
+    """12.H7, 9 section 1.5: a question goes to the inside model only (8 section 1.2). A trial world has none, so
+    the answer is "not answerable from the data yet" and nothing is written: no question leaves the organisation,
+    and none is kept that nobody answered."""
+    life = _life(t, case_id)
+    _assigned(life, person)
+    if life.dossier is None:
+        raise ApiError(404, "no_dossier")
+    return {"answered": False, "message_key": "question.no_inside_model", "claims": []}
+
+
 # ---------- one person's batch (12.A2) ----------
 
 def _batch(t: Trial, person: str, life, body: dict) -> list[Submission]:
@@ -283,5 +315,5 @@ def review(t: Trial, person: str, case_id: str, body: dict) -> dict:
     return {"written": len(got)}
 
 
-__all__ = ["OUTCOMES", "ROLES", "ApiError", "Trial", "cases", "conclusions", "dashboard", "labels", "open_case",
-           "review"]
+__all__ = ["OUTCOMES", "ROLES", "ApiError", "Trial", "ask", "cases", "conclusions", "dashboard", "labels",
+           "open_case", "review", "unmask"]

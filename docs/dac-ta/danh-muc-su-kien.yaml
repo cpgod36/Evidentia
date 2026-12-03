@@ -874,8 +874,10 @@ events:
       reader: "id S2"
       refs: "list<id> S2"
       purpose: "enum(review,approve_action,answer_question,audit,triage,approve_request) S1"
+      reason_code?: "code S1"
     rules:
       - "đúng một trong case_id, queue_ref có giá trị; queue_ref khi và chỉ khi purpose = triage (cảnh báo) hoặc approve_request (yêu cầu, báo cáo)"
+      - "reason_code chỉ có khi giải tên một đối tác (7 mục 4.2): purpose = review, có case_id, refs đúng một phần tử"
 
   # ---------- Quyết định (8) ----------
   DossierReviewed:

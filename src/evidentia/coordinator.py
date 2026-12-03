@@ -51,6 +51,7 @@ class LifePolicy:
     qa_share: Fraction = Fraction(1, 10)
     revisit_gap_hours: int = 24
     review_sla_days: int = 5
+    reveal_per_case: int = 20                      # policy.reveal_per_case (part 7 section 4.2)
     revoke_sla_hours: int = 24                     # policy.revoke_sla (part 9 section 2.5)
     decision_ttl_days: int = 7
     lease_minutes: int = 10
