@@ -48,12 +48,18 @@ from .decision import (
     DOWN,
     EXPLAINED,
     FAILED,
+    INDICATOR,
     MET,
     NE,
     NOT_RUN,
     Override,
+    cell,
     challenge_verdict,
+    decide,
+    mandatory,
     mixed_hypotheses,
+    status,
+    suspect,
     takes_effect,
 )
 from .detect import policy_in_force
@@ -66,6 +72,7 @@ from .verdict import situation, verdicts
 
 TOOL = "submit_dossier"
 CHALLENGE = "challenge"
+MANDATORY = "mandatory_test"
 VALIDATOR = Identity("system", "validator", "core")
 LISTS = ("decisive_refs", "override_ids", "draft_action_ids")
 DECISIVE_MAX = 3
@@ -411,14 +418,17 @@ class Submitter:
         missing = [x for x in p["missing_evidence"] if board.get(x) == NE]
         if missing != p["missing_evidence"]:
             report.append({"field": "missing_evidence", "said": p["missing_evidence"], "set": missing})
-        statuses: list[tuple[str, str]] = []                 # one per override of the dossier; none can pass yet
-        verdict = challenge_verdict(statuses)
+        recs, _ = self._overrides(case_id, sp["override_ids"])
+        tests = [self._mandatory(case_id, off, r, phase) for r in recs]
+        verdict = challenge_verdict((d, st) for d, st, _ in tests)
         step = self.ck._record(agent_id, agent_version, case_id, CHALLENGE, p,
                                {"verdict": verdict, "report": report}, phase)
         ev = next(e for e in reversed(self._events(case_id)) if e["type"] == "AgentStepRecorded"
                   and e["payload"]["step_id"] == step["step_id"])
         hc = {"hypothesis_id": front["top_hypothesis"], "case_id": case_id, "round": life.counters["round"],
-              "verdict": verdict, "override_verdicts": [], "objections": [], "tests_run": [],
+              "verdict": verdict, "objections": [], "tests_run": [ref for _, _, ref in tests],
+              "override_verdicts": [{"override_id": r["override_id"], "status": st, "mandatory_test_ref": ref,
+                                     "objection_refs": []} for r, (_, st, ref) in zip(recs, tests, strict=True)],
               "top_contradictions": top, "missing_evidence": missing, "challenger_model": agent_version}
         self._append(case_id, Submission("HypothesisChallenged", hc, fmt_time(self.led.clock.now_us()), "inferred",
                                          derived_from=[ev["id"]]), self.ck._who(agent_id))
@@ -426,6 +436,43 @@ class Submitter:
         if verdict != "fail" or life.counters["revised"]:     # a first fail in the round goes to revising (C2)
             handed = self.hand_in(self.led.life(case_id), agent_id, top)
         return {"step_id": step["step_id"], "verdict": verdict, "report": report, "handed_in": handed is not None}
+
+    def _mandatory(self, case_id: str, offset: int, r: dict, phase: str) -> tuple[str, str, str]:
+        """7.1, run by the core for one override of the dossier: (direction, status, the validator's step).
+
+        Down: (a) every claim under the worst staging, at the standard params and the window moved one period each
+        way; (b) the indicators of m, the suspicious typology with the highest g on the deterministic board, outside
+        the cells the override passed 5.2.4 on. Up: the look-alikes whose explains hold the raised cell, shown and
+        never blocking. A claim the checker could not replay leaves the test not run."""
+        o = self._as_override(r)
+        claims = r["override"]["claims"]
+        sit = situation(self.tb, case_id, offset, self.fb.g)
+        board = decide(sit, (), self.fb.policy).c1.board
+        rec: dict = {"override_id": o.id, "direction": o.direction}
+        result = None
+        ran = True
+        if o.direction == DOWN:
+            std = self.desk._standard(case_id, claims)
+            got = [self.ck.worst_staging(case_id, c, Context(clearing=True), std, self.desk.refset.period_days)
+                   for c in claims]
+            ran = all(v.state is not None for v in got)
+            m = suspect(sit, self.fb.policy)
+            remaining = {} if m is None else {
+                cell(m.typology_id, i): (board[cell(m.typology_id, i)], i in m.core)
+                for i in m.weights if cell(m.typology_id, i) not in o.measured}
+            rec |= {"v0": [v.state for v in got], "shifted": [v.shifted for v in got],
+                    "remaining": {c: list(x) for c, x in sorted(remaining.items())}}
+            if ran:
+                result = mandatory([v.state for v in got], [v.shifted for v in got], remaining)
+        else:
+            raised = {o.target_id} if o.target_kind == INDICATOR else set()
+            rec["look_alikes"] = {la.id: la.id in sit.standing for la in sorted(sit.look_alikes.values(),
+                                                                                key=lambda x: x.id)
+                                  if la.explains & raised}
+        st = status(o.direction, ran, result, False)        # 7.2 objections: not taken yet
+        step = self.ck._record("validator", "core", case_id, MANDATORY, rec | {"result": result, "status": st}, {},
+                               phase)
+        return o.direction, st, step["step_id"]
 
 
 __all__ = ["Submitter", "challenge_shape", "registry_of", "shape"]

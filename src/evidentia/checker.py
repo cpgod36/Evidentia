@@ -31,6 +31,7 @@ class Verdict:
     why: list[str] = field(default_factory=list)
     scope_gap_refs: list[str] = field(default_factory=list)
     system_fault: bool = False
+    shifted: list[str | None] = field(default_factory=list)   # worst staging: the window moved -1, +1 period
 
 
 class Checker:
@@ -57,7 +58,7 @@ class Checker:
             return Step(s["step_id"], s["case_id"], s["tool"], self.tools.decode(s["input"]), s["at_ledger_offset"], s["status"])
         return f
 
-    def _replayed(self, index: dict[str, dict], at: int | None = None, change=None):
+    def _replayed(self, index: dict[str, dict], at: int | None = None, change=None, worst: bool = False):
         memo: dict[str, Step] = {}
 
         def f(step_id: str) -> Step | None:
@@ -67,14 +68,16 @@ class Checker:
                     return None
                 params = change(s, self.tools.decode(s["input"])) if change else None
                 self.tools.replay(s)                    # the recorded hash must hold before anything else (6.1)
-                memo[step_id] = self.tools.replay(s, offset=at, params=params) if (at is not None or params is not None) else self.tools.replay(s)
+                memo[step_id] = self.tools.replay(s, offset=at, params=params, worst=worst)
             return memo[step_id]
         return f
 
     # ---------- one claim ----------
 
-    def check(self, case_id: str, claim: dict, ctx: Context | None = None, at: int | None = None, change=None) -> Verdict:
-        """3.V1, 3.V2, then the value on replay (3.V4), or at offset `at` (3.V5), or with params changed (4.3)."""
+    def check(self, case_id: str, claim: dict, ctx: Context | None = None, at: int | None = None, change=None,
+              worst: bool = False) -> Verdict:
+        """3.V1, 3.V2, then the value on replay (3.V4), or at offset `at` (3.V5), or with params changed (4.3), or
+        under the worst staging (part 5, 7.1 a)."""
         index = self._index()
         light = self._light(index)
         errs = validate(claim, light, self.reg, case_id, self.policy)
@@ -82,7 +85,7 @@ class Checker:
             return Verdict(None, errors=errs)
         cid = claim_id(claim, light)
         try:
-            res = Evaluator(self.reg, self._replayed(index, at, change), self.policy).claim(claim, ctx or Context())
+            res = Evaluator(self.reg, self._replayed(index, at, change, worst), self.policy).claim(claim, ctx or Context())
         except ReplayMismatch as e:
             self.alerts.append({"kind": "replay_mismatch", "step_id": str(e), "case_id": case_id})
             return Verdict(None, cid, errors=["replay_mismatch"], system_fault=True)
@@ -103,29 +106,40 @@ class Checker:
     def robustness(self, case_id: str, claim: dict, ctx: Context | None = None, standard: dict[str, dict] | None = None,
                    period_days: int = 7) -> str:
         """4.3: at the pack's standard params and with the window moved one period each way (as_of kept)."""
-        standard = standard or {}
         base = self.check(case_id, claim, ctx)
         if base.state != TRUE:
             return "not_effective"
-
-        def std(s, p):
-            return {**p, **standard.get(s["tool"], {})}
-
-        def shift(days):
-            def f(s, p):
-                case = self.tools.case(s["case_id"], s["at_ledger_offset"])
-                w = p.get("window") or {}
-                a = date.fromisoformat(w["from"]) if w.get("from") else case.window[0]
-                b = date.fromisoformat(w["to"]) if w.get("to") else case.window[1]
-                moved = {k: (d + timedelta(days=days)).isoformat() for k, d in (("from", a), ("to", b)) if d is not None}
-                return {**p, "window": moved}
-            return f
-
-        if self.check(case_id, claim, ctx, change=std).state != TRUE:
+        if self.check(case_id, claim, ctx, change=self._standard(standard or {})).state != TRUE:
             return "not_effective"
-        if any(self.check(case_id, claim, ctx, change=shift(d)).state != TRUE for d in (-period_days, period_days)):
+        if any(self.check(case_id, claim, ctx, change=self._shift(d)).state != TRUE for d in (-period_days, period_days)):
             return "borderline"
         return "robust"
+
+    def worst_staging(self, case_id: str, claim: dict, ctx: Context | None = None,
+                      standard: dict[str, dict] | None = None, period_days: int = 7) -> Verdict:
+        """Part 5, 7.1 (a): the claim on the broad cluster, round trips removed, linked counterparties dropped, at
+        the standard params (V0) and with the window moved one period each way. The verdict at V0, with the two
+        shifted states in `shifted`."""
+        v0 = self.check(case_id, claim, ctx, change=self._standard(standard or {}), worst=True)
+        v0.shifted = [self.check(case_id, claim, ctx, change=self._shift(d), worst=True).state
+                      for d in (-period_days, period_days)]
+        return v0
+
+    @staticmethod
+    def _standard(standard: dict[str, dict]):
+        def f(s, p):
+            return {**p, **standard.get(s["tool"], {})}
+        return f
+
+    def _shift(self, days: int):
+        def f(s, p):
+            case = self.tools.case(s["case_id"], s["at_ledger_offset"])
+            w = p.get("window") or {}
+            a = date.fromisoformat(w["from"]) if w.get("from") else case.window[0]
+            b = date.fromisoformat(w["to"]) if w.get("to") else case.window[1]
+            moved = {k: (d + timedelta(days=days)).isoformat() for k, d in (("from", a), ("to", b)) if d is not None}
+            return {**p, "window": moved}
+        return f
 
     # ---------- 6.4 ----------
 

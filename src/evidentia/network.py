@@ -64,8 +64,11 @@ class Network:
     """The world seen from one cluster. `clusters` are all clusters in force at the same offset."""
 
     def __init__(self, world: World, cluster: Cluster, clusters: dict[str, Cluster] | None = None, params: Params | None = None,
-                 scope: frozenset[str] | None = None):
+                 scope: frozenset[str] | None = None, worst: bool = False):
+        """`worst`: the worst staging of part 5 section 7.1 (a). The broad cluster is inside, and every account of a
+        counterparty linked to the cluster counts as the cluster's own, so money to and from it drops out."""
         self.w, self.cluster, self.p = world, cluster, params or Params()
+        self.worst = worst
         self.clusters = {**(clusters or {}), cluster.id: cluster}
         self.scope = scope
         self.ring_legs: frozenset[str] = frozenset()
@@ -83,13 +86,23 @@ class Network:
         for r, t in own.items():                # external accounts listed as members
             if r not in world.accounts and r not in world.parties:
                 self.tier[r] = t
+        if worst:
+            for acc in sorted(world.accounts):
+                if acc in self.tier or world.is_internal(acc):
+                    continue
+                u = self.unit(acc)
+                if u is not None and self.linked_to_cluster(u):
+                    self.tier[acc] = "extended"
 
     # ---------- section 3 ----------
 
     def in_broad(self, end: str | None) -> bool:
         return self.tier.get(end or "") in BROAD
 
-    def inside(self, members: str = "core") -> set[str]:
+    def inside(self, members: str | None = None) -> set[str]:
+        """The cluster's accounts in scope: the core, or the broad cluster; by default the core, the broad cluster
+        under the worst staging."""
+        members = members or ("broad" if self.worst else "core")
         tiers = ("core",) if members == "core" else BROAD
         return {a for a, t in self.tier.items() if t in tiers and a in self.w.accounts and (self.scope is None or a in self.scope)}
 
