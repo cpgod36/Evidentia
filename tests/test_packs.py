@@ -125,13 +125,46 @@ def test_T4_lowering_the_label_of_a_derived_field_is_refused():
     assert "G6" in codes(problems(d))
 
 
+# ---------- the typology's short name (12 section 2.1, 12.G4) ----------
+
+def test_2_1_the_pack_has_a_short_name_and_publishes_it():
+    p = load_pack(doc())
+    assert p.name == doc()["name"] and p.name.strip()
+    assert payload(p, "pv:1", ["hum:a"])["name"] == p.name
+
+
+@pytest.mark.parametrize("name", [None, "", "   ", 7, "x" * 41, "Đường dây lừa đảo", "Nhóm Tội Phạm"])
+def test_G4_a_missing_long_or_forbidden_name_is_refused(name):
+    d = doc()
+    if name is None:
+        del d["name"]
+    else:
+        d["name"] = name
+    with pytest.raises(PackRejected):
+        load_pack(d)
+
+
+def test_G4_a_name_of_forty_characters_loads():
+    d = doc()
+    d["name"] = "x" * 40
+    assert load_pack(d).name == "x" * 40
+
+
+def test_2_1_a_renamed_pack_no_longer_matches_what_the_ledger_pinned():
+    p = load_pack(doc())
+    pinned = payload(p, "pv:1", ["hum:a"])
+    d = doc()
+    d["name"] = "Tên khác"
+    assert not matches(load_pack(d), pinned)
+
+
 # ---------- 6.T5: the core names no pack ----------
 
 def pack_names(d: dict) -> set[str]:
     """Every name the pack defines in its own namespace. Bare indicator and test codes (I1, h1) are left out:
     they collide with the step codes of the case state machine, which are core. same_ring_period is a core
     allocation step of part 2 that the pack only switches on."""
-    out = {"ponzi", "hui", "rosca", d["typology_id"]}
+    out = {"ponzi", "hui", "rosca", d["typology_id"], d["name"]}
     out |= set(d["predicates"]) | {f"{d['typology_id']}:{i}" for i in d["indicators"]} | set(d["look_alikes"])
     out |= set(d["tool_refs"]) | set(d["finding_kinds"]) | set(d["package"]["detectors"])
     out |= {x["reason_code"] for x in d["package"]["detectors"].values()}
