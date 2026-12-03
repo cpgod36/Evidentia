@@ -1,7 +1,7 @@
 """Nguồn K6: chỉ đọc sổ thô và đặc tả; không gọi thuật toán điều tra của lõi."""
 
 import re
-from dataclasses import replace
+from dataclasses import FrozenInstanceError, replace
 from fractions import Fraction
 from pathlib import Path
 
@@ -10,7 +10,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from evidentia.canon import fmt_time
-from evidentia.ledger import Ledger
+from evidentia.ledger import Ledger, WriteRejected
 from evidentia_gen import SimulatedClock
 from evidentia_gen.background import DAY, WEEK, BackgroundPopulation, load_background_policy
 from evidentia_gen.commerce import load_commerce_policy
@@ -21,11 +21,12 @@ SPEC = Path(__file__).resolve().parents[2] / "docs/dac-ta/kich-ban.yaml"
 PEOPLE = 60
 
 
-def build(path=":memory:", *, seed=31, attach=True, weeks=4, **changes):
-    policy = replace(load_background_policy(), population=PEOPLE, background_weeks=2, scenario_weeks=weeks)
+def build(path=":memory:", *, seed=31, attach=True, weeks=4, people=PEOPLE, background=None, **changes):
+    policy = replace(load_background_policy(), **({"population": people, "background_weeks": 2,
+                                                   "scenario_weeks": weeks} | (background or {})))
     ledger = Ledger(path, institution_id="inst:synthetic", ledger_kind="synthetic",
                     clock=SimulatedClock(policy.setup_start), seed=str(seed).encode())
-    world = BackgroundPopulation(seed, ledger, policy, composition=PopulationComposition(PEOPLE, 2, 1),
+    world = BackgroundPopulation(seed, ledger, policy, composition=PopulationComposition(people, 2, 1),
                                  commerce=load_commerce_policy())
     config = replace(load_k6_policy(SPEC), **({"payers_min": 2, "payers_max": 4, "amount_min": 1000,
                                                "amount_max": 5000, "amount_step": 1000} | changes))
@@ -216,3 +217,168 @@ def test_S8_K6_a_different_seed_picks_a_different_case():
         picks.append((source.collector, source.payers))
         ledger.db.close()
     assert picks[0] != picks[1]
+
+
+def test_S1_K6_too_few_strangers_for_a_period_stops_the_source_instead_of_choosing_fewer():
+    # Cấu hình Long dựng ở #101: 41 cá nhân sống 8 tuần nền, 6 khoản chi mỗi tuần, kỳ 0 cần 9 người lạ.
+    ledger, world, source, _ = build(people=44, weeks=2, payers_min=9, payers_max=9,
+                                     background={"background_weeks": 8, "payments_min": 6, "payments_max": 6})
+    try:
+        assert len(world.layout.individuals) == 41
+        with pytest.raises(ValueError, match="K6 period 0 needs 9 strangers"):
+            world.advance(world.policy.end)
+        assert source.payers == []
+        assert not [e for e in moves(ledger) if e["payload"]["to_ref"] == world.residents[source.collector].account
+                    and e["occurred_at"] >= fmt_time(world.policy.scenario_start)]
+    finally:
+        ledger.db.close()
+
+
+def test_S1_K6_the_payers_chosen_have_the_money_when_chosen():
+    ledger, world, source, _ = build()
+    try:
+        start = world.policy.scenario_start
+        for k in range(world.policy.scenario_weeks):
+            world.advance(start + k * WEEK + 2 * 3600 * 10**6 - 1)          # ngay sau giờ chọn, trước giờ trả
+            assert all(world.ops.balance(world.residents[i].account) >= source.amount(i) for i in source.payers[k])
+    finally:
+        ledger.db.close()
+
+
+def paid_in(ledger, world, source, period=0):
+    """Người thực trả cho người gom trong kỳ, đọc từ sổ: chuyển khoản mang khóa thao tác góp của nguồn."""
+    ours = {world.ids.ref("transfer", f"source/6/in/{period}/{i}") for i in range(world.policy.population)}
+    mine = world.residents[source.collector].account
+    got = [e["payload"] for e in moves(ledger) if e["payload"]["transfer_id"] in ours]
+    assert all(p["to_ref"] == mine for p in got)
+    return [p["from_ref"] for p in got]
+
+
+def test_S1_K6_one_who_cannot_pay_is_replaced_so_the_ledger_has_the_period_count_of_payers():
+    ledger, world, source, _ = build(weeks=1)
+    try:
+        world.advance(world.policy.scenario_start + 2 * 3600 * 10**6)
+        first = source.payers[0][0]
+        # Như thể lúc tới giờ trả người này đã tiêu hết: số chốt ở lần thử đầu là 0.
+        world._expense_amounts[f"source/6/in/0/{first}"] = 0
+        world.advance(world.policy.end)
+        stand_in = source._instead[0, first]
+        assert first not in source.payers[0] and stand_in in source.payers[0]
+        payers = paid_in(ledger, world, source)
+        assert len(payers) == len(set(payers)) == source.count(0) == len(source.payers[0])
+        assert sorted(payers) == sorted(world.residents[i].account for i in source.payers[0])
+        assert world.residents[first].account not in payers
+        snap = source.snapshot()
+        assert sorted(h.account_id for h in snap.payers[0]) == sorted(payers) == sorted(snap.intake_transfers[0])
+    finally:
+        ledger.db.close()
+
+
+def test_S4_K6_a_retried_payment_keeps_the_stand_in_it_picked():
+    ledger, world, source, _ = build(weeks=1)
+    original, failed = ledger.append, []
+
+    def once(batch, sender, expected=None):
+        if not failed and any(s.type == "TransferInitiated" and s.payload.get("to_ref") == collector
+                              and s.payload.get("from_ref") != first_account for s in batch) and picked():
+            failed.append(True)
+            raise WriteRejected("W1", "temporary source failure")
+        return original(batch, sender, expected)
+
+    try:
+        world.advance(world.policy.scenario_start + 2 * 3600 * 10**6)
+        first = source.payers[0][0]
+        first_account = world.residents[first].account
+        collector = world.residents[source.collector].account
+
+        def picked():
+            return (0, first) in source._instead
+
+        world._expense_amounts[f"source/6/in/0/{first}"] = 0
+        ledger.append = once
+        with pytest.raises(WriteRejected):
+            world.advance(world.policy.end)
+        stand_in = source._instead[0, first]
+        ledger.append = original
+        world.advance(world.policy.end)
+        assert failed and source._instead == {(0, first): stand_in}
+        payers = paid_in(ledger, world, source)
+        assert payers.count(world.residents[stand_in].account) == 1
+        assert len(payers) == source.count(0)
+    finally:
+        ledger.db.close()
+
+
+def test_S1_K6_no_stranger_left_to_stand_in_stops_the_source():
+    ledger, world, source, _ = build(weeks=1)
+    try:
+        world.advance(world.policy.scenario_start + 2 * 3600 * 10**6)
+        first = source.payers[0][0]
+        world._expense_amounts[f"source/6/in/0/{first}"] = 0
+        source._candidates = [i for i in source._candidates if i in source.payers[0]]
+        with pytest.raises(ValueError, match="no stranger"):
+            world.advance(world.policy.end)
+    finally:
+        ledger.db.close()
+
+
+def test_K6_snapshot_names_real_ledger_ids_and_only_what_was_written():
+    ledger, world, source, config = build()
+    try:
+        assert source.snapshot().payers == () and not source.snapshot().intake_transfers
+        world.advance(world.policy.scenario_start + WEEK + 2 * 3600 * 10**6)
+        early = source.snapshot()
+        assert sorted(early.intake_transfers) == [0] and sorted(early.cash_transfers) == [0]
+        assert len(early.payers) == 2 and early.payers[1] == ()              # kỳ 1 đã chọn nhưng chưa ai trả
+        world.advance(world.policy.end)
+        snap = source.snapshot()
+        assert snap.intake_transfers[0] == early.intake_transfers[0]
+        parties = {e["payload"]["account_id"]: e["payload"]["holder_party_id"]
+                   for e in ledger.scan(type_="AccountOpened")}
+        assert snap.key == "source/6" and snap.starts_at == world.policy.scenario_start
+        for h in (snap.collector, *(h for period in snap.payers for h in period)):
+            assert parties[h.account_id] == h.party_id
+        started = {e["payload"]["transfer_id"]: e["payload"] for e in ledger.scan(type_="TransferInitiated")}
+        mine = snap.collector.account_id
+        weeks = world.policy.scenario_weeks
+        assert sorted(snap.intake_transfers) == sorted(snap.cash_transfers) == sorted(snap.outside_transfers) == list(
+            range(weeks))
+        for k in range(weeks):
+            assert sorted(snap.intake_transfers[k]) == sorted(h.account_id for h in snap.payers[k])
+            assert len(snap.payers[k]) == source.count(k)
+            for account, t in snap.intake_transfers[k].items():
+                assert (started[t]["from_ref"], started[t]["to_ref"]) == (account, mine)
+            assert sum(started[t]["amount"] for t in snap.intake_transfers[k].values()) == source.collected(k)
+            cash, outside = source.drained(k)
+            c = started[snap.cash_transfers[k]]
+            assert (c["from_ref"], c["rail"], c["amount"]) == (mine, "cash", cash)
+            assert sorted(snap.outside_transfers[k]) == list(range(config.destinations))
+            assert sum(started[t]["amount"] for t in snap.outside_transfers[k].values()) == outside
+            assert all(started[t]["from_ref"] == mine and started[t]["rail"] == "interbank_fast"
+                       for t in snap.outside_transfers[k].values())
+        with pytest.raises(FrozenInstanceError):
+            snap.key = "other"
+        with pytest.raises(TypeError):
+            snap.intake_transfers[0] = {}
+        with pytest.raises(TypeError):
+            snap.outside_transfers[0][0] = "x"
+    finally:
+        ledger.db.close()
+
+
+def test_S1_K6_with_little_money_left_over_the_ledger_still_has_every_period_count_of_payers():
+    # Cấu hình biên Long dựng ở #101: 100 cá nhân, 2 tuần nền, chi và rút tiền mặt lớn; số người và số trả của đặc tả.
+    spec = load_k6_policy(SPEC)
+    ledger, world, source, _ = build(
+        people=103, payers_min=spec.payers_min, payers_max=spec.payers_max, amount_min=spec.amount_min,
+        amount_max=spec.amount_max, amount_step=spec.amount_step,
+        background={"spend_min_numerator": 6, "spend_max_numerator": 6, "cash_chance_numerator": 4,
+                    "cash_share_numerator": 4})
+    try:
+        world.advance(world.policy.end)
+        for k in range(world.policy.scenario_weeks):
+            payers = paid_in(ledger, world, source, k)
+            assert len(payers) == len(set(payers)) == source.count(k) >= spec.payers_min, k
+            assert sorted(payers) == sorted(world.residents[i].account for i in source.payers[k])
+    finally:
+        ledger.db.close()
