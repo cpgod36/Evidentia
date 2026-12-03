@@ -17,7 +17,7 @@ from math import ceil
 from .canon import canonical, content_hash, fmt_time
 from .claims import TOOL_ROWS, Step
 from .cluster import Resolver
-from .funded_by import METHODS
+from .funded_by import METHODS, funded_by
 from .ledger import Identity, Ledger, Reader, WriteRejected
 from .network import CASH_RAILS, Network, recorded_clusters
 from .params import Params
@@ -90,6 +90,7 @@ class Toolbox:
         self.packs = dict(packs or {})
         self.store = ProjectionStore(ledger)
         self._worlds: dict[tuple, World] = {}
+        self._staging = False                                # set only while a worst-staging replay runs (5 7.1)
 
     # ---------- the case and the world at an offset ----------
 
@@ -139,7 +140,7 @@ class Toolbox:
         if case.cluster_id not in clusters:
             raise ToolError("semantic", "no_cluster")
         p = self.s.params if period is None else replace(self.s.params, period_days=period, flow_period=period)
-        return Network(w, clusters[case.cluster_id], clusters, p, scope=case.accounts)
+        return Network(w, clusters[case.cluster_id], clusters, p, scope=case.accounts, worst=self._staging)
 
     # ---------- the call (3.C1-C10) ----------
 
@@ -266,14 +267,19 @@ class Toolbox:
 
     # ---------- replay (6.1) ----------
 
-    def replay(self, step: dict, offset: int | None = None, params: dict | None = None) -> Step:
-        """The step's full result, recomputed. With neither offset nor params given, the hash must match."""
+    def replay(self, step: dict, offset: int | None = None, params: dict | None = None, worst: bool = False) -> Step:
+        """The step's full result, recomputed. With neither offset nor params given, and not under the worst
+        staging, the hash must match."""
         p = params if params is not None else self.decode(step["input"])
         at = step["at_ledger_offset"] if offset is None else offset
         if step["status"] != "ok":
             return Step(step["step_id"], step["case_id"], step["tool"], p, at, step["status"])
-        rows, meta, _ = self.run(step["case_id"], step["tool"], p, at)
-        if offset is None and params is None and self._hash(rows, meta) != step["output_hash"]:
+        self._staging = worst
+        try:
+            rows, meta, _ = self.run(step["case_id"], step["tool"], p, at)
+        finally:
+            self._staging = False
+        if offset is None and params is None and not worst and self._hash(rows, meta) != step["output_hash"]:
             raise ReplayMismatch(step["step_id"])
         return Step(step["step_id"], step["case_id"], step["tool"], p, at, "ok", jsonable(rows), jsonable(meta))
 
@@ -397,7 +403,10 @@ class Toolbox:
         for m in methods:
             if m not in METHODS:
                 raise ToolError("semantic", "bad_params")
-            _, version, res = self.store.compute_full(net, m, case_id=case.case_id, window=(a, b))
+            if self._staging:                                  # not kept: no projection version of its own
+                version, res = 0, funded_by(net, m, members="broad", window=(a, b))
+            else:
+                _, version, res = self.store.compute_full(net, m, case_id=case.case_id, window=(a, b))
             versions.append(version)
             for pid, p in sorted(res.in_window(a, b).items()):
                 for r in p.rows():
