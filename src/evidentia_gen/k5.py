@@ -2,14 +2,17 @@
 
 Startup, nhà đầu tư và khách hàng đều là chủ thể đã có đời sống nền (10.S3). Mọi khoản tiền đi qua thao tác
 chung của nguồn (10.S1): góp vốn, mua hàng và trả cổ tức là chuyển khoản thường, chi nhà cung cấp là chi ra
-ngoài. Cổ tức trả từ lãi gộp đã có của kỳ trước, không từ tiền góp mới.
+ngoài. Khách trả vào tài khoản merchant mà startup nào của nền cũng có từ lúc mở; nền kết chuyển nó về tài khoản
+current mỗi tuần. Cổ tức trả từ lãi gộp đã có của kỳ trước, không từ tiền góp mới.
 """
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from fractions import Fraction
 from importlib.resources import files
 from pathlib import Path
+from types import MappingProxyType
 
 import yaml
 
@@ -70,6 +73,41 @@ def load_k5_policy(specification: str | Path) -> K5Policy:
     return K5Policy(**data, **ratios, investors=investors, dividend_from=dividend_from)
 
 
+@dataclass(frozen=True, slots=True)
+class Holder:
+    """Một chủ thể trong ca, bằng mã thật trong sổ."""
+
+    party_id: str
+    account_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class K5SourceSnapshot:
+    """Bản chụp chỉ đọc, bất biến của K5Source cho bộ xuất đáp án; mọi mã là mã thật đã ghi trong sổ.
+
+    Startup là tổ chức có hai tài khoản: `startup.account_id` là tài khoản current nhận tiền góp và trả cổ tức,
+    chi nhà cung cấp; `settlement_account_id` là tài khoản merchant nhận tiền khách. Các map chuyển khoản chỉ có
+    kỳ đã thực sự có tiền chuyển; khóa trong mỗi kỳ là mã tài khoản của người góp, người mua hay người nhận.
+    """
+
+    key: str
+    starts_at: int
+    startup: Holder
+    settlement_account_id: str
+    merchant_id: str
+    investors: tuple[Holder, ...]
+    cohorts: tuple[tuple[Holder, ...], ...]
+    investment_transfers: Mapping[int, Mapping[str, str]]
+    sale_transfers: Mapping[int, Mapping[str, str]]
+    supplier_transfers: Mapping[int, str]
+    dividend_transfers: Mapping[int, Mapping[str, str]]
+
+
+def _frozen(done: dict) -> Mapping:
+    return MappingProxyType({k: MappingProxyType(dict(sorted(v.items()))) if isinstance(v, dict) else v
+                             for k, v in sorted(done.items()) if v})
+
+
 def shares(total: int, weights: list[int]) -> list[int]:
     """Chia `total` theo trọng số bằng số nguyên: phần nguyên, rồi mỗi phần dư một đơn vị theo phần lẻ lớn nhất,
     bằng nhau thì người đứng trước."""
@@ -126,6 +164,10 @@ class K5Source:
         for count in counts:
             self.cohorts.append(tuple(others[offset:offset + count]))
             offset += count
+        self._invested: dict[int, dict[str, str]] = {}
+        self._sold: dict[int, dict[str, str]] = {}
+        self._supplied: dict[int, str] = {}
+        self._dividends: dict[int, dict[str, str]] = {}
         world._k5_source = self
         start = world.policy.scenario_start
         for index in range(periods):
@@ -171,26 +213,47 @@ class K5Source:
 
     def _invest(self, index: int) -> None:
         world, account = self.world, self.world.residents[self.startup].account
+        done = self._invested.setdefault(index, {})
         for n, i in enumerate(self.investors):
-            if n % self.policy.invest_periods == index:
-                world._spend(f"{self._key}/invest/{index}/{i}", i, account, self.ticket(i))
+            if n % self.policy.invest_periods == index and (
+                    t := world._spend(f"{self._key}/invest/{index}/{i}", i, account, self.ticket(i))):
+                done[world.residents[i].account] = t
 
     def _sell(self, index: int) -> None:
-        world, account = self.world, self.world.residents[self.startup].account
+        world, account = self.world, self.world.settlements[self.startup]
+        done = self._sold.setdefault(index, {})
         for cohort in self.cohorts[:index + 1]:
             for i in cohort:
-                world._spend(f"{self._key}/sale/{index}/{i}", i, account, self.policy.price)
+                if t := world._spend(f"{self._key}/sale/{index}/{i}", i, account, self.policy.price):
+                    done[world.residents[i].account] = t
 
     def _supply(self, index: int) -> None:
         world = self.world
         supplier = world._number("supplier", self.startup, high=world.commerce.supplier_count - 1)
         cost = int(self.revenue(index) * self.policy.supplier_share)
-        if cost:
-            world._pay_supplier(f"{self._key}/cost/{index}", self.startup, supplier, cost)
+        if cost and (t := world._pay_supplier(f"{self._key}/cost/{index}", self.startup, supplier, cost)):
+            self._supplied[index] = t
 
     def _dividend(self, index: int) -> None:
         world = self.world
+        done = self._dividends.setdefault(index, {})
         weights = [self.invested(i) for i in self.investors]
         for i, amount in zip(self.investors, shares(self.dividend_total(index), weights), strict=True):
-            if amount:
-                world._spend(f"{self._key}/dividend/{index}/{i}", self.startup, world.residents[i].account, amount)
+            if amount and (t := world._spend(f"{self._key}/dividend/{index}/{i}", self.startup,
+                                              world.residents[i].account, amount)):
+                done[world.residents[i].account] = t
+
+    def snapshot(self) -> K5SourceSnapshot:
+        """Bản chụp các vai và các chuyển khoản đã thực sự ghi tới lúc gọi; không đoán trước mã nào."""
+        world = self.world
+
+        def holder(i: int) -> Holder:
+            return Holder(world.residents[i].party, world.residents[i].account)
+
+        return K5SourceSnapshot(
+            key=self._key, starts_at=world.policy.scenario_start, startup=holder(self.startup),
+            settlement_account_id=world.settlements[self.startup], merchant_id=world.merchants[self.startup],
+            investors=tuple(holder(i) for i in self.investors),
+            cohorts=tuple(tuple(holder(i) for i in cohort) for cohort in self.cohorts),
+            investment_transfers=_frozen(self._invested), sale_transfers=_frozen(self._sold),
+            supplier_transfers=_frozen(self._supplied), dividend_transfers=_frozen(self._dividends))

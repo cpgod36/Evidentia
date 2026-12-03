@@ -187,7 +187,7 @@ Chi tiết giao diện nối sẽ ghi vào đây khi Cao xong phần 8.
 | L1. Đo máy | Long | Xong, đã ở `main` (#9) |
 | L2. Bộ sinh | Long | Nền, dân số đủ 10.000 khách và shop đã ở `main` (#13, #27, #28, #30, #33, #38); còn `profile` (10.S9) và kịch bản |
 | L3, L4 | Long | Chưa bắt đầu |
-| Nguồn K5–K7 | Cao | Đang làm: K5 |
+| Nguồn K5–K7 | Cao | PR: K5 #100, K6 #101, K7 #102 |
 
 ### Nguồn K5–K7 do người viết lõi viết
 
@@ -196,4 +196,7 @@ Theo #98, Cao viết ba nguồn này. Vì người viết lõi viết cả thế
 - Long review các PR K5–K7, đối chiếu với `kich-ban.yaml` và phần 10. Long chỉ đọc mã bộ sinh, không đọc lõi.
 - Mọi con số `target` của K5–K7 ghi kèm: "nguồn do người viết lõi viết".
 - Không chỉnh ngưỡng của lõi theo K5–K7, trừ trên seed tinh chỉnh (10.S6).
-- Nguồn K5–K7 không sửa `answers.py`, `seed_registry.py`, K1–K4 hay lớp gộp. Nhãn cho đáp án L3 theo dạng Long chọn.
+- Nguồn K5–K7 không sửa `answers.py`, `seed_registry.py`, K1–K4 hay lớp gộp. Nhãn cho đáp án L3 theo dạng Long chọn
+  ở #98: mỗi nguồn có `snapshot()` chỉ đọc, bất biến; bộ xuất L3 của Long đọc nó.
+- Riêng phần startup chung của `background.py` (tài khoản merchant và kết chuyển hằng tuần cho mọi startup), Cao sửa
+  trong #100, theo đồng ý của Long ở #98.

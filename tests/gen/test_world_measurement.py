@@ -21,7 +21,7 @@ def test_N8_measurement_separates_setup_from_weeks_and_counts_every_event(tmp_pa
     report = run(tmp_path / "report", weeks=3)
     setup, *weeks = report["checkpoints"]
     assert setup["phase"] == "setup" and setup["week"] == 0
-    assert setup["event_counts"]["AccountOpened"] == 13
+    assert setup["event_counts"]["AccountOpened"] == 14     # 12 khách, clearing, tài khoản merchant của startup
     assert all(row["event_counts"]["AccountOpened"] == 0 for row in weeks)
     assert [row["week"] for row in weeks] == [1, 2, 3]
     assert len({name for row in report["checkpoints"] for name in row["event_counts"]}) == len(report["event_counts"])

@@ -1,6 +1,6 @@
 """Nguồn K5: chỉ đọc sổ thô và đặc tả; không gọi thuật toán điều tra của lõi."""
 
-from dataclasses import replace
+from dataclasses import FrozenInstanceError, replace
 from fractions import Fraction
 from pathlib import Path
 
@@ -8,21 +8,23 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from evidentia.canon import fmt_time, parse_time
 from evidentia.ledger import Ledger
 from evidentia_gen import SimulatedClock
 from evidentia_gen.background import DAY, WEEK, BackgroundPopulation, load_background_policy
 from evidentia_gen.commerce import load_commerce_policy
 from evidentia_gen.k5 import K5Source, load_k5_policy, shares
 from evidentia_gen.population import PopulationComposition
+from tests.gen.test_fault_operations import assert_bookkeeping
 
 SPEC = Path(__file__).resolve().parents[2] / "docs/dac-ta/kich-ban.yaml"
 
 
-def build(path=":memory:", *, seed=31, attach=True, **changes):
+def build(path=":memory:", *, seed=31, attach=True, startups=1, **changes):
     policy = replace(load_background_policy(), population=20, background_weeks=2, scenario_weeks=7)
     ledger = Ledger(path, institution_id="inst:synthetic", ledger_kind="synthetic",
                     clock=SimulatedClock(policy.setup_start), seed=str(seed).encode())
-    world = BackgroundPopulation(seed, ledger, policy, composition=PopulationComposition(20, 1, 1),
+    world = BackgroundPopulation(seed, ledger, policy, composition=PopulationComposition(20, 1, startups),
                                  commerce=load_commerce_policy())
     config = replace(load_k5_policy(SPEC), **({"investors": 3, "ticket_min": 1000, "ticket_max": 1000, "initial_customers": 1,
                                                "customer_growth": Fraction(0), "price": 100} | changes))
@@ -45,7 +47,8 @@ def test_S1_K5_hand_calculated_investment_sales_supplier_and_dividends():
         # một khách mới mỗi kỳ, khách cũ mua lại: kỳ k bán k lần, 100 mỗi lần
         assert [source.revenue(k) for k in range(7)] == [100 * (k + 1) for k in range(7)]
         assert [source.supplier_cost(k) for k in range(7)] == [40 * (k + 1) for k in range(7)]
-        sales = transfers(ledger, to_ref=startup, amount=100)
+        assert not transfers(ledger, to_ref=startup, amount=100)
+        sales = transfers(ledger, to_ref=world.settlements[source.startup], amount=100)
         assert len(sales) == 1 + 2 + 3 + 4 + 5 + 6 + 7
         assert {p["from_ref"] for p in sales} == {world.residents[i].account for c in source.cohorts for i in c}
         # cổ tức từ kỳ 6: nửa lãi gộp kỳ trước (kỳ 5: 500 - 200; kỳ 6: 600 - 240), chia đều cho ba người góp đều
@@ -123,14 +126,124 @@ def test_S3_K5_everyone_in_the_case_has_a_background_life_before_and_during():
             own = [e for e in scanned if e["payload"]["from_ref"] == account]
             assert any(e["occurred_at"] < _fmt(start) for e in own), i
             assert any(e["occurred_at"] >= _fmt(start) for e in own), i
-        assert len(ledger.scan(type_="AccountOpened")) == 21          # 20 khách và tài khoản clearing
+        assert len(ledger.scan(type_="AccountOpened")) == 22   # 20 khách, clearing, tài khoản merchant của startup
     finally:
         ledger.db.close()
 
 
 def _fmt(us):
-    from evidentia.canon import fmt_time
     return fmt_time(us)
+
+
+def test_S3_T4_every_startup_sells_through_a_merchant_from_its_opening_not_only_the_one_in_K5():
+    ledger, world, source, _ = build(startups=2)
+    try:
+        world.advance(world.policy.end)
+        baseline, start = parse_time(world.policy.baseline_start), world.policy.scenario_start
+        assert set(world.settlements) == set(world.layout.startups) and len(world.settlements) == 2
+        openings = {e["payload"]["account_id"]: e for e in ledger.scan(type_="AccountOpened")}
+        merchants = {e["payload"]["settlement_account_id"]: e for e in ledger.scan(type_="MerchantOnboarded")}
+        moves = ledger.scan(type_="TransferInitiated") + ledger.scan(type_="InboundTransferReceived")
+        shape = []
+        for i in world.layout.startups:
+            resident, settlement = world.residents[i], world.settlements[i]
+            opened = openings[settlement]
+            assert opened["payload"]["account_type"] == "merchant_settlement"
+            assert opened["payload"]["holder_party_id"] == openings[resident.account]["payload"]["holder_party_id"]
+            assert parse_time(opened["occurred_at"]) < baseline
+            assert merchants[settlement]["payload"]["merchant_id"] == world.merchants[i]
+            assert merchants[settlement]["payload"]["mcc"] == world.commerce.startup_mcc
+            into = [e for e in moves if e["payload"].get("to_ref", e["payload"].get("to_account_id")) == settlement]
+            out = [e for e in moves if e["payload"].get("from_ref") == settlement]
+            assert any(parse_time(e["occurred_at"]) < start for e in into), i
+            # kết chuyển về tài khoản current của chính startup, cả trước và trong kịch bản
+            assert {e["payload"]["to_ref"] for e in out} == {resident.account}
+            assert any(parse_time(e["occurred_at"]) < start for e in out), i
+            assert any(parse_time(e["occurred_at"]) >= start for e in out), i
+            shape.append(sorted({(e["type"], parse_time(e["occurred_at"]) < start) for e in into + out}))
+            # mỗi lần kết chuyển lấy hết số dư của tài khoản merchant
+            debits = [e["payload"] for e in ledger.scan(type_="PostingRecorded")
+                      if e["payload"]["account_id"] == settlement and e["payload"]["direction"] == "debit"]
+            assert len(debits) == len(out) and all(d["balance_after"] == 0 for d in debits)
+        assert shape[0] == shape[1]
+        other = next(i for i in world.layout.startups if i != source.startup)
+        assert not transfers(ledger, to_ref=world.settlements[other], amount=100)
+        assert_bookkeeping(ledger)
+    finally:
+        ledger.db.close()
+
+
+def test_K5_snapshot_names_real_ledger_ids_and_only_what_was_written():
+    ledger, world, source, config = build()
+    try:
+        empty = source.snapshot()
+        assert not (empty.investment_transfers or empty.sale_transfers or empty.supplier_transfers
+                    or empty.dividend_transfers)
+        world.advance(world.policy.scenario_start + 2 * WEEK)
+        early = source.snapshot()
+        assert sorted(early.sale_transfers) == [0, 1] and sorted(early.supplier_transfers) == [0, 1]
+        assert sorted(early.investment_transfers) == [0, 1] and not early.dividend_transfers
+        world.advance(world.policy.end)
+        snap = source.snapshot()
+        assert early.sale_transfers[1] == snap.sale_transfers[1]          # chụp sau không đổi kỳ đã ghi
+        parties = {e["payload"]["account_id"]: e["payload"]["holder_party_id"]
+                   for e in ledger.scan(type_="AccountOpened")}
+        for h in (snap.startup, *snap.investors, *(h for c in snap.cohorts for h in c)):
+            assert parties[h.account_id] == h.party_id
+        assert snap.key == "source/5" and snap.starts_at == world.policy.scenario_start
+        assert parties[snap.settlement_account_id] == snap.startup.party_id
+        merchant, = [e for e in ledger.scan(type_="MerchantOnboarded")
+                     if e["payload"]["merchant_id"] == snap.merchant_id]
+        assert merchant["payload"]["settlement_account_id"] == snap.settlement_account_id
+        assert [h.account_id for h in snap.investors] == [world.residents[i].account for i in source.investors]
+        assert [[h.account_id for h in c] for c in snap.cohorts] == [
+            [world.residents[i].account for i in c] for c in source.cohorts]
+        started = {e["payload"]["transfer_id"]: e["payload"] for e in ledger.scan(type_="TransferInitiated")}
+
+        def check(table, target, amount_of):
+            for k, row in table.items():
+                for account, t in row.items():
+                    p = started[t]
+                    assert (p["from_ref"], p["to_ref"], p["amount"]) == (*target(account), amount_of(k, account))
+
+        startup, settlement = snap.startup.account_id, snap.settlement_account_id
+        by_account = {world.residents[i].account: i for i in range(len(world.residents))}
+        check(snap.investment_transfers, lambda a: (a, startup), lambda k, a: source.invested(by_account[a]))
+        check(snap.sale_transfers, lambda a: (a, settlement), lambda k, a: config.price)
+        check(snap.dividend_transfers, lambda a: (startup, a),
+              lambda k, a: source._amount(f"dividend/{k}/{by_account[a]}"))
+        assert sorted(snap.investment_transfers) == list(range(config.invest_periods))
+        assert sorted(snap.sale_transfers) == list(range(world.policy.scenario_weeks))
+        assert sorted(snap.dividend_transfers) == list(range(config.dividend_from - 1, world.policy.scenario_weeks))
+        assert sum(len(r) for r in snap.sale_transfers.values()) == 1 + 2 + 3 + 4 + 5 + 6 + 7
+        assert {k: started[t]["amount"] for k, t in snap.supplier_transfers.items()} == {
+            k: source.supplier_cost(k) for k in range(world.policy.scenario_weeks)}
+        assert all(started[t]["from_ref"] == startup and started[t]["rail"] == "interbank_fast"
+                   for t in snap.supplier_transfers.values())
+        with pytest.raises(FrozenInstanceError):
+            snap.key = "other"
+        for table in (snap.investment_transfers, snap.sale_transfers, snap.supplier_transfers,
+                      snap.dividend_transfers):
+            with pytest.raises(TypeError):
+                table[0] = {}
+        for table in (snap.investment_transfers, snap.sale_transfers, snap.dividend_transfers):
+            row = next(iter(table.values()))
+            with pytest.raises(TypeError):
+                row["x"] = "y"
+    finally:
+        ledger.db.close()
+
+
+def test_K5_snapshot_leaves_out_a_period_where_no_money_moved():
+    # lãi gộp kỳ trước 300 và 360, nhân 1/1000 rồi làm tròn xuống: kỳ có cổ tức nhưng không đồng nào chuyển
+    ledger, world, source, _ = build(dividend_share=Fraction(1, 1000), supplier_share=Fraction(0))
+    try:
+        world.advance(world.policy.end)
+        snap = source.snapshot()
+        assert source._dividends and not snap.dividend_transfers and not snap.supplier_transfers
+        assert snap.investment_transfers and snap.sale_transfers
+    finally:
+        ledger.db.close()
 
 
 def test_S1_K5_the_startup_activity_was_verified_at_its_opening():

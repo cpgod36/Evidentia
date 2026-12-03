@@ -1,6 +1,7 @@
 # Phân bố khởi điểm, không hiệu chỉnh theo kết quả bộ phát hiện.
 version: 1
 shop_mcc: "5411"
+startup_mcc: "7372"     # dịch vụ phần mềm, cùng ngành với hồ sơ startup
 shop_activity: retail
 startup_activity: software_services
 shop_channel: store

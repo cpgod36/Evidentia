@@ -175,8 +175,9 @@ def measure(output, *, seed=31, weeks=None, storage="memory", group_appends=Fals
             commit_started = perf_counter()
         if group_appends:
             group_commit_seconds = perf_counter() - commit_started
-        assert counts["AccountOpened"] == policy.population + 1
-        assert counts["MerchantOnboarded"] == composition.shops
+        # Thêm clearing và tài khoản merchant của mỗi startup, không phải khách mới.
+        assert counts["AccountOpened"] == policy.population + 1 + composition.startups
+        assert counts["MerchantOnboarded"] == composition.shops + composition.startups
         assert counts["BusinessProfileDeclared"] == composition.shops + composition.startups
         assert counts["BusinessProfileVerified"] == composition.shops + composition.startups
         assert len(before) == len(debit_before) == policy.population
