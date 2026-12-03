@@ -1,7 +1,7 @@
 """Nguồn K7: chỉ đọc sổ thô và đặc tả; không gọi thuật toán điều tra của lõi."""
 
 import re
-from dataclasses import replace
+from dataclasses import FrozenInstanceError, replace
 from fractions import Fraction
 from pathlib import Path
 
@@ -223,3 +223,68 @@ def test_S4_K7_attaches_once_before_the_background_runs_and_needs_enough_people(
         ledger.db.close()
     with pytest.raises(ValueError, match="not enough"):
         build(weeks=5)                                                  # 1 + 2 + 4 + 8 + 16 > 27 individuals
+
+
+def test_K7_snapshot_names_real_ledger_ids_and_only_what_was_written():
+    ledger, world, source, config = build()
+    try:
+        empty = source.snapshot()
+        assert not (empty.deposit_transfers or empty.forward_transfers or empty.interest_transfers)
+        assert empty.supplier_merchant_id is None                            # nền chưa mở merchant cho shop
+        world.advance(world.policy.scenario_start + WEEK + config.forward_day * DAY)
+        early = source.snapshot()
+        assert sorted(early.deposit_transfers) == sorted(early.forward_transfers) == [0, 1]
+        assert not early.interest_transfers                                  # lãi kỳ 1 chưa tới ngày trả
+        world.advance(world.policy.end)
+        snap = source.snapshot()
+        assert snap.deposit_transfers[1] == early.deposit_transfers[1]
+        parties = {e["payload"]["account_id"]: e["payload"]["holder_party_id"]
+                   for e in ledger.scan(type_="AccountOpened")}
+        assert snap.key == "source/7" and snap.starts_at == world.policy.scenario_start
+        for h in (snap.operator, snap.supplier, *(h for c in snap.cohorts for h in c)):
+            assert parties[h.account_id] == h.party_id
+        assert snap.supplier.account_id == world.residents[source.supplier].account
+        merchant, = [e["payload"] for e in ledger.scan(type_="MerchantOnboarded")
+                     if e["payload"]["merchant_id"] == snap.supplier_merchant_id]
+        assert merchant["settlement_account_id"] == snap.supplier.account_id
+        assert [[h.account_id for h in c] for c in snap.cohorts] == [
+            [world.residents[i].account for i in c] for c in source.cohorts]
+        started = {e["payload"]["transfer_id"]: e["payload"] for e in ledger.scan(type_="TransferInitiated")}
+        op, shop = snap.operator.account_id, snap.supplier.account_id
+        by_account = {world.residents[i].account: i for i in range(len(world.residents))}
+        weeks = world.policy.scenario_weeks
+        assert sorted(snap.deposit_transfers) == sorted(snap.forward_transfers) == list(range(weeks))
+        assert sorted(snap.interest_transfers) == list(range(1, weeks))
+        for k in range(weeks):
+            assert sorted(snap.deposit_transfers[k]) == sorted(h.account_id for h in snap.cohorts[k])
+            for account, t in snap.deposit_transfers[k].items():
+                p = started[t]
+                assert (p["from_ref"], p["to_ref"], p["amount"]) == (account, op,
+                                                                      source.principal(k, by_account[account]))
+            f = started[snap.forward_transfers[k]]
+            assert (f["from_ref"], f["to_ref"], f["amount"]) == (op, shop, source.forwarded(k))
+            for account, t in snap.interest_transfers.get(k, {}).items():
+                p = started[t]
+                assert (p["from_ref"], p["to_ref"], p["amount"]) == (shop, account,
+                                                                      source.paid(k, by_account[account]))
+            assert sorted(snap.interest_transfers.get(k, {})) == sorted(
+                h.account_id for c in snap.cohorts[:k] for h in c)
+        with pytest.raises(FrozenInstanceError):
+            snap.key = "other"
+        with pytest.raises(TypeError):
+            snap.deposit_transfers[0] = {}
+        with pytest.raises(TypeError):
+            snap.interest_transfers[1]["x"] = "y"
+    finally:
+        ledger.db.close()
+
+
+def test_K7_snapshot_leaves_out_a_period_where_no_money_moved():
+    ledger, world, source, _ = build(interest=Fraction(1, 10**6))          # lãi làm tròn xuống 0: không trả gì
+    try:
+        world.advance(world.policy.end)
+        snap = source.snapshot()
+        assert source._interest and not snap.interest_transfers
+        assert snap.deposit_transfers and snap.forward_transfers
+    finally:
+        ledger.db.close()

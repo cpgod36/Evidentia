@@ -6,10 +6,12 @@ lãi cho người nạp. Mọi người đều có đời sống nền (10.S3); 
 """
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from fractions import Fraction
 from importlib.resources import files
 from pathlib import Path
+from types import MappingProxyType
 
 import yaml
 
@@ -63,6 +65,39 @@ def load_k7_policy(specification: str | Path) -> K7Policy:
     return K7Policy(**data, **ratios, supplier_share=Fraction(int(match.group(1)), 100))
 
 
+@dataclass(frozen=True, slots=True)
+class Holder:
+    """Một chủ thể trong ca, bằng mã thật trong sổ."""
+
+    party_id: str
+    account_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class K7SourceSnapshot:
+    """Bản chụp chỉ đọc, bất biến của K7Source cho bộ xuất đáp án; mọi mã là mã thật đã ghi trong sổ.
+
+    Nhà cung cấp là tổ chức: `supplier.account_id` là tài khoản thanh toán merchant mà nó nhận tiền và trả lãi,
+    `supplier_merchant_id` là merchant đã đăng ký trên tài khoản đó. Các map chuyển khoản chỉ có kỳ đã thực sự có
+    tiền chuyển; khóa trong mỗi kỳ là mã tài khoản của người nạp hay người nhận lãi.
+    """
+
+    key: str
+    starts_at: int
+    operator: Holder
+    supplier: Holder
+    supplier_merchant_id: str | None          # None khi nền chưa mở merchant cho shop (chụp trước advance)
+    cohorts: tuple[tuple[Holder, ...], ...]
+    deposit_transfers: Mapping[int, Mapping[str, str]]
+    forward_transfers: Mapping[int, str]
+    interest_transfers: Mapping[int, Mapping[str, str]]
+
+
+def _frozen(done: dict) -> Mapping:
+    return MappingProxyType({k: MappingProxyType(dict(sorted(v.items()))) if isinstance(v, dict) else v
+                             for k, v in sorted(done.items()) if v})
+
+
 class K7Source:
     """Gắn trước advance; cùng phiên nguồn, không phải Generator hoặc nghiệm thu K7.
 
@@ -97,6 +132,9 @@ class K7Source:
         for count in counts:
             self.cohorts.append(tuple(ranked[offset:offset + count]))
             offset += count
+        self._deposits: dict[int, dict[str, str]] = {}
+        self._forwards: dict[int, str] = {}
+        self._interest: dict[int, dict[str, str]] = {}
         world._k7_source = self
         for index in range(periods):
             week = world.policy.scenario_start + index * WEEK
@@ -135,20 +173,51 @@ class K7Source:
 
     # ----- the scheduled steps -----
 
+    def _send(self, key: str, i: int, target: str, desired: int) -> str | None:
+        """Như BackgroundPopulation._spend (số chốt ở lần thử đầu, chặn ở số dư), nhưng trả mã chuyển khoản."""
+        world, resident = self.world, self.world.residents[i]
+        amount = world._expense_amount(key, i, desired)
+        if not amount:
+            return None
+        world.ops.session(key, resident.account, resident.device, f"resident/{i}")
+        return world.ops.transfer(key, resident.account, target, amount)
+
     def _deposit(self, index: int) -> None:
         world, to = self.world, self.world.residents[self.operator].account
+        done = self._deposits.setdefault(index, {})
         for i in self.cohorts[index]:
-            world._spend(f"{self._key}/in/{index}/{i}", i, to, self.wanted(i))
+            if t := self._send(f"{self._key}/in/{index}/{i}", i, to, self.wanted(i)):
+                done[world.residents[i].account] = t
 
     def _forward(self, index: int) -> None:
         world = self.world
         want = int(self.deposited(index) * self.policy.supplier_share)
-        world._spend(f"{self._key}/forward/{index}", self.operator, world.residents[self.supplier].account, want)
+        if t := self._send(f"{self._key}/forward/{index}", self.operator, world.residents[self.supplier].account,
+                           want):
+            self._forwards[index] = t
 
     def _payout(self, index: int) -> None:
         world = self.world
+        done = self._interest.setdefault(index, {})
         for k in range(index):
             for i in self.cohorts[k]:
                 due = self.interest_due(k, i)
-                if due:
-                    world._spend(f"{self._key}/out/{index}/{i}", self.supplier, world.residents[i].account, due)
+                if due and (t := self._send(f"{self._key}/out/{index}/{i}", self.supplier,
+                                            world.residents[i].account, due)):
+                    done[world.residents[i].account] = t
+
+    def snapshot(self) -> K7SourceSnapshot:
+        """Bản chụp các vai và các chuyển khoản đã thực sự ghi tới lúc gọi; không đoán trước mã nào."""
+        world = self.world
+
+        def holder(i: int) -> Holder:
+            return Holder(world.residents[i].party, world.residents[i].account)
+
+        supplier = holder(self.supplier)
+        merchant = next((e["payload"]["merchant_id"] for e in world.ops.writer.ledger.scan(type_="MerchantOnboarded")
+                         if e["payload"]["settlement_account_id"] == supplier.account_id), None)
+        return K7SourceSnapshot(
+            key=self._key, starts_at=world.policy.scenario_start, operator=holder(self.operator), supplier=supplier,
+            supplier_merchant_id=merchant, cohorts=tuple(tuple(holder(i) for i in c) for c in self.cohorts),
+            deposit_transfers=_frozen(self._deposits), forward_transfers=_frozen(self._forwards),
+            interest_transfers=_frozen(self._interest))
