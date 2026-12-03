@@ -364,6 +364,37 @@ def test_H4_a_sealed_case_opens_blind_and_its_row_hides_the_verdict(monkeypatch,
     assert not {"ai_interrupted", "legit_explanation", "never_seen"} & set(row["labels"])
 
 
+# ---------- names and fixed texts of the dossier (12.G4, 12.H4) ----------
+
+PONZI = {"top": {"hypothesis_kind": "typology", "id": "ponzi"}, "ranking": ["ponzi"]}
+
+
+def test_G4_the_dossier_names_the_pack_things_it_shows_by_id():
+    t, _ = trial(Case(agent_verdict=PONZI, typology_versions={"ponzi": 1}))
+    pack = t.tb.packs[("ponzi", 1)].pack
+    got = client(t).get("/api/cases/case:1/dossier").json()
+    assert got["names"] == {"typologies": {"ponzi": pack.name},
+                            "indicators": {"ponzi": {i: x.name for i, x in pack.indicators.items()}},
+                            "look_alikes": {"ponzi": {i: x.name for i, x in pack.look_alikes.items()}}}
+    assert all(got["names"]["indicators"]["ponzi"].values())
+    assert got["texts"] == ds.TEXTS
+
+
+def test_G4_a_pack_the_case_did_not_use_is_not_named():
+    t, _ = trial(Case(agent_verdict=PONZI, typology_versions={"ponzi": 2}))
+    assert client(t).get("/api/cases/case:1/dossier").json()["names"] == {"indicators": {}, "typologies": {},
+                                                                          "look_alikes": {}}
+
+
+def test_H4_a_sealed_case_names_its_indicators_but_not_the_pattern_or_a_look_alike(monkeypatch):
+    t, c = trial(Case(agent_verdict=PONZI, typology_versions={"ponzi": 1}))
+    life = c.b.led.life("case:1")
+    life.counters["read_mode"], life.counters["sealed_kind"] = "sealed", "sample"
+    monkeypatch.setattr(t.led, "life", lambda case_id: life if case_id == "case:1" else None)
+    got = client(t).get("/api/cases/case:1/dossier").json()["names"]
+    assert set(got) == {"indicators"} and got["indicators"]["ponzi"]
+
+
 # ---------- the dashboard (2.1) ----------
 
 def verdict(kind: str) -> dict:
