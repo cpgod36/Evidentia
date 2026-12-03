@@ -338,3 +338,46 @@ sẽ chuyển profile xuống lớp này. T19/T20 còn chờ K1/K11. Số nghi�
 T18 kiểm thực tế 1.000 khách qua đủ 20 tuần và hash chain; kiểm tỷ lệ với nhiều dân số bằng Hypothesis.
 T21 dựng hai lần qua cùng bộ dựng profile ở quy mô nhỏ, so byte SQLite/khóa và head cho cả full/demo;
 hai profile cho sổ khác nhau. Đây chưa phải hai lượt demo 1.000 khách so toàn bộ byte tệp.
+
+## Nền kho đáp án và niêm phong trước khi chạy (L3)
+
+`answers.py` cung cấp lược đồ đáp án có kiểu và cơ chế niêm phong SHA-256 trước khi chạy (10.S5, 10.S6),
+chỉ dùng `evidentia.canon` (`canonical`, `sha256_hex`) và `evidentia.ledger` (`Ledger`), không import các phần
+điều tra của lõi:
+
+- `ExpectedTop(hypothesis_kind, id)`: khớp dạng `Verdict.top` trong `docs/dac-ta/danh-muc-su-kien.yaml`
+  (`typology`, `look_alike`, `novel_legit`, `unclassified`, `no_match`).
+- `AnswerCase`: gồm `case_id`, `scenario_id` (`K1`…`K14` theo `docs/dac-ta/kich-ban.yaml`),
+  `expected_top`, `started_at` (số nguyên micro giây giả lập không âm, cùng đơn vị với đồng hồ sổ),
+  `entity_ids` (ít nhất một mã thực thể thực của bộ sinh dạng `id:<64 ký tự hex thường>`, không bọc tiền tố
+  `party:`/`acc:` hay bịa bí danh), `decisive_event_ids` và `details`. Không giữ trường `label` tự do hay
+  phím tắt tương thích ngược.
+- `AnswerManifest`: gồm `seed`, `seed_use` (`tuning` | `report`), `profile` (`full` | `demo`),
+  `ledger_head_hash` (SHA-256 64 ký tự hex thường của đầu sổ), `generator_version`, `cases`,
+  `manifest_version` và `metadata`. Cấm `float` ở mọi cấp.
+- Ràng buộc với sổ thật khi niêm phong (thay đổi phá vỡ API nội bộ `seal_answers`):
+  `seal_answers(manifest, output_dir, ledger, *, protected_roots=())` bắt buộc nhận `ledger: Ledger`
+  (fail-closed nếu thiếu hoặc sai kiểu). Hàm gọi `validate_manifest_ledger(manifest, ledger)` để đối chiếu
+  `ledger.head()["hash"] == manifest.ledger_head_hash`, đồng thời quét `PartyRegistered` (`party_id`) và
+  `AccountOpened` (`account_id`) tới đúng `ledger_offset` của đầu sổ đó để bảo đảm mọi `entity_ids` đều có
+  thật trong sổ. Mọi lỗi lệch đầu sổ hoặc mã không thuộc sổ đều bị từ chối trước khi tạo thư mục hay tệp.
+  `verify_sealed_answers(..., ledger=None)` cũng hỗ trợ truyền thêm `ledger` để đối chiếu lại nếu cần.
+- Bảo vệ đường dẫn cho cả chạy từ mã nguồn lẫn cài từ wheel: `discover_code_root()` tìm gốc kho mã theo
+  `pyproject.toml` (không fallback về vị trí cài đặt thư viện). `validate_output_dir` và `seal_answers`
+  từ chối ghi vào trong gốc kho mã, và **từ chối an toàn (fail-closed)** với `ProtectedPathError` nếu
+  không xác định được gốc kho mã và người gọi không truyền `protected_roots` là thư mục đang tồn tại.
+- `seal_answers` ghi không ghi đè (`xb`), kiểm chứng hai bước qua `verify_sealed_answers`, và khi ghi
+  `answers.sha256` gặp bất kỳ lỗi nào (kể cả `OSError` hay lỗi khác ngoài `FileExistsError`), chỉ xóa các
+  tệp do chính lần gọi đó tạo ra, tuyệt đối không xóa tệp có sẵn.
+
+`tests/gen/test_answers.py` kiểm các luật trên bằng sổ giả lập tổng hợp (không dùng đáp án thật), bao gồm
+test dựng sổ `BackgroundPopulation` nhỏ rồi niêm phong ca lấy `party_id`/`account_id` từ chính sổ đó,
+từ chối mã `id:<64 hex>` lạ hoặc không phải thực thể (`device_id`, `onboarding_point_id`) và đầu sổ lệch
+trước khi tạo artifact, đồng bộ YAML đặc tả, đột biến tệp `.sha256`/khóa lạ, giả lập wheel và dọn tệp khi lỗi.
+
+**Giới hạn và đề xuất cho các PR nối tiếp (`#86` / `#88`):** chưa nối vào bộ sinh thế giới hay tạo kho riêng
+`evidentia-dap-an`. Đây là thay đổi phá vỡ API niêm phong nội bộ: ở các PR nối tiếp (`#86`, `#88`),
+registry/bộ sinh cần cập nhật sang chữ ký mới `seal_answers(manifest, output_dir, ledger, *, protected_roots=...)`,
+truyền tường minh `ledger` đã dựng cùng `protected_roots` khi chạy từ wheel, gắn đúng `profile`,
+`ledger_head_hash = ledger.head()["hash"]`, `started_at` theo đồng hồ giả lập và `entity_ids` là mã
+`id:<64 ký tự hex thường>` lấy trực tiếp từ `PartyRegistered.party_id` / `AccountOpened.account_id` của sổ đó.
