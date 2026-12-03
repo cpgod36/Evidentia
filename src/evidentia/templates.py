@@ -51,6 +51,8 @@ TEMPLATES = {t.id: t for t in (
     Template("returns.accepted", "returns", "Your dossier passed the checks."),
     Template("returns.override", "returns", "Override proposed by call {} passed the first checks; submit_dossier "
              "takes that call in override_ids."),
+    Template("returns.draft", "returns", "Draft by call {} is kept; submit_dossier takes that call in "
+             "draft_action_ids."),
     Template("returns.override_check", "returns", "Your override did not pass: check {} failed."),
     Template("returns.challenged", "returns", "Your challenge is recorded; the core computed the verdict {}."),
     Template("returns.call", "returns", "Your last call was not run: {} error."),

@@ -91,6 +91,9 @@ class Prompt:
             return self._override(case_id, ev)
         if step["tool"] == "challenge":
             return self._challenged(case_id, ev)
+        if step["tool"] == "draft_action":
+            seg = Segment("returns.draft", (Value("alias", ev["id"], "step_id"),))
+            return [seg] if self._fits(case_id, seg) else [Segment("returns.hidden")]
         rt = TOOL_ROWS.get(step["tool"])
         named = Segment("returns.step", (Value("alias", ev["id"], "step_id"),))
         named = [named] if self._fits(case_id, named) else []

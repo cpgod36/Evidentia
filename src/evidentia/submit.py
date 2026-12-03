@@ -41,6 +41,7 @@ from __future__ import annotations
 from dataclasses import replace
 from fractions import Fraction
 
+from .agent_drafts import DraftDesk
 from .canon import fmt_time
 from .checker import LEGIT_KINDS, Checker
 from .claims import TRUE, Context
@@ -146,6 +147,9 @@ class Submitter:
     def __init__(self, checker: Checker, fallback: Fallback, desk=None):
         self.ck, self.fb = checker, fallback
         self.desk = desk                                     # override.OverrideDesk; None: no reference set here
+        self.drafts = DraftDesk(checker)
+        self._requests: dict[tuple[str, int], list[dict]] = {}
+        self.left: dict[tuple[str, int], list[dict]] = {}    # drafts left out at hand-in, with why (9.A5, 9.A6)
 
     @property
     def tb(self) -> Toolbox:
@@ -240,6 +244,14 @@ class Submitter:
 
     # ---------- overrides, step 2 (3 section 6.3) ----------
 
+    def draft_action(self, **kw) -> dict:
+        """A draft kept as the agent's step (agent_drafts.DraftDesk); it becomes an action with the dossier."""
+        return self.drafts.draft_action(**kw)
+
+    def actions(self, payload: dict) -> list[dict]:
+        """The ActionRequested payloads to write in the same batch as this DossierSubmitted (9.A1)."""
+        return self._requests.pop((payload["case_id"], payload["version"]), [])
+
     def propose_override(self, **kw) -> dict:
         """Step 1 (override.OverrideDesk). Without a reference set nothing can be measured, so nothing is taken."""
         if self.desk is None:
@@ -329,8 +341,9 @@ class Submitter:
         conf = out.get("confidence")
         if p["confidence"] is not None and (conf is None or Fraction(str(conf)) != Fraction(p["confidence"])):
             report.append({"field": "confidence", "said": p["confidence"], "set": conf})
-        if p["draft_action_ids"]:
-            report.append({"field": "draft_action_ids", "said": p["draft_action_ids"], "set": []})
+        known, unknown = self.drafts.known(case_id, p["draft_action_ids"])
+        if unknown:                                          # 3.V13: dropped and shown, never returned
+            report.append({"field": "draft_action_ids", "said": p["draft_action_ids"], "set": known})
         return {"top_hypothesis": hyp, "decisive_refs": refs, "top_contradictions": against}, report
 
     # ---------- the dossier ----------
@@ -375,6 +388,10 @@ class Submitter:
         front, _ = self._front(case_id, off, p, out)
         out |= front
         out["amount_at_risk"], out["inflow_7d"] = self.fb._amounts(case_id, out["agent_verdict"]["top"], off)
+        reqs, left = self.drafts.requests(life, out, p["draft_action_ids"], stale, self.led.clock.now_us())
+        out["draft_action_ids"] = [r["action_id"] for r in reqs]
+        self._requests[(case_id, out["version"])] = reqs
+        self.left[(case_id, out["version"])] = left
         return out
 
     def hand_in(self, life: CaseLife, agent_id: str, contradictions: list[str] | None = None) -> dict | None:
@@ -395,8 +412,13 @@ class Submitter:
         payload = self.build(life, "run")
         if contradictions is not None:
             payload["top_contradictions"] = contradictions
-        self._append(case_id, Submission("DossierSubmitted", payload, fmt_time(self.led.clock.now_us()),
-                                         "inferred", derived_from=[step["_id"]]), self.ck._who(agent_id))
+        now = fmt_time(self.led.clock.now_us())
+        batch = [Submission("DossierSubmitted", payload, now, "inferred", derived_from=[step["_id"]])]
+        batch += [Submission("ActionRequested", a, now, "observed") for a in self.actions(payload)]
+        try:
+            self.led.append(batch, self.ck._who(agent_id), {case_id: self.ck._last(case_id)})
+        except WriteRejected as e:
+            raise ToolError("infra", e.code) from e
         return payload
 
     # ---------- the challenge (part 5 section 7) ----------
