@@ -92,6 +92,7 @@ Payload của `TypologyPublished`, đúng các trường của [danh mục sự 
 
 | Trường | Bắt buộc có |
 | --- | --- |
+| `name` | Tên ngắn của loại, hiện trên Dashboard và hồ sơ (12 mục 2.1). Chữ thường, không có từ trong `policy.forbidden_terms` (12.G4) |
 | `indicators` | Mỗi chỉ báo: `is_core`, `tools`, `expr`, `n_min`, `short_is`, `coverage_basis`, `source`; `precondition`, `not_evaluable_when` nếu có |
 | `look_alikes` | Mỗi ca: `tests`, `explains` (dạng `<gói>:<chỉ báo>`), `reference_types`; `min_age_periods`, `demote_to_unclassified` nếu có |
 | `predicates` | Mỗi vị từ: `tools`, `value`, `n_min`, `direction`, `khuon` |

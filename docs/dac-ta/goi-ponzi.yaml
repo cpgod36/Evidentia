@@ -5,6 +5,7 @@
 # Trạng thái của chỉ báo: not_evaluable_when đúng và expr đúng thì not_evaluable; precondition sai thì failed; thiếu n_min thì theo short_is; còn lại theo expr.
 
 typology_id: ponzi
+name: "Huy động vốn đáng ngờ"    # tên ngắn hiện trên màn hình (12 mục 2.1, 12.G4)
 version: 1
 policy_version: "ref, điền khi phát hành"
 
