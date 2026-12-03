@@ -48,9 +48,9 @@ from .decision import (
     override_key,
     predicates,
 )
-from .discrimination import Frame, NotNormal, age_of, counts, indicator_met, normalise
+from .discrimination import Frame, NotNormal, age_of, counts, indicator_at, indicator_met, normalise, tally
 from .ledger import Identity, Submission
-from .tools import SYSTEM_AGENTS, Toolbox, ToolError
+from .tools import SYSTEM_AGENTS, Toolbox, ToolError, indicator_state, request_knobs, typology_versions
 from .verdict import GModel, situation
 
 TOOL = "propose_override"
@@ -299,8 +299,8 @@ class OverrideDesk:
             rare = False
             if tpl is not None:
                 for j in cells:
-                    t, _, i = j.partition(":")
-                    keep = indicator_met(self.tb.packs, t, i) if down else None
+                    t = j.partition(":")[0]
+                    keep = indicator_met(self.tb.packs, t, j) if down else None
                     opp = counts(tpl, {x: self.refset.clusters(x) for x in (suspect if down else legit)}, age,
                                  self.ck.reg, period, self.ck.policy, keep, self.tb.packs)
                     sup = None if support is None else counts(tpl, {x: self.refset.clusters(x) for x in support}, age,
@@ -337,13 +337,41 @@ class OverrideDesk:
         legit, suspect = self.refset.side("legit"), self.refset.side("suspect")
         out: dict = {}
         for j in cells:
-            t, _, i = j.partition(":")
+            t = j.partition(":")[0]
             opp = counts(tpl, {x: self.refset.clusters(x) for x in legit}, age, self.ck.reg, period, self.ck.policy,
-                         indicator_met(self.tb.packs, t, i), self.tb.packs)
+                         indicator_met(self.tb.packs, t, j), self.tb.packs)
             sup = counts(tpl, {x: self.refset.clusters(x) for x in suspect}, age, self.ck.reg, period, self.ck.policy,
                          None, self.tb.packs)
             out[j] = {"opposite": _pairs(opp), "supported": _pairs(sup), "ok": discriminates(opp, sup, self.policy)}
         return any(x["ok"] for x in out.values()), {"cells": out}
+
+    def test_request(self, case_id: str, offset: int, tr: dict, cells: list[str]) -> tuple[bool, dict]:
+        """5 section 7.2: an objection written as a test request, measured as the claim "indicator j is met with
+        these params". j is each cell of the down flip that belongs to the typology `target_id` and rests on `tool`.
+        It must hold on the case at `offset` (the dossier offset), or the challenge is refused; then it refutes when
+        it discriminates the other way on at least one such j, as `refutes` does for a claim."""
+        if tr["target_kind"] != "typology":
+            raise ToolError("semantic", "objection_kind")             # a look-alike has no indicator to meet
+        tid = tr["target_id"]
+        run = self.tb.packs.get((tid, typology_versions(self.tb, case_id, offset).get(tid)))
+        mine = [] if run is None else [j for j in cells if j.partition(":")[0] == tid
+                                       and tr["tool"] in run.pack.indicators[j.partition(":")[2]].tools]
+        if not mine:
+            raise ToolError("semantic", "objection_target")
+        knobs = request_knobs(tr["tool"], tr["params"], (tr["tool"],), self.tb.s.window_max_days)
+        held = [j for j in mine if indicator_state(self.tb, case_id, offset, tid, j, knobs) == "met"]
+        if not held:
+            raise ToolError("semantic", "objection_false")
+        age = age_of(self.tb, case_id, self._head(), self.refset.period_days)
+        legit, suspect = self.refset.side("legit"), self.refset.side("suspect")
+        out: dict = {}
+        for j in held:
+            t = j.partition(":")[0]
+            state = indicator_at(self.tb.packs, t, j, knobs)
+            opp = tally(state, {x: self.refset.clusters(x) for x in legit}, age, indicator_met(self.tb.packs, t, j))
+            sup = tally(state, {x: self.refset.clusters(x) for x in suspect}, age)
+            out[j] = {"opposite": _pairs(opp), "supported": _pairs(sup), "ok": discriminates(opp, sup, self.policy)}
+        return any(x["ok"] for x in out.values()), {"cells": out, "knobs": knobs}
 
     def _supported(self, o: dict, hid: str | None, la, packs: Packs) -> list[str] | None:
         """6.3: the types of the look-alike; for an indicator, those of the legitimate hypothesis it belongs to.

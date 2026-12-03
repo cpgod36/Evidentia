@@ -718,11 +718,12 @@ events:
     by: [agent, human]
     assert: [inferred, attested]
     conf: none
-    key: [case_id, hypothesis_id, round]
+    key: [case_id, hypothesis_id, visit, round]
     compart: refs
     payload:
       hypothesis_id: "ref<Hypothesis> S2"
       case_id: "ref<Case> S2"
+      visit: "int S1"
       round: "int S1"
       verdict: "enum(pass,fail,unresolved) S2"
       override_verdicts: "list<OverrideVerdict> S2"
@@ -731,7 +732,8 @@ events:
       top_contradictions: "list<id> S2"
       missing_evidence: "list<id> S2"
       challenger_model: "id S1"
-    rules: ["verdict phải bằng giá trị tính từ override_verdicts; khác thì từ chối ghi"]
+    rules: ["verdict phải bằng giá trị tính từ override_verdicts; khác thì từ chối ghi",
+            "visit là số lần vụ đã quay lại điều tra (U1, U2, M1, M3) trước lượt phản biện; round đặt lại ở mỗi lần đó, nên khóa cần cả hai"]
   AgentStepRecorded:
     group: dieu_tra
     demo: true

@@ -335,7 +335,7 @@ class Runtime:
             if tool == "challenge":
                 p = challenge_shape(params)
                 steps = {s["step_id"]: s["tool"] for s in self.tb.steps(case_id)}
-                for x in p["objections"]:
+                for x in (x for x in p["objections"] if "claim" in x):
                     [x["claim"]] = claims_back([x["claim"]], proj, lambda ref: steps.get(ref) if isinstance(ref, str)
                                                else None, self.writer.ck.reg)
                 got = self.writer.challenge(agent_id=agent_id, agent_version=version, case_id=case_id,

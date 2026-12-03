@@ -42,7 +42,7 @@ from dataclasses import replace
 from fractions import Fraction
 
 from .agent_drafts import DraftDesk
-from .canon import fmt_time
+from .canon import content_hash, fmt_time
 from .checker import LEGIT_KINDS, Checker
 from .claims import TRUE, Context
 from .decision import (
@@ -115,8 +115,9 @@ def shape(params: dict) -> dict:
 
 
 def challenge_shape(params: dict) -> dict:
-    """The challenger's fields: ids, and objections (7.2), each a claim against one override of the dossier, named
-    by its id or by the call that proposed it. No verdict and no status: the core computes them (5.Q6)."""
+    """The challenger's fields: ids, and objections (7.2), each against one override of the dossier, named by its id
+    or by the call that proposed it: a claim, or a test request {target_kind, target_id, tool, params} whose params
+    are decimals written as strings. No verdict and no status: the core computes them (5.Q6)."""
     if not isinstance(params, dict) or set(params) - {"top_contradictions", "missing_evidence", "objections"}:
         raise ToolError("semantic", "schema")
     out = {}
@@ -126,12 +127,22 @@ def challenge_shape(params: dict) -> dict:
             raise ToolError("semantic", "schema")
         out[k] = list(v)
     objs = params.get("objections", [])
-    if not isinstance(objs, list) or not all(isinstance(x, dict) and set(x) == {"override", "claim"}
-                                             and isinstance(x["override"], str) and isinstance(x["claim"], dict)
-                                             for x in objs):
+    if not isinstance(objs, list) or not all(_objection_shape(x) for x in objs):
         raise ToolError("semantic", "schema")
     out["objections"] = [dict(x) for x in objs]
     return out
+
+
+def _objection_shape(x) -> bool:
+    if not isinstance(x, dict) or not isinstance(x.get("override"), str):
+        return False
+    if set(x) == {"override", "claim"}:
+        return isinstance(x["claim"], dict)
+    t = x.get("test_request")
+    return (set(x) == {"override", "test_request"} and isinstance(t, dict)
+            and set(t) == {"target_kind", "target_id", "tool", "params"}
+            and all(isinstance(t[k], str) for k in ("target_kind", "target_id", "tool"))
+            and isinstance(t["params"], dict) and all(isinstance(v, str) for v in t["params"].values()))
 
 
 def _check_code(err: str) -> str:
@@ -455,7 +466,7 @@ class Submitter:
                                {"verdict": verdict, "report": report}, phase)
         ev = next(e for e in reversed(self._events(case_id)) if e["type"] == "AgentStepRecorded"
                   and e["payload"]["step_id"] == step["step_id"])
-        hc = {"hypothesis_id": front["top_hypothesis"], "case_id": case_id, "round": life.counters["round"],
+        hc = {"hypothesis_id": front["top_hypothesis"], "case_id": case_id, "visit": life.visit, "round": life.counters["round"],
               "verdict": verdict, "objections": objections, "tests_run": [ref for _, _, ref in tests],
               "override_verdicts": [{"override_id": r["override_id"], "status": st, "mandatory_test_ref": ref,
                                      "objection_refs": [x["id"] for x in against.get(r["override_id"], [])
@@ -471,8 +482,9 @@ class Submitter:
 
     def _objections(self, case_id: str, offset: int, recs: list[dict], objs: list[dict]
                     ) -> tuple[list[dict], dict[str, list[dict]]]:
-        """7.2, before anything is written: each objection names a down flip of the dossier and its claim holds at
-        the dossier offset, or the challenge is refused (a semantic error of the challenger, 5.T21). Then whether it
+        """7.2, before anything is written: each objection names a down flip of the dossier and its claim, or its test
+        request read as "indicator j is met with these params", holds at the dossier offset, or the challenge is
+        refused (a semantic error of the challenger, 5.T21). Then whether it
         discriminates the other way (6.3); one that does not has no effect (5.T22). An objection defends the
         suspicious side, so a tainted claim may stand. The objections as written, and per override what was
         measured."""
@@ -483,6 +495,16 @@ class Submitter:
             r = by.get(x["override"])
             if r is None or r["override"]["direction"] != DOWN:
                 raise ToolError("semantic", "objection_target")
+            if "test_request" in x:
+                tr = x["test_request"]
+                oid = content_hash({"test_request": tr})
+                valid, measured = self.desk.test_request(case_id, offset, tr, list(r["explains"]))
+                mine = against.setdefault(r["override_id"], [])
+                if all(y["id"] != oid for y in mine):
+                    mine.append({"id": oid, "valid": valid, "tainted": False} | measured)
+                if all(y["id"] != oid for y in written):
+                    written.append({"id": oid, "kind": "test_request", "test_request": tr})
+                continue
             v = self.ck.at_dossier(case_id, x["claim"], offset, Context())
             if v.state is None:
                 raise ToolError("semantic", "objection_schema")

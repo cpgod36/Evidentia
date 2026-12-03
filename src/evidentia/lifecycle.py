@@ -76,6 +76,7 @@ class Step:
     sets: tuple[tuple[str, ast.Expression], ...]
 
 
+REVISITS = ("U1", "U2", "M1", "M3")
 COUNTERS = ("read_mode", "sealed_kind", "round", "revised", "challenged", "returns", "more", "revisit", "disposed")
 
 
@@ -291,6 +292,12 @@ class CaseLife:
     def read_mode(self) -> str:
         return self.counters["read_mode"]
 
+    @property
+    def visit(self) -> int:
+        """How many times the case went back to investigating (U1, U2, M1, M3). `round` starts again at each, so a
+        challenge is named by both (the key of HypothesisChallenged)."""
+        return sum(1 for h in self.history if h["step"] in REVISITS)
+
     def action_state(self, action_id: str, now: int | None = None) -> str:
         a = self.actions[action_id]
         later = any(b.kind == a.kind and b.target == a.target and b.seq > a.seq
@@ -458,6 +465,8 @@ class CaseLife:
         m = MACHINE.params
         if etype == "DossierReviewed" and p["outcome"] == "more_requested" and self.counters["more"] >= m["N"]:
             raise LifeError("W12", "no more rounds may be requested; the reviewer must decide")
+        if etype == "HypothesisChallenged" and p["visit"] != self.visit:
+            raise LifeError("W11", "a challenge is of the case's current visit")
         if etype == "CaseBudgetGranted":
             if not 1 <= p["round"] <= m["N"] or p["round"] != self.counters["more"] + 1:
                 raise LifeError("W11", f"round must be the next one and at most N = {m['N']}")

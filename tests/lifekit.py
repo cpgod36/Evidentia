@@ -89,8 +89,7 @@ class Life:
         return [e["payload"]["hypothesis_id"] for e in self.b.led.case_events(self.case) if e["type"] == "HypothesisProposed"]
 
     def hypothesis(self, new=False):
-        """The latest hypothesis, or a new one. Each round of investigation challenges a fresh one, because the key of
-        HypothesisChallenged (case, hypothesis, round) would repeat across rounds."""
+        """The latest hypothesis, or a new one."""
         hs = self.hyps()
         if hs and not new:
             return hs[-1]
@@ -139,7 +138,8 @@ class Life:
 
     def challenge(self, verdict, rnd=None):
         hid = self.hypothesis()
-        self.put("HypothesisChallenged", {"hypothesis_id": hid, "case_id": self.case, "round": rnd or self.life.counters["round"],
+        self.put("HypothesisChallenged", {"hypothesis_id": hid, "case_id": self.case, "visit": self.life.visit,
+                                          "round": rnd or self.life.counters["round"],
                                           "verdict": verdict, "override_verdicts": [], "tests_run": [self.last_step()]},
                  CHALLENGER)
 

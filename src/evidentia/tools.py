@@ -134,12 +134,13 @@ class Toolbox:
             self._worlds[key] = World.at(self.led, offset)
         return self._worlds[key]
 
-    def network(self, case: Case, offset: int, period: int | None = None) -> Network:
+    def network(self, case: Case, offset: int, period: int | None = None, hops: int | None = None) -> Network:
         w = self.world(offset)
         clusters = recorded_clusters(self.led, offset)
         if case.cluster_id not in clusters:
             raise ToolError("semantic", "no_cluster")
         p = self.s.params if period is None else replace(self.s.params, period_days=period, flow_period=period)
+        p = p if hops is None else replace(p, k_hops=hops)
         return Network(w, clusters[case.cluster_id], clusters, p, scope=case.accounts, worst=self._staging)
 
     # ---------- the call (3.C1-C10) ----------
@@ -736,7 +737,8 @@ def _core_values(tb: Toolbox, case: Case, offset: int, period: int) -> dict:
     return out
 
 
-def _score_typology(self: Toolbox, case: Case, params: dict, offset: int):
+def _score_typology(self: Toolbox, case: Case, params: dict, offset: int, knobs: dict | None = None):
+    """At the pack's standard params; `knobs` (period, max_hops) only for the core's own test (5 section 7.2)."""
     from .packapi import View
     from .scoring import indicator_rows, look_alike_rows
     self._cluster_param(case, params)
@@ -747,9 +749,10 @@ def _score_typology(self: Toolbox, case: Case, params: dict, offset: int):
     run = self.packs.get((tid, version))
     if run is None:
         raise ToolError("infra", "pack_not_loaded")
-    net = self.network(case, offset)
+    knobs = knobs or {}
+    net = self.network(case, offset, period=knobs.get("period"), hops=knobs.get("max_hops"))
     values = dict(run.code.measure(View(net)))
-    period = int(values.get("period_days") or self.s.params.period_days)
+    period = knobs.get("period") or int(values.get("period_days") or self.s.params.period_days)
     values |= _core_values(self, case, offset, period)
     policy = case_policy(self, case.case_id, offset)
     first = min((f.date for f in net.paid_in), default=None)
@@ -758,6 +761,45 @@ def _score_typology(self: Toolbox, case: Case, params: dict, offset: int):
     las, demote = look_alike_rows(run.pack, values, policy, age)
     return rows, {"typology_id": tid, "version": version, "period_days": period, "age_periods": age,
                   "look_alikes": sort_rows(ROW_TYPES["R_lookalike"], las), "demote_to_unclassified": demote}, 0
+
+
+# ---------- a test request of the challenger (part 5 section 7.2) ----------
+
+TEST_KNOBS = {"period": ("counterparty_net_position", "growth_curve"), "max_hops": ("trace_funds",)}
+
+
+def request_knobs(tool: str, params: dict, tools_of_indicator: tuple[str, ...], window_max_days: int) -> dict[str, int]:
+    """The params a test request may move, read: `tool` is one the indicator rests on, and each param is one that
+    tool takes and that changes the network the pack measures (the period, the hops). A semantic error otherwise."""
+    if tool not in tools_of_indicator or not isinstance(params, dict) or not params:
+        raise ToolError("semantic", "objection_schema")
+    out = {}
+    for k, v in sorted(params.items()):
+        if tool not in TEST_KNOBS.get(k, ()) or not isinstance(v, str):
+            raise ToolError("semantic", "objection_schema")
+        try:
+            n = Fraction(v)
+        except (ValueError, ZeroDivisionError) as e:
+            raise ToolError("semantic", "objection_schema") from e
+        top = MAX_HOPS if k == "max_hops" else window_max_days
+        if n.denominator != 1 or not 1 <= n <= top:
+            raise ToolError("semantic", "objection_schema")
+        out[k] = int(n)
+    return out
+
+
+def indicator_state(tb: Toolbox, case_id: str, offset: int, typology_id: str, indicator_id: str,
+                    knobs: dict[str, int]) -> str | None:
+    """The state of one indicator of a pack on the case's cluster at `offset`, the network built with `knobs`. Run
+    by the core for the challenger's test request, never as a tool: score_typology runs at the pack's standard params
+    and no agent changes them (3 section 2). None when the pack cannot score the case."""
+    try:
+        rows, _, _ = _score_typology(tb, tb.case(case_id, offset), {"typology_id": typology_id}, offset, knobs)
+    except ToolError as e:
+        if e.error_class == "infra":
+            raise
+        return None
+    return next((r["state"] for r in rows if r["indicator_id"] == indicator_id), None)
 
 
 def reader_for(agent_id: str, case_id: str, s_max: int = 2) -> Reader:
