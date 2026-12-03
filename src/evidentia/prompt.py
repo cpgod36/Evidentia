@@ -20,7 +20,7 @@ from .claims import TOOL_ROWS
 from .gate import Gate, Refused, Segment, Value, row_kind
 from .rows import ROW_TYPES
 from .templates import TEMPLATES
-from .tools import Toolbox, ToolError, typology_versions
+from .tools import SYSTEM_AGENTS, Toolbox, ToolError, typology_versions
 
 PROMPT_ROWS = 50
 RETURN_CHECKS = 20                    # checks named from one return; the rest the agent meets on the next one
@@ -87,6 +87,8 @@ class Prompt:
             return self._hypothesis(case_id, step_id)
         if step["tool"] == "submit_dossier":
             return self._dossier(case_id, ev)
+        if step["tool"] == "propose_override":
+            return self._override(case_id, ev)
         if step["tool"] == "challenge":
             return self._challenged(case_id, ev)
         rt = TOOL_ROWS.get(step["tool"])
@@ -129,6 +131,27 @@ class Prompt:
             return [Segment("returns.hidden")]
         seg = Segment("returns.challenged", (Value("enum", hc["id"], "verdict"),))
         return [seg] if self._fits(case_id, seg) else [Segment("returns.hidden")]
+
+    def _override(self, case_id: str, step_ev: dict) -> list[Segment]:
+        """Step 1 of the override: passed, named by the call that proposed it; or the checks it failed, with no
+        number (3 section 6.3)."""
+        ret = None
+        for e in self.gate.led.case_events(case_id, step_ev["ledger_offset"] + 1):
+            p = e["payload"] or {}
+            if e["type"] == "AgentStepRecorded" and p.get("agent_id") not in SYSTEM_AGENTS:
+                break
+            if e["type"] == "DossierReturned" and p.get("return_kind") == "override":
+                ret = e
+                break
+        if ret is None:
+            seg = Segment("returns.override", (Value("alias", step_ev["id"], "step_id"),))
+            return [seg] if self._fits(case_id, seg) else [Segment("returns.hidden")]
+        out = []
+        for i in range(min(len(ret["payload"]["failed_checks"]), RETURN_CHECKS)):
+            seg = Segment("returns.override_check", (Value("enum", ret["id"], f"failed_checks.{i}.check"),))
+            if self._fits(case_id, seg):
+                out.append(seg)
+        return out or [Segment("returns.hidden")]
 
     def _dossier(self, case_id: str, step_ev: dict) -> list[Segment]:
         """The return written right after this submit, if any."""
