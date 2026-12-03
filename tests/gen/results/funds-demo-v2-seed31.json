@@ -1,5 +1,5 @@
 {
-  "status": "measured_budget_failed",
+  "status": "measured_broad_loop_timing",
   "profile": "demo",
   "seed": 31,
   "seed_use": "tuning_only",
@@ -123,5 +123,6 @@
       "Windows local host; no claim about Linux/server budget",
       "Already exceeds 2s without fund engine; does not prove funds add no cost"
     ]
-  }
+  },
+  "scope_clarification": "Cao clarified 12.T23 measures World/detection/queue in core, not generator+entire CoreRun.day; these broad-loop timings are not exact 12.T23 acceptance and do not block source PR48."
 }
