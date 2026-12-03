@@ -97,8 +97,8 @@ Tầng điều phối ghi `CaseClosed` khi đủ cả ba (chi tiết ở phần 
 | `challenging` | `AgentStepRecorded`, `HypothesisChallenged`, `FindingDerived`, `DossierReturned`, `DossierSubmitted`, `CaseBudgetExhausted` |
 | `sealed_scoring` | Như `investigating` và `challenging` gộp lại, trừ `CaseScopeChanged` vượt trần và `CaseBudgetExhausted`; thêm `InvestigationDecided` |
 | `submitted`, `insufficient`, `fallback_delivered` | `DossierSubmitted` (bản dự phòng), `CaseStatusChanged`, `ConflictCheckPerformed` |
-| `under_review` | `RecordAccessed`, `DossierReviewed`, `DossierQuestionAnswered`, `AgentStepRecorded` (trả lời hỏi), `DispositionRecorded`, `CaseBudgetGranted`, `ActionRequested` (người; hệ thống khi leo thang 48 giờ) |
-| `monitoring` | `RecordAccessed`, `EvidenceRevalidated` |
+| `under_review` | `RecordAccessed`, `DossierReviewed`, `DossierQuestionAnswered`, `AgentStepRecorded` (trả lời hỏi), `DispositionRecorded`, `CaseBudgetGranted`, `ActionRequested` (người; hệ thống khi leo thang 48 giờ), `RevealRequested` (giải tên quá trần, 7 mục 6) |
+| `monitoring` | `RecordAccessed`, `EvidenceRevalidated`, `RevealRequested` |
 | `closed` | `RecordAccessed{audit}`, `ActionRevoked`, `EvidenceRevalidated` |
 | Mọi trạng thái chưa đóng | `EvidenceRevalidated`, `CasesLinked`, `AlertTriaged{merge}`, `PopulationCapReached`; nhóm hành động theo mục 2.4 |
 

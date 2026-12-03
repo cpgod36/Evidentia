@@ -258,10 +258,19 @@ def create_app(make_trial: Callable[[], Trial], policy: DemoPolicy | None = None
             return rv.what_if(trial, person, case_id, body.account)
 
     @app.post("/api/cases/{case_id}/unmask")
-    def unmask(case_id: str, body: UnmaskBody, sid: str | None = Cookie(default=None)):
+    def unmask(case_id: str, body: UnmaskBody, response: Response, sid: str | None = Cookie(default=None)):
         trial, person = sessions.person(sid)
         with trial.lock:
-            return rv.unmask(trial, person, case_id, body.alias, body.reason_code, body.version)
+            got = rv.unmask(trial, person, case_id, body.alias, body.reason_code, body.version)
+        if got.get("pending"):
+            response.status_code = 202                                    # waits for a second person (7 section 6)
+        return got
+
+    @app.post("/api/cases/{case_id}/reveal-requests/{request_id}/approve")
+    def approve_reveal(case_id: str, request_id: str, sid: str | None = Cookie(default=None)):
+        trial, person = sessions.person(sid)
+        with trial.lock:
+            return rv.approve_reveal(trial, person, case_id, request_id)
 
     @app.post("/api/cases/{case_id}/questions")
     def questions(case_id: str, body: QuestionBody, sid: str | None = Cookie(default=None)):

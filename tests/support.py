@@ -101,6 +101,8 @@ def minimal_submission(led: Ledger, spec: EventSpec, over: dict | None = None) -
         p["case_id"] = "case:1"            # a case or a queue item, by its rule
     if spec.name == "CaseClosed":
         p["key_ref"] = "key:CaseOpened:case:1"
+    if spec.name == "RevealRequested":
+        p["requested_by"] = who.id         # a person requests for themselves (its rule)
     for f in spec.fields.values():
         if f.type == EVENT_REF and f.name in p:
             p[f.name] = seed_event(led)

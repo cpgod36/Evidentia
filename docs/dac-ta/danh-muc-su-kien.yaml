@@ -876,9 +876,27 @@ events:
       refs: "list<id> S2"
       purpose: "enum(review,approve_action,answer_question,audit,triage,approve_request) S1"
       reason_code?: "code S1"
+      approved_by?: "id S2"
     rules:
       - "đúng một trong case_id, queue_ref có giá trị; queue_ref khi và chỉ khi purpose = triage (cảnh báo) hoặc approve_request (yêu cầu, báo cáo)"
       - "reason_code chỉ có khi giải tên một đối tác (7 mục 4.2): purpose = review, có case_id, refs đúng một phần tử"
+      - "approved_by chỉ có cùng reason_code, khác reader, và derived_from trỏ tới RevealRequested của reader trên cùng vụ, cùng đối tác, cùng reason_code (giải tên quá reveal_per_case, 7 mục 6)"
+  RevealRequested:
+    group: dieu_tra
+    demo: true
+    family: control
+    by: [human]
+    assert: [attested]
+    key: [request_id]
+    compart: refs
+    payload:
+      request_id: "id S1"
+      case_id: "ref<Case> S2"
+      requested_by: "id S2"
+      unit: "id S2"
+      reason_code: "code S1"
+    rules:
+      - "requested_by là người gửi; ghi khi vụ đã giải đủ reveal_per_case đối tác và unit chưa được giải (7 mục 4.2, 6)"
 
   # ---------- Quyết định (8) ----------
   DossierReviewed:

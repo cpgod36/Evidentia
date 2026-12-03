@@ -1,4 +1,4 @@
-"""Tests generated from the catalogue for all 64 events: 1.T1-1.T5 (part 1 section 10)."""
+"""Tests generated from the catalogue for all 65 events: 1.T1-1.T5 (part 1 section 10)."""
 
 import pytest
 
@@ -11,8 +11,8 @@ CAT = load_catalog()
 EVENTS = sorted(CAT.events)
 
 
-def test_catalogue_has_64_events_and_every_field_is_labelled():
-    assert len(CAT.events) == 64
+def test_catalogue_has_65_events_and_every_field_is_labelled():
+    assert len(CAT.events) == 65
     for e in CAT.events.values():
         for f in e.fields.values():
             assert 0 <= f.s <= 3 and 0 <= f.t <= 3 and f.author in {"system", "external", "agent", "human"}

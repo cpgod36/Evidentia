@@ -21,7 +21,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass
 
-from .canon import canonical, fmt_time
+from .canon import canonical, content_hash, fmt_time
 from .decision import takes_effect
 from .ledger import Identity, Submission
 from .network import recorded_clusters
@@ -432,14 +432,9 @@ def revealed(led, case_id: str) -> set[str]:
             and e["payload"].get("reason_code") is not None for r in e["payload"]["refs"]}
 
 
-def reveal(tb: Toolbox, case_id: str, reader: str, alias: str, reason_code: str, limit: int,
-           version: int | None = None) -> dict:
-    """9.H5, 7 section 4.2: name one counterparty the dossier shows under this reader's pseudonym `alias`.
-    RecordAccessed{refs = [it], reason_code} is written before the name is returned; the population cap counts the
-    counterparty from that record (7 section 4.1). A case names at most `limit` counterparties; naming one already
-    named again does not count twice. Only what this dossier shows can be named: its counterparties and the targets
-    of its drafts."""
-    b = Builder(tb, case_id, version, Viewer(reader))
+def _unit(b: Builder, alias: str) -> str:
+    """The counterparty the viewer of `b` sees as `alias`: one of the dossier's money units or draft targets, never
+    a member of the cluster."""
     try:
         units = {m.unit for m in b.view().money()}
     except ToolError:
@@ -448,7 +443,18 @@ def reveal(tb: Toolbox, case_id: str, reader: str, alias: str, reason_code: str,
     hit = sorted(u for u in units if u not in b.members and b.show(u) == alias)
     if not hit:
         raise RevealRefused("unknown_alias")
-    unit = hit[0]
+    return hit[0]
+
+
+def reveal(tb: Toolbox, case_id: str, reader: str, alias: str, reason_code: str, limit: int,
+           version: int | None = None) -> dict:
+    """9.H5, 7 section 4.2: name one counterparty the dossier shows under this reader's pseudonym `alias`.
+    RecordAccessed{refs = [it], reason_code} is written before the name is returned; the population cap counts the
+    counterparty from that record (7 section 4.1). A case names at most `limit` counterparties; naming one already
+    named again does not count twice. Only what this dossier shows can be named: its counterparties and the targets
+    of its drafts. Past the limit a second person approves first (`request_reveal`, `approve_reveal`)."""
+    b = Builder(tb, case_id, version, Viewer(reader))
+    unit = _unit(b, alias)
     done = revealed(tb.led, case_id)
     if unit not in done and len(done) >= limit:
         raise RevealRefused("reveal_limit")
@@ -459,6 +465,71 @@ def reveal(tb: Toolbox, case_id: str, reader: str, alias: str, reason_code: str,
     return {"alias": alias, "ref": cell(unit, unit),
             "name": holder_text(name, unit) if name else empty(NO_DATA),
             "revealed": cell(len(done | {unit}), unit), "limit": limit}
+
+
+# ---------- past the limit: a second person (7 section 6) ----------
+
+def reveal_requests(led, case_id: str) -> list[dict]:
+    """The case's RevealRequested, each with who approved it: the RecordAccessed{approved_by} that comes from it."""
+    evs = led.case_events(case_id)
+    by = {r: e["payload"]["approved_by"] for e in evs if e["type"] == "RecordAccessed"
+          and e["payload"].get("approved_by") is not None for r in e.get("derived_from", [])}
+    return [{"request_id": e["payload"]["request_id"], "event_id": e["id"], "requested_by": e["payload"]["requested_by"],
+             "unit": e["payload"]["unit"], "reason_code": e["payload"]["reason_code"], "approved_by": by.get(e["id"])}
+            for e in evs if e["type"] == "RevealRequested" and e.get("payload")]
+
+
+def request_reveal(tb: Toolbox, case_id: str, reader: str, alias: str, reason_code: str, limit: int,
+                   version: int | None = None) -> dict:
+    """7 section 6: the case has named `limit` counterparties; naming one more needs a second person. The request
+    is written by the reader (RevealRequested); nothing is named yet. Asking again for the same one while it waits
+    gives the same request."""
+    b = Builder(tb, case_id, version, Viewer(reader))
+    unit = _unit(b, alias)
+    done = revealed(tb.led, case_id)
+    if unit in done or len(done) < limit:
+        raise RevealRefused("within_limit")
+    for r in reveal_requests(tb.led, case_id):
+        if (r["requested_by"], r["unit"], r["approved_by"]) == (reader, unit, None):
+            return {"alias": alias, "pending": True, "request_id": r["request_id"], "limit": limit}
+    rid = "rv:" + content_hash({"case": case_id, "by": reader, "unit": unit,
+                                "at": tb.led.head()["ledger_offset"]})[:24]
+    sub = Submission("RevealRequested", {"request_id": rid, "case_id": case_id, "requested_by": reader, "unit": unit,
+                                         "reason_code": reason_code}, fmt_time(tb.led.clock.now_us()), "attested")
+    tb.led.append([sub], Identity("human", reader, "ui"), {case_id: tb.led.case_head(case_id)})
+    return {"alias": alias, "pending": True, "request_id": rid, "limit": limit}
+
+
+def approve_reveal(tb: Toolbox, case_id: str, approver: str, request_id: str) -> dict:
+    """7 section 6: another person approves one request. RecordAccessed{reader = the requester, approved_by} is
+    written from the request; the requester then names the counterparty as one already named. The approver gets
+    no name: only their own pseudonym of the counterparty."""
+    r = next((x for x in reveal_requests(tb.led, case_id) if x["request_id"] == request_id), None)
+    if r is None:
+        raise RevealRefused("unknown_request")
+    if r["requested_by"] == approver:
+        raise RevealRefused("own_request")
+    b = Builder(tb, case_id, None, Viewer(approver))
+    if r["approved_by"] is None:
+        sub = Submission("RecordAccessed", {"case_id": case_id, "reader": r["requested_by"], "refs": [r["unit"]],
+                                            "purpose": "review", "reason_code": r["reason_code"],
+                                            "approved_by": approver},
+                         fmt_time(tb.led.clock.now_us()), "observed", derived_from=[r["event_id"]])
+        tb.led.append([sub], SYSTEM)
+    return {"request_id": request_id, "approved": True, "approved_by": r["approved_by"] or approver,
+            "alias": b.show(r["unit"])}
+
+
+def requests_for(tb: Toolbox, case_id: str, person: str) -> list[dict]:
+    """What a person on the case sees of the requests: their own, and the others' to approve, each counterparty
+    under this person's own pseudonym."""
+    rows = reveal_requests(tb.led, case_id)
+    if not rows:
+        return []
+    b = Builder(tb, case_id, None, Viewer(person))
+    return [{"request_id": r["request_id"], "mine": r["requested_by"] == person, "requested_by": r["requested_by"],
+             "reason_code": r["reason_code"], "alias": b.show(r["unit"]),
+             "state": "pending" if r["approved_by"] is None else "approved"} for r in rows]
 
 
 def report_draft(tb: Toolbox, case_id: str, reader: str, version: int | None = None) -> dict:
@@ -484,5 +555,6 @@ def report_draft(tb: Toolbox, case_id: str, reader: str, version: int | None = N
                         for m in named]}
 
 
-__all__ = ["BuildError", "RevealRefused", "Viewer", "build", "check_texts", "fence", "holder_text", "open_dossier",
-           "report_draft", "reveal", "revealed", "select_suspicious", "suspicious_claims", "to_bytes"]
+__all__ = ["BuildError", "RevealRefused", "Viewer", "approve_reveal", "build", "check_texts", "fence", "holder_text",
+           "open_dossier", "report_draft", "request_reveal", "requests_for", "reveal", "reveal_requests", "revealed",
+           "select_suspicious", "suspicious_claims", "to_bytes"]
