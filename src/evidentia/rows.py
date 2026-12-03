@@ -56,6 +56,14 @@ ROW_TYPES = {t.name: t for t in (
 READ_ONLY_ROWS = {"R_event", "R_attr", "R_indicator", "R_lookalike"}   # no predicate runs on them
 
 
+def ratio_text(v: Fraction, places: int = 3) -> str:
+    """A ratio as the catalogue writes it: a decimal string, cut down (never up) to `places` digits, so a coverage
+    of 2/3 reads 0.666 and never looks larger than it was."""
+    n = v.numerator * 10 ** places // v.denominator
+    whole, part = divmod(n, 10 ** places)
+    return f"{whole}.{part:0{places}d}".rstrip("0").rstrip(".") if part else str(whole)
+
+
 def jsonable(v):
     """Values as they go into a hash: no floats, fractions as "n/d", dates as ISO."""
     if isinstance(v, Fraction):

@@ -17,12 +17,15 @@ transfer list is empty (9 section 1.4 takes the leaves of claims). No pack is na
 
 from __future__ import annotations
 
+from fractions import Fraction
+
 from .canon import fmt_time
 from .decision import EXPLAINED, FAILED, MET, DecisionPolicy, top_contradictions
 from .detect import policy_in_force
 from .ledger import Identity, Submission
 from .lifecycle import DAY_US, CaseLife
 from .packapi import View
+from .rows import ratio_text
 from .tools import Toolbox, typology_versions
 from .verdict import GModel, boards, situation, verdicts
 
@@ -160,7 +163,8 @@ class Fallback:
         for bd in boards(self.tb, case_id, offset):
             for r in bd.rows:
                 tid, iid = r["indicator_id"].split(":", 1)
-                out.append({"typology_id": tid, "indicator_id": iid, "coverage": r["coverage"] or "1", "evidence": []})
+                cov = ratio_text(Fraction(r["coverage"])) if r["coverage"] else "1"   # score_typology says "n/d"
+                out.append({"typology_id": tid, "indicator_id": iid, "coverage": cov, "evidence": []})
         return out
 
     def _decisive(self, top: dict, board: dict[str, str], sit) -> tuple[list[dict], list[str]]:
