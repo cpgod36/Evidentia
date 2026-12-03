@@ -321,6 +321,30 @@ class OverrideDesk:
             disc.append(row | {"positive": positive})
         return facts, disc
 
+    def refutes(self, case_id: str, claim: dict, cells: list[str]) -> tuple[bool, dict]:
+        """5 section 7.2: an objection to a down flip of the cells `cells` discriminates the other way (6.3): the
+        opposite side is every legitimate type, keeping the clusters where j is met; the supported side is the
+        suspicious types. It refutes when it does so on at least one cell. Returns the measurements as well, for the
+        checker's own step."""
+        off = self._head()
+        period = self.refset.period_days
+        light = self.ck._light(self.ck._index())
+        try:
+            tpl = normalise(claim, light, Frame(self.tb, case_id, off, period), self.ck.reg)
+        except NotNormal as e:
+            return False, {"not_normal": e.args[0] if e.args else "not_normal"}
+        age = age_of(self.tb, case_id, off, period)
+        legit, suspect = self.refset.side("legit"), self.refset.side("suspect")
+        out: dict = {}
+        for j in cells:
+            t, _, i = j.partition(":")
+            opp = counts(tpl, {x: self.refset.clusters(x) for x in legit}, age, self.ck.reg, period, self.ck.policy,
+                         indicator_met(self.tb.packs, t, i), self.tb.packs)
+            sup = counts(tpl, {x: self.refset.clusters(x) for x in suspect}, age, self.ck.reg, period, self.ck.policy,
+                         None, self.tb.packs)
+            out[j] = {"opposite": _pairs(opp), "supported": _pairs(sup), "ok": discriminates(opp, sup, self.policy)}
+        return any(x["ok"] for x in out.values()), {"cells": out}
+
     def _supported(self, o: dict, hid: str | None, la, packs: Packs) -> list[str] | None:
         """6.3: the types of the look-alike; for an indicator, those of the legitimate hypothesis it belongs to.
         novel_legit has none (5.2)."""

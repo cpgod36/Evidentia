@@ -423,3 +423,14 @@ def test_7_4_a_down_flip_that_passed_step_1_has_no_effect_until_the_challenger_l
     assert [o["direction"] for o in d["overrides"]] == ["down"]
     row = next(r for r in d["indicator_table"] if f"{r['typology_id']}:{r['indicator_id']}" == met[0])
     assert row["state"] == "met"                                                 # not_run: it does not take effect
+
+
+def test_5_T27_an_agent_reading_the_case_does_not_see_the_checkers_measurements(desk, c, monkeypatch):
+    via_runtime(c, up_ready(c, desk, monkeypatch))
+    for role in ("investigator", "challenger"):
+        got = c.w.gate.tb.call(agent_id=f"agent:{role}", agent_version="v1", case_id=c.w.case, tool="get_case",
+                               params={}, role=role)
+        mine = [r["payload"] for r in got["rows"] if r["type"] == "AgentStepRecorded"]
+        checks = [p for p in mine if p["tool"] == CHECK]
+        assert checks and all("input" not in p for p in checks)                   # 5.Q7: only the checker reads it
+        assert any("input" in p for p in mine if p["agent_id"] not in ("validator", "core"))   # the agents' own stay

@@ -222,3 +222,97 @@ def test_7_1_a_funded_by_under_the_worst_staging_traces_the_payouts_of_the_broad
     assert "party:q2" not in {r["payee_unit"] for r in plain.rows}
     assert "party:q2" in {r["payee_unit"] for r in staged.rows}                         # ext's payouts too
     assert tb.led.db.execute("SELECT COUNT(*), MAX(version) FROM projections").fetchone() == kept
+
+
+# ---------- 7.2: objections ----------
+
+def objected(c, monkeypatch, table, amount=None, mandatory="pass", target=None):
+    """A down flip past step 1 and a mandatory test that passes; then the challenger objects with one claim,
+    measured on `table`."""
+    cell, t = down_flip(c, monkeypatch)
+    monkeypatch.setattr(sm, "mandatory", lambda *a: mandatory)
+    counted = Counts(table)
+    monkeypatch.setattr(ov, "counts", counted)
+    c.turn("propose_hypothesis", kind="typology", typology_id="ponzi", claims=[c.claim(c.total // 2)])
+    assert c.submit(override_ids=[c.w.alias(t.step_id)]).outcome == "ok"
+    c.w.run.co.tick(c.w.case)
+    o = {"override": target or c.w.alias(t.step_id), "claim": c.claim(amount or c.total // 4)}
+    return cell, counted, c.turn("challenge", role="challenger", objections=[o])
+
+
+REFUTES = {"L1_hui_thuong": (0, 30), "L6_startup": (0, 30), "P1": (20, 30), "P2": (0, 30)}
+
+
+def test_7_2_a_valid_objection_refutes_the_down_flip(desk, c, monkeypatch):
+    cell, counted, t = objected(c, monkeypatch, REFUTES)
+    assert t.outcome == "ok"
+    p = challenge_of(c)
+    [v] = p["override_verdicts"]
+    [obj] = p["objections"]
+    assert v["status"] == "refuted" and v["objection_refs"] == [obj["id"]] and p["verdict"] == "fail"
+    th = obj["claim"]["expr"]["threshold"]
+    assert obj["kind"] == "claim" and isinstance(th, int) and c.total // 5 < th <= c.total // 4   # the real scale
+    assert (["L1_hui_thuong", "L6_startup"], True) in counted.calls          # legitimate, where j is met
+    assert (["P1", "P2"], False) in counted.calls                             # the types of m
+    rec = mandatory_steps(c)[v["mandatory_test_ref"]]
+    assert [x["valid"] for x in rec["objections"]] == [True] and rec["objections"][0]["cells"][cell]["ok"]
+
+
+def test_5_T22_an_objection_that_replays_true_but_does_not_discriminate_has_no_effect(desk, c, monkeypatch):
+    cell, _, t = objected(c, monkeypatch, {})
+    assert t.outcome == "ok"
+    p = challenge_of(c)
+    [v] = p["override_verdicts"]
+    assert v["status"] == STANDS and v["objection_refs"] == [] and len(p["objections"]) == 1
+    [d] = submitted(c)
+    assert row(d, cell)["state"] == "explained"
+
+
+def test_5_T8_an_objection_true_on_every_hui_ring_does_not_refute_a_hui_down_flip(desk, c, monkeypatch):
+    table = {"L1_hui_thuong": (30, 30), "L6_startup": (1, 30), "P1": (30, 30), "P2": (30, 30)}
+    _, _, t = objected(c, monkeypatch, table)
+    [v] = challenge_of(c)["override_verdicts"]
+    assert t.outcome == "ok" and v["status"] == STANDS                       # measured per type: hui at 100%
+
+
+def test_5_T21_an_objection_that_does_not_hold_is_refused_and_counts_against_the_challenger(desk, c, monkeypatch):
+    _, _, t = objected(c, monkeypatch, REFUTES, amount=c.total * 2)
+    assert t.outcome == "semantic" and t.code == "objection_false"
+    assert not c.events("HypothesisChallenged") and c.status == "challenging"
+
+
+def test_7_2_an_objection_names_a_down_flip_of_the_dossier(desk, c, monkeypatch):
+    _, _, t = objected(c, monkeypatch, REFUTES, target="nothing")
+    assert t.outcome == "semantic" and t.code == "objection_target"
+
+
+def test_7_3_a_failed_mandatory_test_comes_before_a_refuting_objection(desk, c, monkeypatch):
+    objected(c, monkeypatch, REFUTES, mandatory="failed")
+    [v] = challenge_of(c)["override_verdicts"]
+    assert v["status"] == FAILED_MANDATORY and v["objection_refs"]           # still shown
+
+
+def test_7_2_an_objection_to_an_up_flip_is_not_taken(desk, c, monkeypatch):
+    t = via_runtime(c, up_ready(c, desk, monkeypatch))
+    c.turn("propose_hypothesis", kind="novel_legit", explains=["ponzi:I1"], claims=[c.claim(c.total // 3)])
+    c.turn("propose_hypothesis", kind="typology", typology_id="ponzi", claims=[c.claim(c.total // 2)])
+    assert c.submit(override_ids=[c.w.alias(t.step_id)]).outcome == "ok"
+    c.w.run.co.tick(c.w.case)
+    o = {"override": c.w.alias(t.step_id), "claim": c.claim(c.total // 4)}
+    got = c.turn("challenge", role="challenger", objections=[o])
+    assert got.outcome == "semantic" and got.code == "objection_target"
+
+
+def test_7_2_the_same_objection_twice_is_one_objection(desk, c, monkeypatch):
+    _, t = down_flip(c, monkeypatch)
+    monkeypatch.setattr(sm, "mandatory", lambda *a: "pass")
+    monkeypatch.setattr(ov, "counts", Counts(REFUTES))
+    c.turn("propose_hypothesis", kind="typology", typology_id="ponzi", claims=[c.claim(c.total // 2)])
+    assert c.submit(override_ids=[c.w.alias(t.step_id)]).outcome == "ok"
+    c.w.run.co.tick(c.w.case)
+    o = {"override": c.w.alias(t.step_id), "claim": c.claim(c.total // 4)}
+    c.turn("challenge", role="challenger", objections=[o, dict(o)])
+    p = challenge_of(c)
+    [v] = p["override_verdicts"]
+    assert len(p["objections"]) == 1 and len(v["objection_refs"]) == 1
+    assert len(mandatory_steps(c)[v["mandatory_test_ref"]]["objections"]) == 1

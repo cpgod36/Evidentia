@@ -91,7 +91,9 @@ def test_5_7_nothing_to_challenge_before_a_dossier_passed(c, monkeypatch):
 
 
 @pytest.mark.parametrize("params", [{"verdict": "pass"}, {"top_contradictions": "x"},
-                                    {"missing_evidence": ["a", "a"]}, {"objections": []}])
+                                    {"missing_evidence": ["a", "a"]},
+                                    {"objections": [{"override": "o", "claim": {}, "note": "prose"}]},
+                                    {"objections": [{"override": "o"}]}, {"objections": {"override": "o"}}])
 def test_5_7_2_the_challenger_says_no_verdict_and_writes_no_prose(params):
     with pytest.raises(ToolError):
         challenge_shape(params)
