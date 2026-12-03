@@ -43,6 +43,7 @@ from .models import model_turn
 from .projection import ALIAS_RE, PERIOD_COLS, TIME_COLS, Projection
 from .prompt import Prompt
 from .rows import ROW_TYPES
+from .submit import challenge_shape
 from .templates import TEMPLATES
 from .tools import ToolError
 
@@ -328,8 +329,13 @@ class Runtime:
                                                    phase=phase, **p)
                 return Turn("ok" if got["passed"] else "returned", got["step_id"], tool)
             if tool == "challenge":
+                p = challenge_shape(params)
+                steps = {s["step_id"]: s["tool"] for s in self.tb.steps(case_id)}
+                for x in p["objections"]:
+                    [x["claim"]] = claims_back([x["claim"]], proj, lambda ref: steps.get(ref) if isinstance(ref, str)
+                                               else None, self.writer.ck.reg)
                 got = self.writer.challenge(agent_id=agent_id, agent_version=version, case_id=case_id,
-                                            params=params, phase=phase)
+                                            params=p, phase=phase)
                 return Turn("ok", got["step_id"], tool)
             got = self.writer.submit_dossier(agent_id=agent_id, agent_version=version, case_id=case_id,
                                              params=params, phase=phase)

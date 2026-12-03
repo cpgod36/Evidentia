@@ -114,8 +114,9 @@ def shape(params: dict) -> dict:
 
 
 def challenge_shape(params: dict) -> dict:
-    """The challenger's fields: ids only. Objections come with the overrides they object to (6.3, 7.2)."""
-    if not isinstance(params, dict) or set(params) - {"top_contradictions", "missing_evidence"}:
+    """The challenger's fields: ids, and objections (7.2), each a claim against one override of the dossier, named
+    by its id or by the call that proposed it. No verdict and no status: the core computes them (5.Q6)."""
+    if not isinstance(params, dict) or set(params) - {"top_contradictions", "missing_evidence", "objections"}:
         raise ToolError("semantic", "schema")
     out = {}
     for k in ("top_contradictions", "missing_evidence"):
@@ -123,6 +124,12 @@ def challenge_shape(params: dict) -> dict:
         if not isinstance(v, list) or not all(isinstance(x, str) for x in v) or len(set(v)) != len(v):
             raise ToolError("semantic", "schema")
         out[k] = list(v)
+    objs = params.get("objections", [])
+    if not isinstance(objs, list) or not all(isinstance(x, dict) and set(x) == {"override", "claim"}
+                                             and isinstance(x["override"], str) and isinstance(x["claim"], dict)
+                                             for x in objs):
+        raise ToolError("semantic", "schema")
+    out["objections"] = [dict(x) for x in objs]
     return out
 
 
@@ -419,16 +426,19 @@ class Submitter:
         if missing != p["missing_evidence"]:
             report.append({"field": "missing_evidence", "said": p["missing_evidence"], "set": missing})
         recs, _ = self._overrides(case_id, sp["override_ids"])
-        tests = [self._mandatory(case_id, off, r, phase) for r in recs]
+        objections, against = self._objections(case_id, off, recs, p["objections"])
+        tests = [self._mandatory(case_id, off, r, phase, against.get(r["override_id"], [])) for r in recs]
         verdict = challenge_verdict((d, st) for d, st, _ in tests)
         step = self.ck._record(agent_id, agent_version, case_id, CHALLENGE, p,
                                {"verdict": verdict, "report": report}, phase)
         ev = next(e for e in reversed(self._events(case_id)) if e["type"] == "AgentStepRecorded"
                   and e["payload"]["step_id"] == step["step_id"])
         hc = {"hypothesis_id": front["top_hypothesis"], "case_id": case_id, "round": life.counters["round"],
-              "verdict": verdict, "objections": [], "tests_run": [ref for _, _, ref in tests],
+              "verdict": verdict, "objections": objections, "tests_run": [ref for _, _, ref in tests],
               "override_verdicts": [{"override_id": r["override_id"], "status": st, "mandatory_test_ref": ref,
-                                     "objection_refs": []} for r, (_, st, ref) in zip(recs, tests, strict=True)],
+                                     "objection_refs": [x["id"] for x in against.get(r["override_id"], [])
+                                                        if x["valid"]]}
+                                    for r, (_, st, ref) in zip(recs, tests, strict=True)],
               "top_contradictions": top, "missing_evidence": missing, "challenger_model": agent_version}
         self._append(case_id, Submission("HypothesisChallenged", hc, fmt_time(self.led.clock.now_us()), "inferred",
                                          derived_from=[ev["id"]]), self.ck._who(agent_id))
@@ -437,7 +447,36 @@ class Submitter:
             handed = self.hand_in(self.led.life(case_id), agent_id, top)
         return {"step_id": step["step_id"], "verdict": verdict, "report": report, "handed_in": handed is not None}
 
-    def _mandatory(self, case_id: str, offset: int, r: dict, phase: str) -> tuple[str, str, str]:
+    def _objections(self, case_id: str, offset: int, recs: list[dict], objs: list[dict]
+                    ) -> tuple[list[dict], dict[str, list[dict]]]:
+        """7.2, before anything is written: each objection names a down flip of the dossier and its claim holds at
+        the dossier offset, or the challenge is refused (a semantic error of the challenger, 5.T21). Then whether it
+        discriminates the other way (6.3); one that does not has no effect (5.T22). An objection defends the
+        suspicious side, so a tainted claim may stand. The objections as written, and per override what was
+        measured."""
+        by = {r["override_id"]: r for r in recs} | {r["proposal"]: r for r in recs}
+        written: list[dict] = []
+        against: dict[str, list[dict]] = {}
+        for x in objs:
+            r = by.get(x["override"])
+            if r is None or r["override"]["direction"] != DOWN:
+                raise ToolError("semantic", "objection_target")
+            v = self.ck.at_dossier(case_id, x["claim"], offset, Context())
+            if v.state is None:
+                raise ToolError("semantic", "objection_schema")
+            if v.state != TRUE or v.errors:
+                raise ToolError("semantic", "objection_false")
+            mine = against.setdefault(r["override_id"], [])
+            if any(y["id"] == v.claim_id for y in mine):
+                continue
+            valid, measured = self.desk.refutes(case_id, x["claim"], list(r["explains"]))
+            mine.append({"id": v.claim_id, "valid": valid, "tainted": v.tainted} | measured)
+            if all(y["id"] != v.claim_id for y in written):
+                written.append({"id": v.claim_id, "kind": "claim", "claim": x["claim"]})
+        return written, against
+
+    def _mandatory(self, case_id: str, offset: int, r: dict, phase: str, objections: list[dict] | None = None
+                   ) -> tuple[str, str, str]:
         """7.1, run by the core for one override of the dossier: (direction, status, the validator's step).
 
         Down: (a) every claim under the worst staging, at the standard params and the window moved one period each
@@ -469,9 +508,10 @@ class Submitter:
             rec["look_alikes"] = {la.id: la.id in sit.standing for la in sorted(sit.look_alikes.values(),
                                                                                 key=lambda x: x.id)
                                   if la.explains & raised}
-        st = status(o.direction, ran, result, False)        # 7.2 objections: not taken yet
-        step = self.ck._record("validator", "core", case_id, MANDATORY, rec | {"result": result, "status": st}, {},
-                               phase)
+        objections = objections or []
+        st = status(o.direction, ran, result, any(x["valid"] for x in objections))
+        step = self.ck._record("validator", "core", case_id, MANDATORY,
+                               rec | {"result": result, "status": st, "objections": objections}, {}, phase)
         return o.direction, st, step["step_id"]
 
 

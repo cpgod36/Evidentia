@@ -664,6 +664,8 @@ class Toolbox:
                     continue
                 if role == "challenger" and f.author in PROSE_AUTHORS and f.type.kind == "prim" and f.type.name == "text":
                     continue                                       # 3.T34: the challenger does not get the investigator's prose
+                if k == "input" and ev["type"] == "AgentStepRecorded" and ev["payload"].get("agent_id") in SYSTEM_AGENTS:
+                    continue                                       # 5.Q7, 5.T27: the checker's measurements stay its own
                 payload[k] = v
             rows.append({"offset": ev["ledger_offset"], "type": ev["type"], "id": ev["id"], "payload": payload})
         return rows, {}, 0
