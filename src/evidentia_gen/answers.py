@@ -5,30 +5,131 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Literal
 
+import yaml
+
 from evidentia.canon import canonical, sha256_hex
 
 SeedUse = Literal["tuning", "report"]
+WorldProfile = Literal["full", "demo"]
+HypothesisKind = Literal["typology", "look_alike", "novel_legit", "unclassified", "no_match"]
+ScenarioId = str
 
 MANIFEST_VERSION = 1
 VALID_SEED_USES = frozenset({"tuning", "report"})
+VALID_ENTITY_REF_PREFIXES = ("party:", "acc:")
 ANSWERS_FILENAME = "answers.json"
 SEAL_FILENAME = "answers.sha256"
-DEFAULT_CODE_ROOT = Path(__file__).resolve().parents[2]
 _HEX_CHARS = frozenset("0123456789abcdef")
+_VERDICT_KIND_RE = re.compile(r"hypothesis_kind:\s*enum\(([^)]+)\)")
+
+# Frozen v1 fallback used only when packaged in a wheel without docs/dac-ta/.
+_WHEEL_FALLBACK_HYPOTHESIS_KINDS = frozenset(
+    {"typology", "look_alike", "novel_legit", "unclassified", "no_match"}
+)
+_WHEEL_FALLBACK_PROFILES = frozenset({"full", "demo"})
+_WHEEL_FALLBACK_SCENARIO_IDS = frozenset(f"K{i}" for i in range(1, 15))
 
 
 class ProtectedPathError(ValueError):
-    """Raised when an answer output path resolves inside a protected code root."""
+    """Raised when an answer output path is unsafe or protected code roots cannot be verified."""
 
 
 class AnswerTamperError(ValueError):
     """Raised when a sealed answer manifest or its SHA-256 seal fails verification."""
+
+
+def discover_code_root(start: Path | None = None) -> Path | None:
+    """Locate the repository root via pyproject.toml, or return None when running from a wheel."""
+    anchor = Path(__file__ if start is None else start).resolve()
+    search_from = anchor if anchor.is_dir() else anchor.parent
+    for candidate in (search_from, *search_from.parents):
+        if (candidate / "pyproject.toml").is_file():
+            return candidate
+    return None
+
+
+def _parse_verdict_hypothesis_kinds(catalog_data: Any) -> frozenset[str]:
+    if not isinstance(catalog_data, Mapping):
+        raise TypeError("event catalog YAML root must be a mapping")
+    types_map = catalog_data.get("types")
+    if not isinstance(types_map, Mapping) or "Verdict" not in types_map:
+        raise ValueError("event catalog YAML must define types.Verdict")
+    verdict_spec = types_map["Verdict"]
+    if not isinstance(verdict_spec, str):
+        raise TypeError("types.Verdict in event catalog YAML must be a string")
+    match = _VERDICT_KIND_RE.search(verdict_spec)
+    if match is None:
+        raise ValueError("types.Verdict does not declare hypothesis_kind enum(...)")
+    kinds = frozenset(part.strip() for part in match.group(1).split(",") if part.strip())
+    if not kinds:
+        raise ValueError("types.Verdict hypothesis_kind enum is empty")
+    return kinds
+
+
+def _parse_scenario_spec(spec_data: Any) -> tuple[frozenset[str], frozenset[str]]:
+    if not isinstance(spec_data, Mapping):
+        raise TypeError("scenario specification YAML root must be a mapping")
+    raw_profiles = spec_data.get("profiles")
+    if not isinstance(raw_profiles, Mapping) or not raw_profiles:
+        raise ValueError("scenario specification YAML must define non-empty profiles")
+    raw_scenarios = spec_data.get("scenarios")
+    if not isinstance(raw_scenarios, Mapping) or not raw_scenarios:
+        raise ValueError("scenario specification YAML must define non-empty scenarios")
+    profiles = frozenset(str(key) for key in raw_profiles)
+    scenarios = frozenset(str(key) for key in raw_scenarios)
+    return scenarios, profiles
+
+
+def load_normative_schema(
+    *,
+    catalog_path: Path | str | None = None,
+    specification_path: Path | str | None = None,
+) -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
+    """Load Verdict hypothesis kinds, scenario IDs, and world profiles from normative YAML files."""
+    repo_root = discover_code_root()
+    if catalog_path is None:
+        if repo_root is None:
+            raise FileNotFoundError("cannot locate docs/dac-ta/danh-muc-su-kien.yaml outside source repository")
+        resolved_catalog = repo_root / "docs" / "dac-ta" / "danh-muc-su-kien.yaml"
+    else:
+        resolved_catalog = Path(catalog_path)
+
+    if specification_path is None:
+        if repo_root is None:
+            raise FileNotFoundError("cannot locate docs/dac-ta/kich-ban.yaml outside source repository")
+        resolved_spec = repo_root / "docs" / "dac-ta" / "kich-ban.yaml"
+    else:
+        resolved_spec = Path(specification_path)
+
+    catalog_data = yaml.safe_load(resolved_catalog.read_text(encoding="utf-8"))
+    spec_data = yaml.safe_load(resolved_spec.read_text(encoding="utf-8"))
+    hypothesis_kinds = _parse_verdict_hypothesis_kinds(catalog_data)
+    scenario_ids, profiles = _parse_scenario_spec(spec_data)
+    return hypothesis_kinds, scenario_ids, profiles
+
+
+def _init_normative_constants() -> tuple[Path | None, frozenset[str], frozenset[str], frozenset[str]]:
+    repo_root = discover_code_root()
+    if repo_root is not None:
+        catalog_file = repo_root / "docs" / "dac-ta" / "danh-muc-su-kien.yaml"
+        spec_file = repo_root / "docs" / "dac-ta" / "kich-ban.yaml"
+        if catalog_file.is_file() and spec_file.is_file():
+            kinds, scenarios, profiles = load_normative_schema(
+                catalog_path=catalog_file,
+                specification_path=spec_file,
+            )
+            return repo_root, kinds, scenarios, profiles
+    return repo_root, _WHEEL_FALLBACK_HYPOTHESIS_KINDS, _WHEEL_FALLBACK_SCENARIO_IDS, _WHEEL_FALLBACK_PROFILES
+
+
+DEFAULT_CODE_ROOT, VALID_HYPOTHESIS_KINDS, VALID_SCENARIO_IDS, VALID_PROFILES = _init_normative_constants()
 
 
 def _validate_non_empty_str(value: Any, name: str) -> str:
@@ -63,6 +164,21 @@ def _validate_id_sequence(values: Any, name: str) -> tuple[str, ...]:
         seen.add(text)
         items.append(text)
     return tuple(items)
+
+
+def _validate_ledger_entity_ids(values: Any, name: str) -> tuple[str, ...]:
+    items = _validate_id_sequence(values, name)
+    if not items:
+        raise ValueError(f"{name} must contain at least one ledger reference ('party:...' or 'acc:...')")
+    for idx, item in enumerate(items):
+        if any(ch.isspace() for ch in item):
+            raise ValueError(f"{name}[{idx}] must not contain whitespace: {item!r}")
+        matched_prefix = next((prefix for prefix in VALID_ENTITY_REF_PREFIXES if item.startswith(prefix)), None)
+        if matched_prefix is None or len(item) == len(matched_prefix):
+            raise ValueError(
+                f"{name}[{idx}] must be a ledger reference prefixed with 'party:' or 'acc:', got {item!r}"
+            )
+    return items
 
 
 def _freeze_json_value(value: Any, path: str) -> Any:
@@ -115,19 +231,65 @@ def _reject_float(token: str) -> Any:
 
 
 @dataclass(frozen=True, slots=True)
+class ExpectedTop:
+    """Typed Verdict.top conclusion matching danh-muc-su-kien.yaml."""
+
+    hypothesis_kind: HypothesisKind
+    id: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.hypothesis_kind, str):
+            raise TypeError(f"hypothesis_kind must be a str, got {type(self.hypothesis_kind).__name__}")
+        if self.hypothesis_kind not in VALID_HYPOTHESIS_KINDS:
+            raise ValueError(
+                f"hypothesis_kind must be one of {sorted(VALID_HYPOTHESIS_KINDS)}, got {self.hypothesis_kind!r}"
+            )
+        object.__setattr__(self, "id", _validate_non_empty_str(self.id, "expected_top.id"))
+
+    def to_dict(self) -> dict[str, str]:
+        """Return a canonical JSON-serializable dict matching Verdict.top."""
+        return {
+            "hypothesis_kind": self.hypothesis_kind,
+            "id": self.id,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> ExpectedTop:
+        """Build and validate an ExpectedTop from a mapping."""
+        if not isinstance(data, Mapping):
+            raise TypeError(f"expected_top must be a mapping, got {type(data).__name__}")
+        allowed = {"hypothesis_kind", "id"}
+        unknown = set(data.keys()) - allowed
+        if unknown:
+            raise ValueError(f"unknown keys in expected_top: {sorted(unknown)}")
+        for required in ("hypothesis_kind", "id"):
+            if required not in data:
+                raise ValueError(f"missing required key in expected_top: {required}")
+        return cls(hypothesis_kind=data["hypothesis_kind"], id=data["id"])
+
+
+@dataclass(frozen=True, slots=True)
 class AnswerCase:
     """Validated synthetic case record inside an answer manifest."""
 
     case_id: str
-    label: str
-    entity_ids: tuple[str, ...] = ()
+    scenario_id: ScenarioId
+    expected_top: ExpectedTop
+    started_at: int
+    entity_ids: tuple[str, ...]
     decisive_event_ids: tuple[str, ...] = ()
     details: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "case_id", _validate_non_empty_str(self.case_id, "case_id"))
-        object.__setattr__(self, "label", _validate_non_empty_str(self.label, "label"))
-        object.__setattr__(self, "entity_ids", _validate_id_sequence(self.entity_ids, "entity_ids"))
+        if not isinstance(self.scenario_id, str):
+            raise TypeError(f"scenario_id must be a str, got {type(self.scenario_id).__name__}")
+        if self.scenario_id not in VALID_SCENARIO_IDS:
+            raise ValueError(f"scenario_id must be one of {sorted(VALID_SCENARIO_IDS)}, got {self.scenario_id!r}")
+        if not isinstance(self.expected_top, ExpectedTop):
+            raise TypeError(f"expected_top must be an ExpectedTop, got {type(self.expected_top).__name__}")
+        object.__setattr__(self, "started_at", _validate_int(self.started_at, "started_at", minimum=0))
+        object.__setattr__(self, "entity_ids", _validate_ledger_entity_ids(self.entity_ids, "entity_ids"))
         object.__setattr__(
             self,
             "decisive_event_ids",
@@ -142,7 +304,9 @@ class AnswerCase:
             "decisive_event_ids": list(self.decisive_event_ids),
             "details": _thaw_json_value(self.details),
             "entity_ids": list(self.entity_ids),
-            "label": self.label,
+            "expected_top": self.expected_top.to_dict(),
+            "scenario_id": self.scenario_id,
+            "started_at": self.started_at,
         }
 
     @classmethod
@@ -150,17 +314,27 @@ class AnswerCase:
         """Build and validate an AnswerCase from a mapping."""
         if not isinstance(data, Mapping):
             raise TypeError(f"case record must be a mapping, got {type(data).__name__}")
-        allowed = {"case_id", "label", "entity_ids", "decisive_event_ids", "details"}
+        allowed = {
+            "case_id",
+            "scenario_id",
+            "expected_top",
+            "started_at",
+            "entity_ids",
+            "decisive_event_ids",
+            "details",
+        }
         unknown = set(data.keys()) - allowed
         if unknown:
             raise ValueError(f"unknown keys in case record: {sorted(unknown)}")
-        for required in ("case_id", "label"):
+        for required in ("case_id", "scenario_id", "expected_top", "started_at", "entity_ids"):
             if required not in data:
                 raise ValueError(f"missing required key in case record: {required}")
         return cls(
             case_id=data["case_id"],
-            label=data["label"],
-            entity_ids=data.get("entity_ids", ()),
+            scenario_id=data["scenario_id"],
+            expected_top=ExpectedTop.from_dict(data["expected_top"]),
+            started_at=data["started_at"],
+            entity_ids=data["entity_ids"],
             decisive_event_ids=data.get("decisive_event_ids", ()),
             details=data.get("details", {}),
         )
@@ -168,10 +342,12 @@ class AnswerCase:
 
 @dataclass(frozen=True, slots=True)
 class AnswerManifest:
-    """Versioned, deterministic ground-truth manifest for one generator run."""
+    """Versioned, deterministic ground-truth manifest bound to one generator ledger."""
 
     seed: int
     seed_use: SeedUse
+    profile: WorldProfile
+    ledger_head_hash: str
     generator_version: str
     cases: tuple[AnswerCase, ...] = ()
     manifest_version: int = MANIFEST_VERSION
@@ -183,6 +359,11 @@ class AnswerManifest:
             raise TypeError(f"seed_use must be a str, got {type(self.seed_use).__name__}")
         if self.seed_use not in VALID_SEED_USES:
             raise ValueError(f"seed_use must be one of {sorted(VALID_SEED_USES)}, got {self.seed_use!r}")
+        if not isinstance(self.profile, str):
+            raise TypeError(f"profile must be a str, got {type(self.profile).__name__}")
+        if self.profile not in VALID_PROFILES:
+            raise ValueError(f"profile must be one of {sorted(VALID_PROFILES)}, got {self.profile!r}")
+        ledger_head = _parse_sha256_hex(self.ledger_head_hash, "ledger_head_hash")
         gen_version = _validate_non_empty_str(self.generator_version, "generator_version")
         manifest_ver = _validate_int(self.manifest_version, "manifest_version", minimum=1)
         if manifest_ver != MANIFEST_VERSION:
@@ -201,6 +382,7 @@ class AnswerManifest:
             validated_cases.append(item)
 
         object.__setattr__(self, "seed", seed)
+        object.__setattr__(self, "ledger_head_hash", ledger_head)
         object.__setattr__(self, "generator_version", gen_version)
         object.__setattr__(self, "manifest_version", manifest_ver)
         object.__setattr__(self, "cases", tuple(validated_cases))
@@ -211,8 +393,10 @@ class AnswerManifest:
         return {
             "cases": [case.to_dict() for case in self.cases],
             "generator_version": self.generator_version,
+            "ledger_head_hash": self.ledger_head_hash,
             "manifest_version": self.manifest_version,
             "metadata": _thaw_json_value(self.metadata),
+            "profile": self.profile,
             "seed": self.seed,
             "seed_use": self.seed_use,
         }
@@ -234,6 +418,8 @@ class AnswerManifest:
             "manifest_version",
             "seed",
             "seed_use",
+            "profile",
+            "ledger_head_hash",
             "generator_version",
             "metadata",
             "cases",
@@ -241,7 +427,16 @@ class AnswerManifest:
         unknown = set(data.keys()) - allowed
         if unknown:
             raise ValueError(f"unknown keys in manifest: {sorted(unknown)}")
-        for required in ("manifest_version", "seed", "seed_use", "generator_version", "cases"):
+        required_keys = (
+            "manifest_version",
+            "seed",
+            "seed_use",
+            "profile",
+            "ledger_head_hash",
+            "generator_version",
+            "cases",
+        )
+        for required in required_keys:
             if required not in data:
                 raise ValueError(f"missing required key in manifest: {required}")
         raw_cases = data["cases"]
@@ -251,6 +446,8 @@ class AnswerManifest:
         return cls(
             seed=data["seed"],
             seed_use=data["seed_use"],
+            profile=data["profile"],
+            ledger_head_hash=data["ledger_head_hash"],
             generator_version=data["generator_version"],
             cases=cases,
             manifest_version=data["manifest_version"],
@@ -280,19 +477,40 @@ def _coerce_dir_path(value: Path | str, name: str) -> Path:
     raise TypeError(f"{name} must be a Path or str, got {type(value).__name__}")
 
 
+def _resolve_protected_roots(protected_roots: Sequence[Path | str]) -> list[Path]:
+    if isinstance(protected_roots, (str, bytes, bytearray)) or not isinstance(protected_roots, Sequence):
+        raise TypeError("protected_roots must be a sequence of paths")
+
+    roots: list[Path] = []
+    discovered = discover_code_root()
+    if discovered is not None:
+        roots.append(discovered)
+
+    for idx, item in enumerate(protected_roots):
+        candidate = _coerce_dir_path(item, f"protected_roots[{idx}]")
+        resolved_candidate = candidate.resolve()
+        if not resolved_candidate.exists() or not resolved_candidate.is_dir():
+            raise ProtectedPathError(
+                f"protected_roots[{idx}] must be an existing directory: {str(candidate)!r}"
+            )
+        roots.append(candidate)
+
+    if not roots:
+        raise ProtectedPathError(
+            "cannot determine protected code root outside a repository with pyproject.toml; "
+            "pass explicit protected_roots"
+        )
+    return roots
+
+
 def validate_output_dir(
     output_dir: Path | str,
     *,
     protected_roots: Sequence[Path | str] = (),
 ) -> Path:
-    """Resolve output_dir and forbid any path inside protected code roots."""
+    """Resolve output_dir and forbid any path inside protected code roots (fail-closed)."""
     raw_path = _coerce_dir_path(output_dir, "output_dir")
-    if isinstance(protected_roots, (str, bytes, bytearray)) or not isinstance(protected_roots, Sequence):
-        raise TypeError("protected_roots must be a sequence of paths")
-
-    roots = [DEFAULT_CODE_ROOT]
-    for idx, item in enumerate(protected_roots):
-        roots.append(_coerce_dir_path(item, f"protected_roots[{idx}]"))
+    roots = _resolve_protected_roots(protected_roots)
 
     lexical_out = Path(os.path.abspath(raw_path))
     resolved_out = raw_path.resolve()
@@ -339,15 +557,25 @@ def seal_answers(
             raise FileExistsError(f"refusing to overwrite existing answer artifact: {existing}")
 
     created_manifest = False
+    created_seal = False
     try:
         with manifest_path.open("xb") as handle:
+            created_manifest = True
             handle.write(payload)
-        created_manifest = True
         with seal_path.open("xb") as handle:
+            created_seal = True
             handle.write(seal_payload)
-    except FileExistsError:
+    except BaseException:
+        if created_seal:
+            try:
+                seal_path.unlink(missing_ok=True)
+            except OSError:
+                pass
         if created_manifest:
-            manifest_path.unlink(missing_ok=True)
+            try:
+                manifest_path.unlink(missing_ok=True)
+            except OSError:
+                pass
         raise
 
     return SealedAnswerRef(

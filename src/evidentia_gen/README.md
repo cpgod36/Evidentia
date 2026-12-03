@@ -338,3 +338,34 @@ sẽ chuyển profile xuống lớp này. T19/T20 còn chờ K1/K11. Số nghi�
 T18 kiểm thực tế 1.000 khách qua đủ 20 tuần và hash chain; kiểm tỷ lệ với nhiều dân số bằng Hypothesis.
 T21 dựng hai lần qua cùng bộ dựng profile ở quy mô nhỏ, so byte SQLite/khóa và head cho cả full/demo;
 hai profile cho sổ khác nhau. Đây chưa phải hai lượt demo 1.000 khách so toàn bộ byte tệp.
+
+## Nền kho đáp án và niêm phong trước khi chạy (L3)
+
+`answers.py` cung cấp lược đồ đáp án có kiểu và cơ chế niêm phong SHA-256 trước khi chạy (10.S5, 10.S6),
+chỉ dùng `evidentia.canon` (`canonical`, `sha256_hex`), không import các phần điều tra của lõi:
+
+- `ExpectedTop(hypothesis_kind, id)`: khớp dạng `Verdict.top` trong `docs/dac-ta/danh-muc-su-kien.yaml`
+  (`typology`, `look_alike`, `novel_legit`, `unclassified`, `no_match`).
+- `AnswerCase`: gồm `case_id`, `scenario_id` (`K1`…`K14` theo `docs/dac-ta/kich-ban.yaml`),
+  `expected_top`, `started_at` (số nguyên micro giây giả lập không âm, cùng đơn vị với đồng hồ sổ),
+  `entity_ids` (ít nhất một tham chiếu sổ dạng `party:…` hoặc `acc:…`), `decisive_event_ids` và `details`.
+  Không giữ trường `label` tự do hay phím tắt tương thích ngược.
+- `AnswerManifest`: gồm `seed`, `seed_use` (`tuning` | `report`), `profile` (`full` | `demo`),
+  `ledger_head_hash` (SHA-256 64 ký tự hex thường của đầu sổ), `generator_version`, `cases`,
+  `manifest_version` và `metadata`. Cấm `float` ở mọi cấp.
+- Bảo vệ đường dẫn cho cả chạy từ mã nguồn lẫn cài từ wheel: `discover_code_root()` tìm gốc kho mã theo
+  `pyproject.toml` (không fallback về vị trí cài đặt thư viện). `validate_output_dir` và `seal_answers`
+  từ chối ghi vào trong gốc kho mã, và **từ chối an toàn (fail-closed)** với `ProtectedPathError` nếu
+  không xác định được gốc kho mã và người gọi không truyền `protected_roots` là thư mục đang tồn tại.
+- `seal_answers` ghi không ghi đè (`xb`), kiểm chứng hai bước qua `verify_sealed_answers`, và khi ghi
+  `answers.sha256` gặp bất kỳ lỗi nào (kể cả `OSError` hay lỗi khác ngoài `FileExistsError`), chỉ xóa các
+  tệp do chính lần gọi đó tạo ra, tuyệt đối không xóa tệp có sẵn.
+
+`tests/gen/test_answers.py` kiểm các luật trên bằng fixture tổng hợp (không dùng đáp án thật), bao gồm
+kiểm tra đồng bộ YAML đặc tả, đột biến tên tệp trong `.sha256`, `expected_sha256` viết hoa/không phải hex,
+khóa lạ ở cấp ca, giả lập môi trường wheel và dọn tệp khi ghi lỗi.
+
+**Giới hạn và đề xuất cho các PR nối tiếp (`#86` / `#88`):** chưa nối vào bộ sinh thế giới hay tạo kho riêng
+`evidentia-dap-an`. Khi nối ở các bước sau, registry/bộ sinh kế thừa API `seal_answers(..., protected_roots=...)`
+hiện tại và truyền tường minh `protected_roots` khi chạy dưới dạng wheel, đồng thời gắn đúng `profile`,
+`ledger_head_hash` sau khi dựng sổ, `started_at` theo đồng hồ giả lập và `entity_ids` dạng `party:`/`acc:`.
