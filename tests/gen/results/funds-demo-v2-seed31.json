@@ -79,5 +79,49 @@
     "specification": "0410ad953913b0d4fdc85f0831f675a3879e85ea871e06b11b7090b935283d0e",
     "catalog": "2a6dff8243b509de6561094114123ca0a966a8e0f571f31c8678d4e35357ff4c"
   },
-  "control": "one-day no-funds paired control running; not yet reported"
+  "control": {
+    "status": "complete",
+    "days": 1,
+    "include_funds": false,
+    "profile": "demo",
+    "seed": 31,
+    "summary": {
+      "days": 1,
+      "advance": {
+        "count": 1,
+        "total_seconds": 3.0098239998333156,
+        "mean_seconds": 3.0098239998333156,
+        "min_seconds": 3.0098239998333156,
+        "median_seconds": 3.0098239998333156,
+        "p95_seconds": 3.0098239998333156,
+        "max_seconds": 3.0098239998333156
+      },
+      "core": {
+        "count": 1,
+        "total_seconds": 24.48793170019053,
+        "mean_seconds": 24.48793170019053,
+        "min_seconds": 24.48793170019053,
+        "median_seconds": 24.48793170019053,
+        "p95_seconds": 24.48793170019053,
+        "max_seconds": 24.48793170019053
+      },
+      "combined": {
+        "count": 1,
+        "total_seconds": 27.497758500045165,
+        "mean_seconds": 27.497758500045165,
+        "min_seconds": 27.497758500045165,
+        "median_seconds": 27.497758500045165,
+        "p95_seconds": 27.497758500045165,
+        "max_seconds": 27.497758500045165
+      },
+      "days_combined_over_2s": 1,
+      "total_events_added": 2934,
+      "total_alerts_raised": 0
+    },
+    "limits": [
+      "One matched no-funds day only, not a second seven-day benchmark",
+      "Windows local host; no claim about Linux/server budget",
+      "Already exceeds 2s without fund engine; does not prove funds add no cost"
+    ]
+  }
 }
