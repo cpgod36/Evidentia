@@ -443,6 +443,8 @@ VND/tuần ở cấu hình nền mặc định), chu kỳ `7` ngày, trễ mở 
   `>= 5` lần mức góp, bảo vệ `available_balance`, chặn chi chéo pool, thử lại idempotent sau lỗi ghi, bất biến sổ
   thô S2/S3/S4, giống byte SQLite/khóa khi chia `advance`, cùng fixture tường minh cỡ nhỏ (`5000` VND) để kiểm tra
   cắt ngang chân trời.
-- Phạm vi hiện tại chỉ là phần nguồn K4 (`source-only`): chưa nối `build_world` của L2 hay bộ nghiệm thu L5, không
-  bao gồm công cụ đo lõi ngoài kho, và chưa kiểm chứng thực tế `first_alert` hay `c1` trên `CoreRun` (đang chờ API
-  đọc chính thức từ Cao cho thành viên cụm vụ/cảnh báo và offset ảnh chụp bằng chứng).
+- Phạm vi hiện tại là phần nguồn K4 (`source-only`): chưa nối `build_world` của L2 hay bộ nghiệm thu L5 và không đưa
+  công cụ đo lõi ngoài kho vào PR. Kiểm chứng hộp đen bằng `evidentia.run_core` theo hợp đồng `#108` trên cấu hình
+  `demo` (`seed=41`, 70 ngày/10 tuần kịch bản) ghi nhận cụm chứa `host` (`case:98e0315aa45132716a542234`) bật
+  cảnh báo đầu ở ngày 22 (tuổi 3 tròn, gồm `a2`, `a6`, `d1`, `d2`), `c1` ngày 22–28 là `unclassified` và từ ngày
+  29–70 ổn định ở `ponzi` (`0.924`), `ActionRequested = 0`; mới chạy 1 seed cỡ `demo` tới ngày 70, chưa đo cỡ `full`.
