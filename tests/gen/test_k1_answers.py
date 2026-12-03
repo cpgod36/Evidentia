@@ -476,6 +476,65 @@ def test_S5_k1_rejects_ledger_transfer_from_ref_mismatch(monkeypatch: pytest.Mon
         ledger.db.close()
 
 
+def test_S5_k1_rejects_ledger_transfer_to_ref_mismatch(monkeypatch: pytest.MonkeyPatch) -> None:
+    ledger, world, source = _build_small_k1(seed=440)
+    try:
+        snap = source.snapshot()
+        member_idx = snap.cohorts[0][0]
+        other_idx = snap.cohorts[1][0]
+        intake_tid = snap.intake_transfers[0][member_idx]
+        _patch_single_transfer_payload(
+            monkeypatch,
+            ledger,
+            intake_tid,
+            {"to_ref": world.residents[other_idx].account},
+        )
+        with pytest.raises(ValueError, match="facts mismatch"):
+            build_k1_manifest(source, seed_use="tuning")
+        monkeypatch.undo()
+
+        payout_tid = snap.payout_transfers[1][member_idx]
+        _patch_single_transfer_payload(
+            monkeypatch,
+            ledger,
+            payout_tid,
+            {"to_ref": world.residents[other_idx].account},
+        )
+        with pytest.raises(ValueError, match="facts mismatch"):
+            build_k1_manifest(source, seed_use="tuning")
+    finally:
+        ledger.db.close()
+
+
+def test_S5_k1_rejects_ledger_transfer_currency_mismatch(monkeypatch: pytest.MonkeyPatch) -> None:
+    ledger, world, source = _build_small_k1(seed=441)
+    try:
+        snap = source.snapshot()
+        other_currency = "USD" if world.policy.currency != "USD" else "EUR"
+        intake_tid = snap.intake_transfers[0][snap.cohorts[0][0]]
+        _patch_single_transfer_payload(
+            monkeypatch,
+            ledger,
+            intake_tid,
+            {"currency": other_currency},
+        )
+        with pytest.raises(ValueError, match="facts mismatch"):
+            build_k1_manifest(source, seed_use="tuning")
+        monkeypatch.undo()
+
+        payout_tid = snap.payout_transfers[1][snap.cohorts[0][0]]
+        _patch_single_transfer_payload(
+            monkeypatch,
+            ledger,
+            payout_tid,
+            {"currency": other_currency},
+        )
+        with pytest.raises(ValueError, match="facts mismatch"):
+            build_k1_manifest(source, seed_use="tuning")
+    finally:
+        ledger.db.close()
+
+
 def test_S5_k1_paid_in_period_false_when_collected_period_not_yet_paid() -> None:
     ledger, world, source = _build_small_k1(seed=413, advance_to_end=False)
     try:
@@ -514,6 +573,29 @@ def test_S5_k1_rejects_missing_host_account_opened(monkeypatch: pytest.MonkeyPat
 
         monkeypatch.setattr(ledger, "scan", scan_without_host_open)
         with pytest.raises(ValueError, match="host account missing AccountOpened"):
+            build_k1_manifest(source, seed_use="tuning")
+    finally:
+        ledger.db.close()
+
+
+def test_S5_k1_rejects_missing_member_account_opened(monkeypatch: pytest.MonkeyPatch) -> None:
+    ledger, world, source = _build_small_k1(seed=442)
+    try:
+        member_account = world.residents[source.snapshot().cohorts[0][0]].account
+        real_scan = ledger.scan
+
+        def scan_without_member_open(offset: int = 1, *, type_: str | None = None):
+            events = real_scan(offset, type_=type_)
+            if type_ == "AccountOpened":
+                return [
+                    event
+                    for event in events
+                    if event["payload"].get("account_id") != member_account
+                ]
+            return events
+
+        monkeypatch.setattr(ledger, "scan", scan_without_member_open)
+        with pytest.raises(ValueError, match="member account .* missing AccountOpened"):
             build_k1_manifest(source, seed_use="tuning")
     finally:
         ledger.db.close()
@@ -567,6 +649,88 @@ def test_S5_k1_rejects_premature_collapse() -> None:
             build_k1_manifest(source_short, seed_use="tuning")
     finally:
         ledger_short.db.close()
+
+
+def test_S5_k1_rejects_missed_collection_even_with_consistent_pool_balance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ledger, world, source = _build_small_k1(seed=443, advance_to_end=False)
+    try:
+        original_collect = source._collect
+
+        def skip_period_2_collect(index: int) -> None:
+            if index == 2:
+                return
+            original_collect(index)
+
+        monkeypatch.setattr(source, "_collect", skip_period_2_collect)
+        # Advance past period 2 collect_day=5, before payout_day=6 and collapse.
+        world.advance(world.policy.scenario_start + 2 * WEEK + 5 * DAY)
+
+        snap = source.snapshot()
+        assert snap.collected_periods == (0, 1)
+        assert snap.paid_periods == (0, 1)
+        assert snap.collapsed is False
+        assert snap.pool_ref is not None
+        assert source.groups.balance(snap.pool_ref) == 297  # 300 collected - 3 paid (period 1 only).
+
+        with pytest.raises(ValueError, match="missed collection for period 2"):
+            build_k1_manifest(source, seed_use="tuning")
+    finally:
+        ledger.db.close()
+
+
+def test_S5_k1_rejects_missed_scheduled_collapse(monkeypatch: pytest.MonkeyPatch) -> None:
+    ledger, _, source = _build_small_k1(seed=444, advance_to_end=True)
+    try:
+        real_snap = source.snapshot()
+        assert real_snap.collapsed is True
+        monkeypatch.setattr(source, "snapshot", lambda: replace(real_snap, collapsed=False))
+
+        with pytest.raises(ValueError, match="missed scheduled collapse"):
+            build_k1_manifest(source, seed_use="tuning")
+    finally:
+        ledger.db.close()
+
+
+def test_S5_k1_rejects_collection_before_collect_day() -> None:
+    ledger, world, source = _build_small_k1(seed=445, advance_to_end=False)
+    try:
+        # Advance just before period 0 collect_day=5, then record period 0 intake early.
+        world.advance(world.policy.scenario_start + 5 * DAY - 1)
+        source._collect(0)
+
+        snap = source.snapshot()
+        assert snap.collected_periods == (0,)
+        assert snap.paid_periods == ()
+        assert snap.collapsed is False
+        assert snap.pool_ref is not None
+        assert source.groups.balance(snap.pool_ref) == 100
+
+        with pytest.raises(ValueError, match="collected period 0 before scheduled collect_day"):
+            build_k1_manifest(source, seed_use="tuning")
+    finally:
+        ledger.db.close()
+
+
+def test_S5_k1_rejects_payout_before_payout_day() -> None:
+    ledger, world, source = _build_small_k1(seed=446, advance_to_end=False)
+    try:
+        # Advance to period 1 collect_day=5 (before payout_day=6), then record period 1 payout early.
+        world.advance(world.policy.scenario_start + 1 * WEEK + 5 * DAY)
+        source._payout(1)
+
+        snap = source.snapshot()
+        assert snap.collected_periods == (0, 1)
+        assert snap.paid_periods == (0, 1)
+        assert snap.collapsed is False
+        assert snap.pool_ref is not None
+        assert source.groups.balance(snap.pool_ref) == 297  # 300 collected - 3 paid.
+
+        with pytest.raises(ValueError, match="paid period 1 before scheduled payout_day"):
+            build_k1_manifest(source, seed_use="tuning")
+    finally:
+        ledger.db.close()
 
 
 def test_S5_k1_cli_non_answer_stdout_and_guards(

@@ -461,9 +461,10 @@ không phải số đo nghiệm thu full. L3 sẽ bổ sung xuất đáp án và
 - `tests/gen/measure_k1_answers.py` là CLI chạy với `--output` và `--registry` bắt buộc ngoài kho mã
   (10.Q12), kiểm bất biến sổ và đối chiếu qua `verify_sealed_answers(..., ledger=ledger)` cùng `profile` và
   `ledger.head()["hash"]` sau khi niêm phong, không in đáp án ra stdout. `tests/gen/test_k1_answers.py` kiểm
-  bằng fixture tổng hợp và thư mục tạm (bao gồm 6 test bắt lỗi đối chiếu `amount`, `from_ref`,
-  `paid_in_period`, `AccountOpened` chủ quỹ, lỡ kỳ trả, sụp trước giờ, kiểm chứng `entity_ids` lấy trực tiếp
-  từ `PartyRegistered`/`AccountOpened` trên sổ và tích hợp chặn thành viên/đầu sổ sai).
+  bằng fixture tổng hợp và thư mục tạm (bao gồm đối chiếu `amount`, `from_ref`, `to_ref`, `currency`,
+  `paid_in_period`, `AccountOpened` chủ quỹ và thành viên, lỡ kỳ thu/trả, thu/trả trước ngày quy định, sụp
+  trước giờ và lỡ giờ sụp, kiểm chứng `entity_ids` lấy trực tiếp từ `PartyRegistered`/`AccountOpened` trên sổ
+  và tích hợp chặn thành viên/đầu sổ sai).
 - **Phạm vi và giới hạn:** chưa truy cập/ghi đè kho đáp án thật hay registry riêng; các tệp chạy thật seed 31
   được ghim trước review #88 dùng lược đồ cũ (`label="ponzi"`, `details.scenario_code`, chưa có
   `scenario_id`/`expected_top`/`started_at`/`profile`/`ledger_head_hash`), **chưa được sinh lại hay chứng nhận**
