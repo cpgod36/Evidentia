@@ -6,6 +6,7 @@ import { api, listen, Refused, type City as CityData, type Dashboard as Data, ty
 import { City, cityClasses } from "./City";
 import { Clock } from "./Clock";
 import { Dashboard } from "./Dashboard";
+import { Dossier } from "./Dossier";
 import { Board } from "./Icons";
 import { Incidents } from "./Incidents";
 import { WEEK_US } from "./format";
@@ -45,6 +46,8 @@ export function App() {
   const [city, setCity] = useState<CityData | null>(null);
   const [dashOpen, setDashOpen] = useState(false);
   const [faultOpen, setFaultOpen] = useState(false);
+  const [caseId, setCaseId] = useState<string | null>(null);
+  const [dossierTick, setDossierTick] = useState(0);
 
   const loadBoard = useCallback(() => {
     api.dashboard().then(setBoard).catch(() => setBoard(null));
@@ -67,6 +70,7 @@ export function App() {
     if (!ready) return;
     return listen((kind) => {
       if (kind === "dashboard") loadBoard();
+      if (kind === "dossier") setDossierTick((n) => n + 1);      // a new version: the open dossier asks again
       loadCity();
     });
   }, [ready, loadBoard, loadCity]);
@@ -80,6 +84,7 @@ export function App() {
 
   const onView = (v: WorldView) => { setView(v); loadBoard(); loadCity(); };
   const pending = board?.pending.value ?? 0;
+  const openCase = (id: string) => { setCaseId(id); setDashOpen(false); setFaultOpen(false); };
 
   return (
     <div className="san">
@@ -89,17 +94,20 @@ export function App() {
         <div className="mo-day" />
         {fatal && <div className="dk-trong" style={{ position: "absolute", inset: 0 }} role="alert">{fatal}</div>}
 
-        {view && (
+        {caseId && <Dossier caseId={caseId} row={board?.rows.find((r) => r.case_id === caseId)} tick={dossierTick}
+          onClose={() => { setCaseId(null); setDashOpen(true); }} />}
+
+        {view && !caseId && (
           <div style={{ position: "absolute", left: 36, top: 30, display: "flex", flexDirection: "column", gap: 14,
             alignItems: "flex-start" }}>
             <WorldPanel view={view} onView={onView} />
           </div>
         )}
 
-        <Dashboard data={board} open={dashOpen} onClose={() => setDashOpen(false)} />
+        <Dashboard data={board} open={dashOpen} onClose={() => setDashOpen(false)} onOpen={openCase} />
 
-        <div style={{ position: "absolute", right: 36, top: 30, display: "flex", flexDirection: "column", gap: 14,
-          alignItems: "flex-end" }}>
+        {!caseId && <div style={{ position: "absolute", right: 36, top: 30, display: "flex", flexDirection: "column",
+          gap: 14, alignItems: "flex-end" }}>
           <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
             <button className="dk-nut" type="button" aria-expanded={dashOpen} aria-controls="dk-ngan" title="Dashboard"
               aria-label={pending > 0 ? `Dashboard, ${pending} hồ sơ chờ xử lý` : "Dashboard"}
@@ -111,9 +119,9 @@ export function App() {
             {view && <Incidents view={view} onView={onView} open={faultOpen}
               setOpen={(o) => { setFaultOpen(o); if (o) setDashOpen(false); }} />}
           </div>
-        </div>
+        </div>}
 
-        {view && <Clock view={view} onView={onView} />}
+        {view && !caseId && <Clock view={view} onView={onView} />}
       </div>
     </div>
   );

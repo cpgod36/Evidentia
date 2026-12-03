@@ -15,8 +15,8 @@ export function count(n: Num | number): string {
 }
 
 /** Money is whole đồng (section 5.1); the screens show it in "triệu" or "tỷ". */
-export function money(n: Num): string {
-  const v = n.value;
+export function money(n: Num | number): string {
+  const v = typeof n === "number" ? n : n.value;
   if (Math.abs(v) >= 1_000_000_000) {
     return `${(v / 1_000_000_000).toLocaleString("vi-VN", { maximumFractionDigits: 1 })} tỷ`;
   }
@@ -48,4 +48,10 @@ export function worldTime(now: number, start: number) {
   const week = Math.floor((now - start) / WEEK_US) + 1;
   const hour = String(d.getUTCHours()).padStart(2, "0") + ":00";
   return { week, day: DAYS[d.getUTCDay()], hour };
+}
+
+/** A ledger time as one short line: "08:00 Thứ Ba, 14/01". */
+export function atText(iso: string): string {
+  const t = clockText(iso);
+  return t.hour ? `${t.hour} ${t.day}` : "";
 }

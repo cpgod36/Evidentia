@@ -6,7 +6,7 @@ import { Close } from "./Icons";
 import { clockText, count, remaining } from "./format";
 import { LABELS, UNCLASSIFIED } from "./text";
 
-function Row({ r, n }: { r: DashboardRow; n: number }) {
+function Row({ r, n, onOpen }: { r: DashboardRow; n: number; onOpen: (id: string) => void }) {
   const kind = r.name ?? (r.verdict === "unclassified" ? UNCLASSIFIED : "");
   const labels = r.labels.map((l) => (l === "data_changed" && r.data_changed
     ? `${LABELS[l]}, lần ${count(r.data_changed)}` : LABELS[l]));
@@ -25,12 +25,13 @@ function Row({ r, n }: { r: DashboardRow; n: number }) {
           {due && <><span aria-hidden="true">·</span><span className={r.overdue ? "gap" : ""}>{due}</span></>}
         </span>
       </span>
-      <button className="dk-mohs" type="button" disabled>Mở hồ sơ</button>
+      <button className="dk-mohs" type="button" onClick={() => onOpen(r.case_id)}>Mở hồ sơ</button>
     </div>
   );
 }
 
-export function Dashboard({ data, open, onClose }: { data: Data | null; open: boolean; onClose: () => void }) {
+export function Dashboard({ data, open, onClose, onOpen }:
+  { data: Data | null; open: boolean; onClose: () => void; onOpen: (caseId: string) => void }) {
   const at = data ? clockText(data.as_of) : null;
   return (
     <section id="dk-ngan" className={open ? "dk-ngan mo" : "dk-ngan"} role="dialog" aria-label="Dashboard"
@@ -58,7 +59,7 @@ export function Dashboard({ data, open, onClose }: { data: Data | null; open: bo
       {data && data.rows.length === 0 && <div className="dk-trong">Không còn hồ sơ chờ xử lý</div>}
       {data && data.rows.length > 0 && (
         <div className="dk-hang" role="list">
-          {data.rows.map((r, i) => <Row key={r.case_id} r={r} n={i + 1} />)}
+          {data.rows.map((r, i) => <Row key={r.case_id} r={r} n={i + 1} onOpen={onOpen} />)}
         </div>
       )}
     </section>
