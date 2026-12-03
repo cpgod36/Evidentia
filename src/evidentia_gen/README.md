@@ -405,3 +405,68 @@ hay tạo kho riêng `evidentia-dap-an`. Khi nối ở bước sau, bộ sinh c�
 `ledger` đã dựng cùng `protected_roots` khi chạy dưới dạng wheel, gắn đúng `profile`,
 `ledger_head_hash = ledger.head()["hash"]`, `started_at` theo đồng hồ giả lập và `entity_ids` là mã
 `id:<64 ký tự hex thường>` lấy trực tiếp từ `PartyRegistered.party_id` / `AccountOpened.account_id` của sổ đó.
+
+## Dòng tiền K1
+
+`K1Source(world, load_k1_policy(specification), key=source_key)` gắn vào BackgroundPopulation trước
+advance. Đây là thành phần nguồn nội bộ, chưa phải Generator/build_world hoặc nghiệm thu toàn bộ K1.
+
+Tỷ lệ lãi, tăng người nạp và kỳ sụp đọc từ chuỗi `scenarios.K1.ops` trong đặc tả: hiện là 3%, 20%, kỳ 16.
+Định dạng khác thì từ chối, không dùng lại số mặc định. Chỗ tự chọn trong `k1.yaml`: 5 người mới ban đầu,
+góp 10 triệu một lần, thu ngày 5/trả ngày 6. Số người mới kỳ t là ceil(5 * (1 + tăng trưởng) ** (t - 1)),
+tính Fraction, không làm tròn tăng trưởng từng kỳ. Kịch bản không co theo dân số; demo chỉ chạy phần
+tiền tố 12 tuần có kịch bản, full đi qua mốc dừng kỳ 16.
+
+Người giữ và từng cohort chọn HMAC từ cá nhân đã có. Chỉ chọn người có thu nhập tuần nhân (số tuần nền
+trừ 1) đủ tiền góp; không tăng thu nhập hoặc nạp bù. Chi nền dành tiền góp tới khi góp xong. Người giữ
+vẫn sinh hoạt bằng tiền riêng; quỹ đã thu được GroupOperations bảo vệ. Người từng góp nhận lãi trên
+gốc ban đầu ở các kỳ sau, không nhập lãi vào gốc. Mỗi đợt chi đúng số nguyên theo chính sách; chỉ dùng
+tiền quỹ thật. Thử lại sau lỗi dùng cùng khóa và số tiền, không thu/trả hai lần.
+
+Từ đầu kỳ 16 ngừng nhận và trả, giữ nguyên tiền còn lại. Đây là mốc sụp ngoại sinh của đặc tả, không
+khẳng định quỹ tự hết tiền. Nguồn không phát sự kiện nhãn ca, cảnh báo, hồ sơ, SAR hoặc hành động.
+Không tạo rút tiền hậu cảnh báo khi chưa có đầu vào hành động từ Cao. Không xuất đáp án hoặc claim.
+
+Nếu ghép nhóm/quỹ khác, caller truyền cùng GroupOperations và giữ chuỗi hook available_balance; không
+tạo nhiều bộ trạng thái quỹ cho cùng Operations. Chưa hỗ trợ nhiều K1 đồng thời, checkpoint/khôi phục,
+hoặc chỉnh trạng thái sau refund/correction ngoài lớp. Chưa đo kết quả bộ phát hiện: các điều kiện d1–d3,
+một vụ/một cụm, ký duyệt và post_action của K1 phải kiểm riêng cùng Cao qua giao diện hộp đen.
+
+Kiểm nguồn gồm phép tính tay 1/2/4 người góp 100, lãi 3, quỹ cuối 688; giữ tiền góp/quỹ trước chi cá nhân;
+thử lại sau thu/chi đã nhận; không ví âm, bút toán cân, chỉ world, không thêm khách; người tham gia có
+sinh hoạt trước và sau, cùng seed/chia advance cho cùng byte SQLite/khóa. Số này là ca nhỏ kiểm số học,
+không phải số đo nghiệm thu full. L3 sẽ bổ sung xuất đáp án vào kho riêng.
+
+### Xuất và niêm phong đáp án K1 (`k1_answers.py`)
+
+- `K1Source.snapshot()` trả bản chụp bất biến `K1SourceSnapshot` gồm `key`, `host_index`, `cohorts`,
+  `collected_periods`, `paid_periods`, `pending_accounts`, `pool_ref`, `collapsed` cùng `intake_transfers`
+  và `payout_transfers` chứa **mã chuyển khoản thực tế** do `GroupOperations.contribute`/`pay` trả về.
+  `k1_answers.py` chỉ đọc qua bản chụp công khai này, không đọc thuộc tính riêng của `K1Source` và không tự
+  dự đoán lại mã chuyển khoản.
+- `build_k1_manifest` và `export_k1_answers` dựng `AnswerCase` theo lược đồ kiểu mới của `answers.py`
+  (#83/#86): `scenario_id="K1"`, `expected_top=ExpectedTop(hypothesis_kind="typology", id="ponzi")` (đối chiếu từ
+  `docs/dac-ta/kich-ban.yaml` khi chạy từ mã nguồn), `started_at=world.policy.scenario_start`,
+  `entity_ids` là mã tài khoản thực tế dạng `id:<64 ký tự hex thường>` của chủ quỹ và thành viên (không gắn
+  tiền tố `acc:`/`party:` hay bí danh), `decisive_event_ids` là các `id` sự kiện `TransferInitiated` thật
+  trên sổ; `AnswerManifest` mang `profile` (`demo` mặc định hoặc `full`) và `ledger_head_hash` lấy từ
+  `ledger.head()["hash"]`.
+- `export_k1_answers` truyền tường minh `ledger` (`source.world.ops.writer.ledger`) vào
+  `seal_answers(manifest, output_dir, ledger, *, protected_roots=..., seed_registry=...)`, nên `answers.py`
+  ràng buộc chặt `ledger_head_hash` và toàn bộ `entity_ids` với `PartyRegistered`/`AccountOpened` trên đúng sổ
+  nguồn trước khi giữ chỗ seed hoặc ghi tệp.
+- Mọi chuyển khoản thu/trả được đối chiếu trực tiếp với `TransferInitiated` trên sổ (`from_ref`, `to_ref`,
+  `amount`, `currency`), kiểm tra `AccountOpened` cho cả chủ quỹ và thành viên, kiểm tra tiến độ/sụp quỹ và
+  đối khớp số dư `GroupOperations` bằng `tổng thu - tổng trả`.
+- `tests/gen/measure_k1_answers.py` là CLI chạy với `--output` và `--registry` bắt buộc ngoài kho mã
+  (10.Q12), kiểm bất biến sổ và đối chiếu qua `verify_sealed_answers(..., ledger=ledger)` cùng `profile` và
+  `ledger.head()["hash"]` sau khi niêm phong, không in đáp án ra stdout. `tests/gen/test_k1_answers.py` kiểm
+  bằng fixture tổng hợp và thư mục tạm (bao gồm đối chiếu `amount`, `from_ref`, `to_ref`, `currency`,
+  `paid_in_period`, `AccountOpened` chủ quỹ và thành viên, lỡ kỳ thu/trả, thu/trả trước ngày quy định, sụp
+  trước giờ và lỡ giờ sụp, kiểm chứng `entity_ids` lấy trực tiếp từ `PartyRegistered`/`AccountOpened` trên sổ
+  và tích hợp chặn thành viên/đầu sổ sai).
+- **Phạm vi và giới hạn:** chưa truy cập/ghi đè kho đáp án thật hay registry riêng; các tệp chạy thật seed 31
+  được ghim trước review #88 dùng lược đồ cũ (`label="ponzi"`, `details.scenario_code`, chưa có
+  `scenario_id`/`expected_top`/`started_at`/`profile`/`ledger_head_hash`), **chưa được sinh lại hay chứng nhận**
+  theo lược đồ mới và không được dùng làm bằng chứng hợp lệ cho bản exporter mới. Chưa nghiệm thu toàn phần
+  với lõi (`d1`–`d3`, 10.N1–10.N9, hoặc `Generator.build_world`/`inject`).
