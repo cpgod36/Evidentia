@@ -267,7 +267,7 @@ def create_app(make_trial: Callable[[], Trial], policy: DemoPolicy | None = None
     def questions(case_id: str, body: QuestionBody, sid: str | None = Cookie(default=None)):
         trial, person = sessions.person(sid)
         with trial.lock:
-            return rv.ask(trial, person, case_id)
+            return rv.ask(trial, person, case_id, body.question)
 
     @app.get("/api/city")
     def city(sid: str | None = Cookie(default=None)):

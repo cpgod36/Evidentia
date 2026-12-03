@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 
 from .. import approvals, flowmap
 from .. import dossier as ds
+from .. import qa as qa_
 from ..canon import fmt_time
 from ..coordinator import Coordinator
 from ..ledger import Identity, Ledger, Submission, WriteRejected
@@ -67,6 +68,7 @@ class Trial:
     model_label: dict | None = None        # what the screens say about it (12.O4): recorded, and on which day
     clock: Clock = field(default_factory=Clock)
     step: Callable[[int], None] | None = None   # one pass of the core at the end of a simulated day (section 4.1)
+    qa: qa_.QA | None = None               # answers questions on the inside model (9 section 1.5); None: no inside
 
 
 def num(value: int, unit: str, ref: str) -> dict:
@@ -186,7 +188,8 @@ def open_case(t: Trial, person: str, case_id: str, version: int | None = None) -
             "conclusions": conclusions(t, person, life),
             "independent": person not in life.signatures and bool(others),
             "signed": person in life.signatures,
-            "model": t.model_label}
+            "model": t.model_label,
+            "questions": qa_.answers(t.led, case_id, person, person not in life.signatures and bool(others))}
 
 
 # ---------- leave one account out (section 3) ----------
@@ -251,15 +254,29 @@ def unmask(t: Trial, person: str, case_id: str, alias: str, reason_code: str, ve
         raise ApiError(503, "write_failed") from None
 
 
-def ask(t: Trial, person: str, case_id: str) -> dict:
-    """12.H7, 9 section 1.5: a question goes to the inside model only (8 section 1.2). A trial world has none, so
-    the answer is "not answerable from the data yet" and nothing is written: no question leaves the organisation,
-    and none is kept that nobody answered."""
+def ask(t: Trial, person: str, case_id: str, question: str) -> dict:
+    """12.H7, 9 section 1.5: a question goes to the inside model only (8 section 1.2). With none (the trial server
+    has none, section 4.2) the answer is "not answerable from the data yet" and nothing is written: no question
+    leaves the organisation, and none is kept that nobody answered. With one, its claims pass the checker, the
+    answer is written with the question, then RecordAccessed comes before the claims are returned (12.A1)."""
     life = _life(t, case_id)
     _assigned(life, person)
-    if life.dossier is None:
+    if life.dossier is None or life.status != "under_review":
         raise ApiError(404, "no_dossier")
-    return {"answered": False, "message_key": "question.no_inside_model", "claims": []}
+    if t.qa is None:
+        return {"answered": False, "message_key": "question.no_inside_model", "claims": []}
+    try:
+        got = t.qa.answer(case_id, person, question)
+        if got.event_id is None:
+            return {"answered": False, "message_key": f"question.{got.reason}", "claims": []}
+        t.led.append([Submission("RecordAccessed", {"case_id": case_id, "reader": person, "refs": [got.event_id],
+                                                    "purpose": "answer_question"},
+                                 fmt_time(t.led.clock.now_us()), "observed")], ds.SYSTEM)
+    except (WriteRejected, sqlite3.Error):
+        raise ApiError(503, "write_failed") from None
+    mine = [x for x in qa_.answers(t.led, case_id, person, True) if x["ref"] == got.event_id]
+    return {"answered": got.answered, "message_key": "question.answered" if got.answered else "question.checks_failed",
+            "claims": mine[0]["claims"], "ref": got.event_id}
 
 
 # ---------- one person's batch (12.A2) ----------
