@@ -1,10 +1,12 @@
 """Dòng tiền K1 từ dân số/thu nhập nền; không suy ra cảnh báo hoặc xuất đáp án."""
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from fractions import Fraction
 from importlib.resources import files
 from pathlib import Path
+from types import MappingProxyType
 
 import yaml
 
@@ -53,6 +55,22 @@ def load_k1_policy(specification: str | Path) -> K1Policy:
     return K1Policy(**data, interest=Fraction(interest, 100), growth=Fraction(growth, 100), collapse_period=collapse)
 
 
+@dataclass(frozen=True, slots=True)
+class K1SourceSnapshot:
+    """Bản chụp chỉ đọc bất biến của K1Source cho bộ xuất đáp án."""
+
+    key: str
+    host_index: int
+    cohorts: tuple[tuple[int, ...], ...]
+    collected_periods: tuple[int, ...]
+    paid_periods: tuple[int, ...]
+    pending_accounts: frozenset[str]
+    pool_ref: str | None
+    collapsed: bool
+    intake_transfers: Mapping[int, Mapping[int, str]]
+    payout_transfers: Mapping[int, Mapping[int, str]]
+
+
 class K1Source:
     """Gắn trước advance; cùng phiên nguồn, không phải Generator hoặc nghiệm thu K1.
 
@@ -98,6 +116,8 @@ class K1Source:
         self._pool: str | None = None
         self._collected: set[int] = set()
         self._paid: set[int] = set()
+        self._intake_transfers: dict[int, dict[int, str]] = {}
+        self._payout_transfers: dict[int, dict[int, str]] = {}
         self._collapsed = False
         self._previous_available = world.available_balance
         world.available_balance = self.available
@@ -127,11 +147,13 @@ class K1Source:
         if self._collapsed or index in self._collected:
             return
         world, pool = self.world, self._ensure_pool()
+        period_transfers = self._intake_transfers.setdefault(index, {})
         for i in self._cohorts[index]:
             member = world.residents[i]
             key = f"{self._key}/in/{index}/{i}"
             world.ops.session(key, member.account, member.device, f"resident/{i}")
-            self.groups.contribute(key, pool, member.account, self.policy.principal)
+            transfer_id = self.groups.contribute(key, pool, member.account, self.policy.principal)
+            period_transfers[i] = transfer_id
             self._pending.discard(member.account)
         self._collected.add(index)
 
@@ -143,12 +165,39 @@ class K1Source:
         world, pool = self.world, self._ensure_pool()
         host = world.residents[self._host]
         amount = int(self.policy.principal * self.policy.interest)
+        period_transfers = self._payout_transfers.setdefault(index, {})
         for cohort in self._cohorts[:index]:
             for i in cohort:
                 key = f"{self._key}/out/{index}/{i}"
                 world.ops.session(key, host.account, host.device, f"resident/{self._host}")
-                self.groups.pay(key, pool, world.residents[i].account, amount)
+                transfer_id = self.groups.pay(key, pool, world.residents[i].account, amount)
+                period_transfers[i] = transfer_id
         self._paid.add(index)
 
     def _collapse(self) -> None:
         self._collapsed = True
+
+    def snapshot(self) -> K1SourceSnapshot:
+        """Trả bản chụp bất biến gồm các kỳ, cohort và mã chuyển khoản thực tế đã ghi."""
+        return K1SourceSnapshot(
+            key=self._key,
+            host_index=self._host,
+            cohorts=tuple(self._cohorts),
+            collected_periods=tuple(sorted(self._collected)),
+            paid_periods=tuple(sorted(self._paid)),
+            pending_accounts=frozenset(self._pending),
+            pool_ref=self._pool,
+            collapsed=self._collapsed,
+            intake_transfers=MappingProxyType(
+                {
+                    period_idx: MappingProxyType(dict(self._intake_transfers.get(period_idx, {})))
+                    for period_idx in sorted(self._collected)
+                }
+            ),
+            payout_transfers=MappingProxyType(
+                {
+                    period_idx: MappingProxyType(dict(self._payout_transfers.get(period_idx, {})))
+                    for period_idx in sorted(self._paid)
+                }
+            ),
+        )

@@ -13,7 +13,7 @@ from evidentia.ledger import Ledger
 from evidentia_gen import SimulatedClock
 from evidentia_gen.background import DAY, WEEK, BackgroundPopulation, load_background_policy
 from evidentia_gen.commerce import load_commerce_policy
-from evidentia_gen.k1 import K1Source, load_k1_policy
+from evidentia_gen.k1 import K1Source, K1SourceSnapshot, load_k1_policy
 from evidentia_gen.population import PopulationComposition
 
 SPEC = Path(__file__).resolve().parents[2] / "docs/dac-ta/kich-ban.yaml"
@@ -216,3 +216,93 @@ def test_S4_K1_reads_changed_normative_numbers_and_rejects_unknown_format(tmp_pa
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
     with pytest.raises(ValueError, match="unsupported K1 ops"):
         load_k1_policy(path)
+
+
+def test_S4_S8_K1_public_snapshot_immutable_and_records_actual_transfer_ids():
+    ledger, world, source, _ = build()
+    try:
+        initial = source.snapshot()
+        assert isinstance(initial, K1SourceSnapshot)
+        assert initial.key == "source/0"
+        assert initial.collected_periods == ()
+        assert initial.paid_periods == ()
+        assert initial.pool_ref is None
+        assert initial.collapsed is False
+        assert dict(initial.intake_transfers) == {}
+        assert dict(initial.payout_transfers) == {}
+
+        world.advance(world.policy.end)
+        snap = source.snapshot()
+        assert snap.host_index == source._host
+        assert snap.cohorts == tuple(source._cohorts)
+        assert snap.collected_periods == (0, 1, 2)
+        assert snap.paid_periods == (0, 1, 2)
+        assert snap.pending_accounts == frozenset()
+        assert snap.pool_ref == source._pool
+        assert snap.collapsed is True
+
+        # Bản chụp bất biến; không thể sửa qua thuộc tính hay mapping.
+        with pytest.raises(AttributeError):
+            snap.collapsed = False  # type: ignore[misc]
+        with pytest.raises(TypeError):
+            snap.intake_transfers[99] = {}  # type: ignore[index]
+        with pytest.raises(TypeError):
+            snap.intake_transfers[0][99] = "bad"  # type: ignore[index]
+
+        # Mã chuyển khoản ghi nhận phải khớp các sự kiện TransferInitiated thực tế trên sổ.
+        ledger_transfers = {
+            e["payload"]["transfer_id"]: e["payload"]
+            for e in ledger.scan(type_="TransferInitiated")
+        }
+        host_acc = world.residents[snap.host_index].account
+        assert set(snap.intake_transfers) == {0, 1, 2}
+        for period_idx, cohort in enumerate(snap.cohorts):
+            assert set(snap.intake_transfers[period_idx]) == set(cohort)
+            for member_idx in cohort:
+                tid = snap.intake_transfers[period_idx][member_idx]
+                payload = ledger_transfers[tid]
+                assert payload["from_ref"] == world.residents[member_idx].account
+                assert payload["to_ref"] == host_acc
+                assert payload["amount"] == 100
+
+        assert set(snap.payout_transfers) == {0, 1, 2}
+        assert dict(snap.payout_transfers[0]) == {}
+        for period_idx in (1, 2):
+            expected_recipients = {m for c in snap.cohorts[:period_idx] for m in c}
+            assert set(snap.payout_transfers[period_idx]) == expected_recipients
+            for member_idx in expected_recipients:
+                tid = snap.payout_transfers[period_idx][member_idx]
+                payload = ledger_transfers[tid]
+                assert payload["from_ref"] == host_acc
+                assert payload["to_ref"] == world.residents[member_idx].account
+                assert payload["amount"] == 3
+    finally:
+        ledger.db.close()
+
+
+@pytest.mark.parametrize("method", ["contribute", "pay"])
+def test_S4_K1_retry_preserves_recorded_snapshot_transfer_ids(monkeypatch, method):
+    snapshots = []
+    for fail in (False, True):
+        ledger, world, source, _ = build()
+        try:
+            if fail:
+                original = getattr(source.groups, method)
+                fired = False
+
+                def interrupt(*args, _original=original, **kwargs):
+                    nonlocal fired
+                    result = _original(*args, **kwargs)
+                    if not fired:
+                        fired = True
+                        raise RuntimeError("after accepted transfer")
+                    return result
+
+                monkeypatch.setattr(source.groups, method, interrupt)
+                with pytest.raises(RuntimeError):
+                    world.advance(world.policy.end)
+            world.advance(world.policy.end)
+            snapshots.append(source.snapshot())
+        finally:
+            ledger.db.close()
+    assert snapshots[0] == snapshots[1]

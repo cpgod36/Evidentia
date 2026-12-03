@@ -6,6 +6,7 @@ import json
 from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -15,6 +16,7 @@ from evidentia_gen import SimulatedClock
 from evidentia_gen.answers import (
     DEFAULT_CODE_ROOT,
     AnswerTamperError,
+    ExpectedTop,
     ProtectedPathError,
     SealedAnswerRef,
     verify_sealed_answers,
@@ -27,8 +29,13 @@ from evidentia_gen.population import PopulationComposition
 from evidentia_gen.seed_registry import REGISTRY_FILENAME, SeedConflictError, SeedRegistry
 
 
-def _build_small_k1(*, seed: int = 401, advance_to_end: bool = True) -> tuple[Ledger, BackgroundPopulation, K1Source]:
-    bg_policy = replace(load_background_policy(), population=12, background_weeks=2, scenario_weeks=5)
+def _build_small_k1(
+    *,
+    seed: int = 401,
+    scenario_weeks: int = 5,
+    advance_to_end: bool = True,
+) -> tuple[Ledger, BackgroundPopulation, K1Source]:
+    bg_policy = replace(load_background_policy(), population=12, background_weeks=2, scenario_weeks=scenario_weeks)
     ledger = Ledger(
         ":memory:",
         institution_id="inst:synthetic",
@@ -59,9 +66,20 @@ def _build_small_k1(*, seed: int = 401, advance_to_end: bool = True) -> tuple[Le
     return ledger, world, source
 
 
-def test_S5_k1_export_membership_real_refs_and_provenance(tmp_path: Path) -> None:
+def test_S5_k1_export_membership_real_refs_and_provenance(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     ledger, world, source = _build_small_k1(seed=401)
     try:
+        snapshot = source.snapshot()
+        # Exporter must use recorded transfer IDs from snapshot, never re-predicting via world.ids.ref.
+        monkeypatch.setattr(
+            world.ids,
+            "ref",
+            lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("exporter predicted IDs")),
+        )
+
         registry = SeedRegistry(tmp_path / REGISTRY_FILENAME)
         out_dir = tmp_path / "answers_out"
 
@@ -70,7 +88,7 @@ def test_S5_k1_export_membership_real_refs_and_provenance(tmp_path: Path) -> Non
             out_dir,
             seed_use="tuning",
             seed_registry=registry,
-            profile="custom",
+            profile="demo",
         )
         assert isinstance(ref, SealedAnswerRef)
         assert ref.manifest_path.exists()
@@ -80,10 +98,13 @@ def test_S5_k1_export_membership_real_refs_and_provenance(tmp_path: Path) -> Non
         manifest = verify_sealed_answers(ref.manifest_path, ref.sha256, seal_path=ref.seal_path)
         assert manifest.seed == 401
         assert manifest.seed_use == "tuning"
+        assert manifest.profile == "demo"
+        assert len(manifest.ledger_head_hash) == 64
+        assert manifest.ledger_head_hash in ledger.head().values()
 
         provenance = manifest.metadata["provenance"]
         assert provenance["generator_version"] == manifest.generator_version
-        assert provenance["profile"] == "custom"
+        assert provenance["profile"] == "demo"
         assert provenance["ledger_head"] == ledger.head()
         assert provenance["world_dimensions"] == {
             "background_weeks": 2,
@@ -94,34 +115,33 @@ def test_S5_k1_export_membership_real_refs_and_provenance(tmp_path: Path) -> Non
         assert len(manifest.cases) == 1
         case = manifest.cases[0]
         assert case.case_id == "K1:source/0"
-        assert case.label == "ponzi"
+        assert case.scenario_id == "K1"
+        assert case.expected_top == ExpectedTop(hypothesis_kind="typology", id="ponzi")
+        assert case.started_at == world.policy.scenario_start
 
         expected_entities = (
-            world.residents[source._host].account,
-            *(world.residents[member_idx].account for cohort in source._cohorts for member_idx in cohort),
+            f"acc:{world.residents[snapshot.host_index].account}",
+            *(f"acc:{world.residents[member_idx].account}" for cohort in snapshot.cohorts for member_idx in cohort),
         )
         assert case.entity_ids == expected_entities
 
-        predicted_transfer_ids = {
-            world.ids.ref("transfer", world.ids.ref("group-payment", f"source/0/in/{period_idx}/{member_idx}"))
-            for period_idx, cohort in enumerate(source._cohorts)
-            for member_idx in cohort
-        } | {
-            world.ids.ref("transfer", world.ids.ref("group-payment", f"source/0/out/{period_idx}/{member_idx}"))
-            for period_idx in range(len(source._cohorts))
-            for earlier_cohort in source._cohorts[:period_idx]
-            for member_idx in earlier_cohort
+        recorded_transfer_ids = {
+            tid
+            for period_map in (*snapshot.intake_transfers.values(), *snapshot.payout_transfers.values())
+            for tid in period_map.values()
         }
+        assert len(recorded_transfer_ids) == 11
         observed_transfers = [
             event
             for event in ledger.scan(type_="TransferInitiated")
-            if event["payload"]["transfer_id"] in predicted_transfer_ids
+            if event["payload"]["transfer_id"] in recorded_transfer_ids
         ]
         assert len(observed_transfers) == 11
         assert case.decisive_event_ids == tuple(event["id"] for event in observed_transfers)
-        assert set(case.decisive_event_ids).isdisjoint(predicted_transfer_ids)
+        assert set(case.decisive_event_ids).isdisjoint(recorded_transfer_ids)
 
-        assert case.details["host_account_id"] == world.residents[source._host].account
+        assert case.details["host_account_id"] == world.residents[snapshot.host_index].account
+        assert all(cohort["paid_in_period"] is True for cohort in case.details["cohorts"])
         assert case.details["ledger_totals"] == {
             "intake_transfer_count": 7,
             "net_pool_balance": 688,
@@ -145,20 +165,25 @@ def test_S5_k1_partial_horizon_exports_only_observed_facts(tmp_path: Path) -> No
     ledger, world, source = _build_small_k1(seed=402, advance_to_end=False)
     try:
         world.advance(world.policy.scenario_start + 1 * WEEK + 6 * DAY)
+        snapshot = source.snapshot()
         registry = SeedRegistry(tmp_path / REGISTRY_FILENAME)
         ref = export_k1_answers(
             source,
             tmp_path / "partial_out",
             seed_use="report",
             seed_registry=registry,
-            profile="custom",
+            profile="demo",
         )
         manifest = verify_sealed_answers(ref.manifest_path, ref.sha256, seal_path=ref.seal_path)
+        assert manifest.profile == "demo"
         case = manifest.cases[0]
+        assert case.scenario_id == "K1"
+        assert case.expected_top == ExpectedTop(hypothesis_kind="typology", id="ponzi")
+        assert case.started_at == world.policy.scenario_start
 
         expected_entities = (
-            world.residents[source._host].account,
-            *(world.residents[idx].account for cohort in source._cohorts[:2] for idx in cohort),
+            f"acc:{world.residents[snapshot.host_index].account}",
+            *(f"acc:{world.residents[idx].account}" for cohort in snapshot.cohorts[:2] for idx in cohort),
         )
         assert case.entity_ids == expected_entities
         assert len(case.decisive_event_ids) == 4
@@ -249,7 +274,7 @@ def test_S5_S6_k1_seed_conflict_no_overwrite_and_protected_path(tmp_path: Path) 
         ledger.db.close()
 
 
-def test_S8_k1_deterministic_repeat_bytes_and_hash(tmp_path: Path) -> None:
+def test_S8_S9_k1_deterministic_repeat_bytes_and_profile_distinct(tmp_path: Path) -> None:
     refs: list[SealedAnswerRef] = []
     for idx in (1, 2):
         ledger, _, source = _build_small_k1(seed=405)
@@ -260,7 +285,7 @@ def test_S8_k1_deterministic_repeat_bytes_and_hash(tmp_path: Path) -> None:
                 tmp_path / f"run_{idx}",
                 seed_use="tuning",
                 seed_registry=registry,
-                profile="custom",
+                profile="demo",
             )
             refs.append(ref)
         finally:
@@ -269,6 +294,14 @@ def test_S8_k1_deterministic_repeat_bytes_and_hash(tmp_path: Path) -> None:
     assert refs[0].sha256 == refs[1].sha256
     assert refs[0].manifest_path.read_bytes() == refs[1].manifest_path.read_bytes()
     assert refs[0].seal_path.read_bytes() == refs[1].seal_path.read_bytes()
+
+    ledger_full, _, source_full = _build_small_k1(seed=405)
+    try:
+        full_manifest = build_k1_manifest(source_full, seed_use="tuning", profile="full")
+        assert full_manifest.profile == "full"
+        assert full_manifest.sha256() != refs[0].sha256
+    finally:
+        ledger_full.db.close()
 
 
 def test_S5_k1_rejects_malformed_or_incomplete_source(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -284,6 +317,9 @@ def test_S5_k1_rejects_malformed_or_incomplete_source(monkeypatch: pytest.Monkey
 
     ledger, world, source = _build_small_k1(seed=407)
     try:
+        with pytest.raises(ValueError, match="profile must be one of"):
+            build_k1_manifest(source, seed_use="tuning", profile="custom")  # type: ignore[arg-type]
+
         world._k1_source = None
         with pytest.raises(ValueError, match="not attached"):
             build_k1_manifest(source, seed_use="tuning")
@@ -299,7 +335,8 @@ def test_S5_k1_rejects_malformed_or_incomplete_source(monkeypatch: pytest.Monkey
             build_k1_manifest(source, seed_use="tuning")
         source._pending.clear()
 
-        pool = source._pool
+        snapshot = source.snapshot()
+        pool = snapshot.pool_ref
         assert pool is not None
         source.groups._pools[pool].balance += 1
         with pytest.raises(ValueError, match="pool balance"):
@@ -307,10 +344,7 @@ def test_S5_k1_rejects_malformed_or_incomplete_source(monkeypatch: pytest.Monkey
         source.groups._pools[pool].balance -= 1
 
         real_scan = ledger.scan
-        missing_k1_transfer_id = world.ids.ref(
-            "transfer",
-            world.ids.ref("group-payment", f"source/0/in/0/{source._cohorts[0][0]}"),
-        )
+        missing_k1_transfer_id = snapshot.intake_transfers[0][snapshot.cohorts[0][0]]
 
         def missing_transfer_scan(offset: int = 1, *, type_: str | None = None):
             events = real_scan(offset, type_=type_)
@@ -332,6 +366,170 @@ def test_S5_k1_rejects_malformed_or_incomplete_source(monkeypatch: pytest.Monkey
             build_k1_manifest(source, seed_use="tuning")
     finally:
         ledger.db.close()
+
+
+def _patch_single_transfer_payload(
+    monkeypatch: pytest.MonkeyPatch,
+    ledger: Ledger,
+    target_transfer_id: str,
+    overrides: dict[str, Any],
+) -> None:
+    real_scan = ledger.scan
+
+    def patched_scan(offset: int = 1, *, type_: str | None = None):
+        events = real_scan(offset, type_=type_)
+        if type_ != "TransferInitiated":
+            return events
+        patched: list[dict[str, Any]] = []
+        for event in events:
+            if event["payload"].get("transfer_id") == target_transfer_id:
+                patched.append({**event, "payload": {**event["payload"], **overrides}})
+            else:
+                patched.append(event)
+        return patched
+
+    monkeypatch.setattr(ledger, "scan", patched_scan)
+
+
+def test_S5_k1_rejects_ledger_transfer_amount_mismatch(monkeypatch: pytest.MonkeyPatch) -> None:
+    ledger, _, source = _build_small_k1(seed=411)
+    try:
+        snap = source.snapshot()
+        intake_tid = snap.intake_transfers[0][snap.cohorts[0][0]]
+        _patch_single_transfer_payload(monkeypatch, ledger, intake_tid, {"amount": 101})
+        with pytest.raises(ValueError, match="facts mismatch"):
+            build_k1_manifest(source, seed_use="tuning")
+        monkeypatch.undo()
+
+        payout_tid = snap.payout_transfers[1][snap.cohorts[0][0]]
+        _patch_single_transfer_payload(monkeypatch, ledger, payout_tid, {"amount": 4})
+        with pytest.raises(ValueError, match="facts mismatch"):
+            build_k1_manifest(source, seed_use="tuning")
+    finally:
+        ledger.db.close()
+
+
+def test_S5_k1_rejects_ledger_transfer_from_ref_mismatch(monkeypatch: pytest.MonkeyPatch) -> None:
+    ledger, world, source = _build_small_k1(seed=412)
+    try:
+        snap = source.snapshot()
+        member_idx = snap.cohorts[0][0]
+        other_idx = snap.cohorts[1][0]
+        intake_tid = snap.intake_transfers[0][member_idx]
+        _patch_single_transfer_payload(
+            monkeypatch,
+            ledger,
+            intake_tid,
+            {"from_ref": world.residents[other_idx].account},
+        )
+        with pytest.raises(ValueError, match="facts mismatch"):
+            build_k1_manifest(source, seed_use="tuning")
+        monkeypatch.undo()
+
+        payout_tid = snap.payout_transfers[1][member_idx]
+        _patch_single_transfer_payload(
+            monkeypatch,
+            ledger,
+            payout_tid,
+            {"from_ref": world.residents[other_idx].account},
+        )
+        with pytest.raises(ValueError, match="facts mismatch"):
+            build_k1_manifest(source, seed_use="tuning")
+    finally:
+        ledger.db.close()
+
+
+def test_S5_k1_paid_in_period_false_when_collected_period_not_yet_paid() -> None:
+    ledger, world, source = _build_small_k1(seed=413, advance_to_end=False)
+    try:
+        # Period 2 has collect_day=5 completed, payout_day=6 not yet reached.
+        world.advance(world.policy.scenario_start + 2 * WEEK + 5 * DAY)
+        manifest = build_k1_manifest(source, seed_use="tuning", profile="demo")
+        case = manifest.cases[0]
+        assert case.details["observation_scope"]["observed_collected_periods"] == (0, 1, 2)
+        assert case.details["observation_scope"]["observed_paid_periods"] == (0, 1)
+
+        cohorts_detail = case.details["cohorts"]
+        assert [row["period_index"] for row in cohorts_detail] == [0, 1, 2]
+        assert cohorts_detail[0]["paid_in_period"] is True
+        assert cohorts_detail[1]["paid_in_period"] is True
+        assert cohorts_detail[2]["paid_in_period"] is False
+        assert cohorts_detail[2]["payout_event_ids"] == ()
+    finally:
+        ledger.db.close()
+
+
+def test_S5_k1_rejects_missing_host_account_opened(monkeypatch: pytest.MonkeyPatch) -> None:
+    ledger, world, source = _build_small_k1(seed=414)
+    try:
+        host_account = world.residents[source.snapshot().host_index].account
+        real_scan = ledger.scan
+
+        def scan_without_host_open(offset: int = 1, *, type_: str | None = None):
+            events = real_scan(offset, type_=type_)
+            if type_ == "AccountOpened":
+                return [
+                    event
+                    for event in events
+                    if event["payload"].get("account_id") != host_account
+                ]
+            return events
+
+        monkeypatch.setattr(ledger, "scan", scan_without_host_open)
+        with pytest.raises(ValueError, match="host account missing AccountOpened"):
+            build_k1_manifest(source, seed_use="tuning")
+    finally:
+        ledger.db.close()
+
+
+def test_S5_k1_rejects_missed_payout_even_with_consistent_pool_balance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ledger, world, source = _build_small_k1(seed=415, advance_to_end=False)
+    try:
+        original_payout = source._payout
+
+        def skip_period_2_payout(index: int) -> None:
+            if index == 2:
+                return
+            original_payout(index)
+
+        monkeypatch.setattr(source, "_payout", skip_period_2_payout)
+        world.advance(world.policy.end)
+
+        snap = source.snapshot()
+        assert snap.collected_periods == (0, 1, 2)
+        assert snap.paid_periods == (0, 1)
+        assert snap.pending_accounts == frozenset()
+        assert snap.collapsed is True
+        assert snap.pool_ref is not None
+        assert source.groups.balance(snap.pool_ref) == 697  # 700 collected - 3 paid (period 1 only).
+
+        with pytest.raises(ValueError, match="missed payout for period 2"):
+            build_k1_manifest(source, seed_use="tuning")
+    finally:
+        ledger.db.close()
+
+
+def test_S5_k1_rejects_premature_collapse() -> None:
+    ledger, world, source = _build_small_k1(seed=416, advance_to_end=False)
+    try:
+        world.advance(world.policy.scenario_start + 1 * WEEK + 6 * DAY)
+        assert source.snapshot().collapsed is False
+        source._collapsed = True
+        with pytest.raises(ValueError, match="collapsed before"):
+            build_k1_manifest(source, seed_use="tuning")
+    finally:
+        ledger.db.close()
+
+    ledger_short, _, source_short = _build_small_k1(seed=417, scenario_weeks=2, advance_to_end=True)
+    try:
+        assert source_short.snapshot().collapsed is False
+        source_short._collapsed = True
+        with pytest.raises(ValueError, match="collapsed before"):
+            build_k1_manifest(source_short, seed_use="tuning")
+    finally:
+        ledger_short.db.close()
 
 
 def test_S5_k1_cli_non_answer_stdout_and_guards(
@@ -387,12 +585,19 @@ def test_S5_k1_cli_non_answer_stdout_and_guards(
     assert payload["invariants_verified"] is True
     assert payload["seed"] == 409
     assert payload["seed_use"] == "tuning"
+    assert payload["profile"] == "demo"
     assert payload["population"] == 12
 
     manifest = verify_sealed_answers(payload["manifest_path"], payload["sha256"], seal_path=payload["seal_path"])
+    assert manifest.profile == "demo"
     case = manifest.cases[0]
+    assert case.scenario_id == "K1"
+    assert case.expected_top == ExpectedTop(hypothesis_kind="typology", id="ponzi")
     assert "ponzi" not in stdout.lower()
     assert case.case_id not in stdout
+    assert case.scenario_id not in stdout
+    assert case.expected_top.id not in stdout.lower()
+    assert str(case.started_at) not in stdout
     for forbidden_ref in (*case.entity_ids, *case.decisive_event_ids):
         assert forbidden_ref not in stdout
 

@@ -90,7 +90,8 @@ def _verify_world_invariants(ledger: Ledger, source: K1Source) -> int:
     ):
         raise RuntimeError("negative resident account balance observed")
 
-    if source._pool is None or source.groups.balance(source._pool) < 0:
+    snapshot = source.snapshot()
+    if snapshot.pool_ref is None or source.groups.balance(snapshot.pool_ref) < 0:
         raise RuntimeError("invalid K1 source pool balance")
 
     return len(all_events)
@@ -131,7 +132,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             profile=args.profile,
         )
         verified = verify_sealed_answers(ref.manifest_path, ref.sha256, seal_path=ref.seal_path)
-        if verified.seed != args.seed or verified.seed_use != seed_use or verified.sha256() != ref.sha256:
+        provenance = verified.metadata.get("provenance", {})
+        if (
+            verified.seed != args.seed
+            or verified.seed_use != seed_use
+            or verified.profile != args.profile
+            or provenance.get("ledger_head") != ledger.head()
+            or verified.ledger_head_hash not in ledger.head().values()
+            or verified.sha256() != ref.sha256
+        ):
             raise RuntimeError("sealed answer verification mismatch")
 
         summary = {

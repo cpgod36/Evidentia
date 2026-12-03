@@ -436,3 +436,30 @@ Kiểm nguồn gồm phép tính tay 1/2/4 người góp 100, lãi 3, quỹ cu�
 thử lại sau thu/chi đã nhận; không ví âm, bút toán cân, chỉ world, không thêm khách; người tham gia có
 sinh hoạt trước và sau, cùng seed/chia advance cho cùng byte SQLite/khóa. Số này là ca nhỏ kiểm số học,
 không phải số đo nghiệm thu full. L3 sẽ bổ sung xuất đáp án vào kho riêng.
+
+### Xuất và niêm phong đáp án K1 (`k1_answers.py`)
+
+- `K1Source.snapshot()` trả bản chụp bất biến `K1SourceSnapshot` gồm `key`, `host_index`, `cohorts`,
+  `collected_periods`, `paid_periods`, `pending_accounts`, `pool_ref`, `collapsed` cùng `intake_transfers`
+  và `payout_transfers` chứa **mã chuyển khoản thực tế** do `GroupOperations.contribute`/`pay` trả về.
+  `k1_answers.py` chỉ đọc qua bản chụp công khai này, không đọc thuộc tính riêng của `K1Source` và không tự
+  dự đoán lại mã chuyển khoản.
+- `build_k1_manifest` và `export_k1_answers` dựng `AnswerCase` theo lược đồ kiểu mới của `answers.py`:
+  `scenario_id="K1"`, `expected_top=ExpectedTop(hypothesis_kind="typology", id="ponzi")` (đối chiếu từ
+  `docs/dac-ta/kich-ban.yaml` khi chạy từ mã nguồn), `started_at=world.policy.scenario_start`,
+  `entity_ids` dạng `acc:…` (gắn tiền tố `acc:` quanh tham chiếu tài khoản sổ `id:…` vì `SeededIds` hiện
+  dùng tiền tố `id:` trong khi `answers.py` yêu cầu `party:`/`acc:`), `decisive_event_ids` là các `id` sự kiện
+  `TransferInitiated` thật trên sổ; `AnswerManifest` mang `profile` (`demo` mặc định hoặc `full`) và
+  `ledger_head_hash` lấy từ `ledger.head()`.
+- Mọi chuyển khoản thu/trả được đối chiếu trực tiếp với `TransferInitiated` trên sổ (`from_ref`, `to_ref`,
+  `amount`, `currency`), kiểm tra `AccountOpened` cho cả chủ quỹ và thành viên, kiểm tra tiến độ/sụp quỹ và
+  đối khớp số dư `GroupOperations` bằng `tổng thu - tổng trả`.
+- `tests/gen/measure_k1_answers.py` là CLI chạy với `--output` và `--registry` bắt buộc ngoài kho mã
+  (10.Q12), kiểm bất biến sổ và đối chiếu `profile` + `ledger_head_hash` sau khi niêm phong, không in đáp án
+  ra stdout. `tests/gen/test_k1_answers.py` kiểm bằng fixture tổng hợp và thư mục tạm (bao gồm 6 test bắt lỗi
+  đối chiếu `amount`, `from_ref`, `paid_in_period`, `AccountOpened` chủ quỹ, lỡ kỳ trả, và sụp trước giờ).
+- **Phạm vi và giới hạn:** chưa truy cập/ghi đè kho đáp án thật hay registry riêng; các tệp chạy thật seed 31
+  được ghim trước review #88 dùng lược đồ cũ (`label="ponzi"`, `details.scenario_code`, chưa có
+  `scenario_id`/`expected_top`/`started_at`/`profile`/`ledger_head_hash`), **chưa được sinh lại hay chứng nhận**
+  theo lược đồ mới và không được dùng làm bằng chứng hợp lệ cho bản exporter mới. Chưa nghiệm thu toàn phần
+  với lõi (`d1`–`d3`, 10.N1–10.N9, hoặc `Generator.build_world`/`inject`).
