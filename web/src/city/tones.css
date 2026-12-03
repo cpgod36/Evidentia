@@ -1,0 +1,22 @@
+/* Tones the drawing has no rule for (12.G5): green for a lawful explanation, grey for a case whose kind this
+   person is not shown (12.H4). Amber (c1-c5) and violet (c6) are the drawing's own. */
+body:has(.dk-goc.hp-1) .vien-nghi.c1 polygon, body:has(.dk-goc.hp-2) .vien-nghi.c2 polygon,
+body:has(.dk-goc.hp-3) .vien-nghi.c3 polygon, body:has(.dk-goc.hp-4) .vien-nghi.c4 polygon,
+body:has(.dk-goc.hp-5) .vien-nghi.c5 polygon { stroke: #4ADE80; fill: rgba(74,222,128,.14); }
+body:has(.dk-goc.hp-1) .ngam.c1 polygon, body:has(.dk-goc.hp-2) .ngam.c2 polygon,
+body:has(.dk-goc.hp-3) .ngam.c3 polygon, body:has(.dk-goc.hp-4) .ngam.c4 polygon,
+body:has(.dk-goc.hp-5) .ngam.c5 polygon { fill: #4ADE80; }
+body:has(.dk-goc.hp-1) .vien-nghi.c1, body:has(.dk-goc.hp-2) .vien-nghi.c2, body:has(.dk-goc.hp-3) .vien-nghi.c3,
+body:has(.dk-goc.hp-4) .vien-nghi.c4, body:has(.dk-goc.hp-5) .vien-nghi.c5 {
+  opacity: 1; filter: drop-shadow(0 0 6px rgba(74,222,128,.7));
+}
+body:has(.dk-goc.an-1) .vien-nghi.c1 polygon, body:has(.dk-goc.an-2) .vien-nghi.c2 polygon,
+body:has(.dk-goc.an-3) .vien-nghi.c3 polygon, body:has(.dk-goc.an-4) .vien-nghi.c4 polygon,
+body:has(.dk-goc.an-5) .vien-nghi.c5 polygon, body:has(.dk-goc.an-6) .vien-nghi.c6 polygon {
+  stroke: #94A3B8; fill: rgba(148,163,184,.10); stroke-dasharray: 7 5;
+}
+body:has(.dk-goc.an-1) .vien-nghi.c1, body:has(.dk-goc.an-2) .vien-nghi.c2, body:has(.dk-goc.an-3) .vien-nghi.c3,
+body:has(.dk-goc.an-4) .vien-nghi.c4, body:has(.dk-goc.an-5) .vien-nghi.c5, body:has(.dk-goc.an-6) .vien-nghi.c6 {
+  opacity: .8; filter: none;
+}
+.thanhpho-goc { position: absolute; inset: 0; overflow: hidden; background: #020617; }
