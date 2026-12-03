@@ -38,6 +38,17 @@ uv run ruff check .
 
 Chi tiết ở [SETUP.md](SETUP.md).
 
+## Nền tảng kho đáp án (L3 bước đầu)
+
+- **API (`src/evidentia_gen/answers.py`)**:
+  - `AnswerCase`, `AnswerManifest`: mô tả danh sách ca giả lập có phiên bản (`manifest_version`, `seed`, `seed_use` là `"tuning"` hoặc `"report"`, `generator_version`, `cases`, `metadata`); chuẩn hóa byte JSON tất định qua `evidentia.canon.canonical` và từ chối `float`.
+  - `seal_answers(manifest, output_dir, *, protected_roots=()) -> SealedAnswerRef`: kiểm tra `output_dir` sau khi phân giải đường dẫn và symlink phải nằm ngoài kho mã được bảo vệ, ghi độc quyền không ghi đè `answers.json` và `answers.sha256`, chỉ trả đường dẫn và mã SHA-256 cho bên gọi riêng tư.
+  - `verify_sealed_answers(manifest_path, expected_sha256, *, seal_path=None) -> AnswerManifest`: đối chiếu SHA-256 đã chốt trước khi chạy, từ chối tệp bị sửa, sai định dạng chuẩn hoặc chứa `float`.
+- **Quyết định**: tái sử dụng `canonical`/`sha256_hex` từ `src/evidentia/canon.py`; không thêm đường đọc hay hook import nào vào lõi `src/evidentia/`.
+- **Giới hạn**: đây mới là phần nền L3 tối giản, chưa phải toàn bộ L3; chưa tích hợp xuất đáp án thật từ bộ sinh; kho đáp án riêng tư và quyền truy cập vẫn tách biệt ngoài kho này; kiểm tra đường dẫn/symlink ở đây chỉ ở tầng ứng dụng, không thay thế hay bảo đảm cô lập quyền ở mức hệ điều hành.
+
+Seed_use chỉ là nhãn phân loại; chưa có registry ngăn hai tập seed giao nhau. Caller phải chốt và giữ hash độc lập trước lượt thử, đồng thời khai mọi checkout cần bảo vệ trong protected_roots. Phần nối vòng đời thí nghiệm sẽ làm sau.
+
 ## Đội
 
 - Phan Chí Cao ([@cpgod36](https://github.com/cpgod36)): trưởng nhóm, lõi, giao diện, review và merge.
