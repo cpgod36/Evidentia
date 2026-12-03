@@ -293,7 +293,7 @@ biến thể (mở mỗi 1/2/3 kỳ, trả trội 3%) từ chuỗi `ops` trong `
 
 ### Chỗ tự chọn
 
-- **Tham số chưa định lượng trong đặc tả (`k2.yaml` v1)**: chọn `period_days: 7`, `members_per_ring: 5`,
+- **Tham số chưa định lượng trong đặc tả (`k2.yaml` v1)**: chọn `period_days: 7`, `members_per_ring: 10`,
   `contribution_amount: 1_000_000`, `min_member_weekly_income: 1_200_000` và chỉ chọn thành viên có chu kỳ
   thu nhập 1 tuần (`period_weeks == 1`) với `available_balance >= contribution_amount` tại thời điểm mở dây.
 - **Độ trễ chi trả 1 kỳ khi mở dây**: kỳ đầu của dây thu góp từ `M - 1` chân (chân hốt kỳ đầu không góp
@@ -301,9 +301,11 @@ biến thể (mở mỗi 1/2/3 kỳ, trả trội 3%) từ chuỗi `ops` trong `
   dây mới trả nghĩa vụ và phần trội cho dây cũ mà không cần bơm tiền ảo.
 - **Bảo vệ tiền cam kết (`background.py`)**: thêm hook `available_balance` (2 dòng) để chi tiêu nền không
   tiêu vào tiền cam kết cho kỳ góp sắp tới hoặc quỹ đang giữ của chủ hụi.
-- **Xử lý khi thiếu quỹ (`collapsed`)**: nếu quỹ chủ hụi không đủ trả một khoản hốt, khoản chi đó không ghi
-  vào sổ, được ghi nhận vào `unpaid_payouts`, đánh dấu `collapsed = True`, giải phóng phần tiền đang giữ
-  của thành viên và ngừng K2 tại đó; đời sống nền vẫn tiếp tục bình thường.
+- **Xử lý khi thiếu quỹ (thay đổi hành vi dừng cũ)**: trước đây khi thiếu quỹ K2 đặt `collapsed = True` và
+  dừng toàn bộ dây; nay K2 **không dừng**. Nghĩa vụ chưa đủ quỹ trả được giữ lại trong `unpaid_payouts`,
+  các dây mới vẫn mở đúng nhịp và các chân vẫn góp bình thường; ngay khi tiền góp mới vào quỹ, các nghĩa vụ
+  tồn đọng được trả bù theo thứ tự FIFO theo thời điểm đến hạn (`due_at`), giữ `pool_cash >= 0`. Thuộc tính
+  `collapsed` được giữ lại (luôn trả `False`) để tương thích API cũ.
 
 ### Giới hạn
 
@@ -381,16 +383,20 @@ chi lẹm vào tiền hụi.
   (`ring_open_offset_seconds`, `contribution_start_offset_seconds`, `contribution_spacing_seconds`,
   `payout_delay_seconds`, `ring_open_spacing_seconds`); nhịp mở dây (`open_every_periods`) và tỷ lệ trả trội
   (`bonus_rate`) đọc từ đặc tả `kich-ban.yaml` qua `parse_k2_ops`.
-- **Cơ chế sập dây (`collapse`)**: khi đến hạn chi trả mà `pool_cash` (hoặc số dư thực của `operator`)
-  không đủ thanh toán toàn bộ `payout_amount()`, hệ thống ghi nhận khoản thiếu vào `unpaid_payouts`,
-  đặt `collapsed = True`, giải phóng `_member_reserved` và ngừng mở dây mới cũng như ngừng các khoản
-  góp/chi tiếp theo, giữ `pool_cash >= 0` và không để ví khách âm.
-- **Giới hạn hiện tại**: mới dừng ở tầng sinh sự kiện `world` và kiểm thử đơn vị trong `tests/gen/test_k2.py`;
-  chưa nối vào bộ phân loại (classifier), bộ phát hiện hay luồng chạy end-to-end.
+- **Xử lý thiếu quỹ và trả muộn FIFO (thay cho cơ chế dừng cũ)**: bỏ hành vi dừng toàn bộ K2 (`collapsed = True`)
+  ở lần thiếu quỹ đầu. Khi đến hạn chi trả mà `pool_cash` (hoặc số dư thực của `operator`) chưa đủ thanh toán
+  toàn bộ `payout_amount()`, nghĩa vụ đó được giữ lại trong hàng đợi `unpaid_payouts` theo thứ tự đến hạn
+  (`due_at`), các dây mới vẫn tiếp tục mở đúng `open_every_periods` và các thành viên vẫn góp bình thường.
+  Ngay khi có tiền góp mới vào quỹ, các nghĩa vụ chưa trả được thanh toán bù theo FIFO theo hạn trả, giữ
+  `pool_cash >= 0` và không để ví khách âm. Thuộc tính `collapsed` được giữ lại (luôn `False`) để tương thích API.
+- **Đủ tuổi 16 cho các biến thể 10.T12 ở tầng nguồn**: với `k2.yaml` mặc định trên dân số nền đủ kỳ,
+  K2 chạy thông qua tuổi 16 cho cả 6 tổ hợp nhịp mở 1/2/3 kỳ và mức trội 3%/15%.
+- **Giới hạn hiện tại**: mới dừng ở tầng sinh sự kiện `world` và kiểm thử nguồn trong `tests/gen/test_k2.py`;
+  chưa nối vào bộ phân loại (classifier), bộ phát hiện hay chạy nghiệm thu hộp đen `10.T12` của lõi.
 
 
 Các thuộc tính dây, transfer và nghĩa vụ chưa trả chỉ là trạng thái nguồn nội bộ, không phải metadata cho UI
 hoặc đầu ra đáp án. Chọn tiền trả trội bằng Fraction rồi làm tròn xuống đơn vị tiền. Chỉ hỗ trợ một thành phần
 K2 trên một nguồn; chưa ghép đồng thời các quỹ/hụi khác đang review, checkpoint hoặc khôi phục sau restart.
 Cần gọi parse_k2_ops rồi truyền rõ nhịp/trội từ kết quả vào K2Scenario; chưa có factory tự nối kịch bản.
-Lựa chọn dừng toàn bộ K2 ở lần thiếu quỹ đầu cần Cao duyệt; chưa chứng minh kết luận ở mọi tuổi của K2.
+Chưa chứng minh kết luận phân loại/cảnh báo của lõi (C1+ ở mọi tuổi 5–16 của `10.T12`).
