@@ -1,10 +1,6 @@
 <div align="center">
 
-# Evidentia
-
-### An agent-native data architecture for fintech
-
-**Every conclusion the AI reaches traces back to the original transaction.**
+<img src="web/readme/banner.svg" alt="Evidentia: an agent-native data architecture for fintech. Every conclusion traces back to the original transaction." width="100%">
 
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)
@@ -12,8 +8,6 @@
 ![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)
 ![Tests](https://img.shields.io/badge/tests-2%2C600%2B-4ADE80?style=flat-square&logo=pytest&logoColor=white)
 ![Ruff](https://img.shields.io/badge/lint-ruff-D7FF64?style=flat-square&logo=ruff&logoColor=black)
-
-**Anti-fraud** · **AI assistant** · **Cybersecurity**
 
 [Live demo](https://agreeable-field-0e2d65900.4.azurestaticapps.net/) ·
 [Architecture](#architecture) ·
@@ -41,6 +35,24 @@ On that layer runs the first application, **Evidentia Investigations**. Its agen
 money, spots patterns such as a Ponzi scheme, investigates on its own and files a dossier in which every sentence is
 backed by a receipt. A human reviews it, decides and signs. Evi proposes; people conclude.
 
+<p align="center">
+  <img src="web/readme/receipt.svg" alt="A dossier sentence is a typed claim. Its amount comes from the ledger, it carries a receipt pointing to exact ledger rows, and a separate checker re-runs it before a reviewer sees it." width="100%">
+</p>
+
+## The demo
+
+<a href="https://agreeable-field-0e2d65900.4.azurestaticapps.net/">
+  <img src="web/readme/city.jpg" alt="The simulated city in the demo, with Evi on top of the central tower" width="100%">
+</a>
+
+The demo runs Evidentia over a simulated city. Buildings stand for groups of accounts, and **Evi** watches from the
+top of the central tower. When a suspicious pattern shows up, Evi investigates and files a dossier.
+
+<img src="web/readme/dossier.jpg" alt="A dossier screen: money flow drawn over the city, every transaction listed with its ID, and a plain-language summary" width="100%">
+
+A dossier on screen: the money flow drawn over the city, every transaction listed with its ID, and a short
+summary in plain words. The screens are in Vietnamese, and all data is synthetic.
+
 ## Highlights
 
 | | |
@@ -57,24 +69,9 @@ backed by a receipt. A human reviews it, decides and signs. Evi proposes; people
 
 ## Architecture
 
-```mermaid
-flowchart LR
-    L[("Event ledger<br/>append-only")] --> G["Temporal graph<br/>FUNDED_BY"]
-    G --> D["Detection"]
-    D --> T["Agent tools<br/>with receipts"]
-    T --> C["Dossier<br/>+ claim checker"]
-    C --> H(["Human review<br/>and signature"])
-    P["Pattern packs<br/>data"] -.-> D
-    Y["Policy<br/>config"] -.-> T
-    Y -.-> C
-
-    classDef core fill:#0F1B36,stroke:#60A5FA,color:#E2E8F0
-    classDef step fill:#0E1223,stroke:#334155,color:#E2E8F0
-    classDef side fill:#020617,stroke:#64748B,color:#94A3B8,stroke-dasharray:4 3
-    class L,T,C core
-    class G,D,H step
-    class P,Y side
-```
+<p align="center">
+  <img src="web/readme/architecture.svg" alt="Architecture: ledger, graph, detection, agent tools, dossier with checker, human review. Pattern packs and policy are data plugged into the core." width="100%">
+</p>
 
 The three highlighted layers carry the guarantees:
 
