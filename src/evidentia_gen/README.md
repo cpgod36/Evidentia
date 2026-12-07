@@ -1,6 +1,6 @@
 # Nền bộ sinh thế giới tổng hợp
 
-Đây là bước nền L2, theo `docs/phan-cong.md` và phần 10 của đặc tả. Chỉ dùng giao diện của
+Đây là bước nền L2, theo hợp đồng bộ sinh và phần 10 của đặc tả. Chỉ dùng giao diện của
 `ledger.py`, `catalog.py`, `canon.py`; không dùng mã điều tra hay phép chiếu của lõi.
 
 ## Có trong bước này

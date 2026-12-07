@@ -1,6 +1,6 @@
 # Công cụ cho bản demo Evidentia
 
-Đội Urus. Đề xuất 01/12/2026, **duyệt 02/12/2026**. Từ 02/12 chia việc với Long theo [phan-cong.md](phan-cong.md); frontend luôn do Cao làm.
+Đội Urus. Đề xuất 01/12/2026, **duyệt 02/12/2026**.
 
 Phạm vi: một tổ chức tài chính cài Evidentia, dữ liệu tổng hợp, agent tự chạy, người duyệt quyết định. Căn cứ: [đặc tả lõi demo](dac-ta/00-muc-luc.md), riêng giao diện và chế độ trực tuyến ở [phần 12](dac-ta/12-giao-dien-va-api.md).
 

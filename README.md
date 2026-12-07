@@ -1,64 +1,183 @@
+<div align="center">
+
 # Evidentia
 
-Kiến trúc dữ liệu cho điều tra tài chính, đặt AI ở trung tâm. Đội Urus, MoMo Tech Contest 2026.
+### An agent-native data architecture for fintech
 
-AI tự phát hiện dấu hiệu trong sổ giao dịch, tự điều tra, rồi đưa ra hồ sơ có bằng chứng truy được tới từng sự kiện. Người duyệt đọc hồ sơ và quyết định. AI không tự kết luận ai có tội.
+**Every conclusion the AI reaches traces back to the original transaction.**
 
-Ứng dụng đầu tiên trên kiến trúc này là **Evidentia Investigations**. Bản demo dùng một tổ chức tài chính giả lập với dữ liệu tổng hợp. Bản MVP nhắm bốn loại: Ponzi, cờ bạc, trốn thuế, tín dụng đen. Lõi demo làm trọn loại đầu tiên.
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)
+![SQLite](https://img.shields.io/badge/SQLite-append--only_ledger-003B57?style=flat-square&logo=sqlite&logoColor=white)
+![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)
+![Tests](https://img.shields.io/badge/tests-2%2C600%2B-4ADE80?style=flat-square&logo=pytest&logoColor=white)
+![Ruff](https://img.shields.io/badge/lint-ruff-D7FF64?style=flat-square&logo=ruff&logoColor=black)
 
-## Đọc gì trước
+**Anti-fraud** · **AI assistant** · **Cybersecurity**
 
-| Tệp | Nội dung |
+[Live demo](https://agreeable-field-0e2d65900.4.azurestaticapps.net/) ·
+[Architecture](#architecture) ·
+[Quick start](#quick-start) ·
+[Documentation](#documentation)
+
+</div>
+
+---
+
+## Why Evidentia
+
+Most fintech data stacks were built for people reading reports, not for AI agents doing the work. Bolt an AI onto
+one and you get an assistant that:
+
+- can invent a number nobody catches,
+- calls something "suspicious" but cannot point to the evidence,
+- can be steered by an instruction hidden inside the data,
+- and, when it is wrong, leaves no trail of who decided what.
+
+Evidentia does not add an AI module to an old stack. It **rebuilds the data layer** so that an AI can use it,
+check it and be held accountable for it.
+
+On that layer runs the first application, **Evidentia Investigations**. Its agent, **Evi**, watches the flow of
+money, spots patterns such as a Ponzi scheme, investigates on its own and files a dossier in which every sentence is
+backed by a receipt. A human reviews it, decides and signs. Evi proposes; people conclude.
+
+## Highlights
+
+| | |
 | --- | --- |
-| [docs/thiet-ke.md](docs/thiet-ke.md) | Thiết kế kiến trúc. Khi có mâu thuẫn, bản này thắng |
-| [docs/dac-ta/00-muc-luc.md](docs/dac-ta/00-muc-luc.md) | Đặc tả lõi demo, 12 phần, có số luật và số test |
-| [docs/cong-cu-demo.md](docs/cong-cu-demo.md) | Công cụ đã chọn và lý do |
-| [docs/phan-cong.md](docs/phan-cong.md) | Ai làm phần nào, thứ tự, tiến độ |
-| [SETUP.md](SETUP.md) | Cài máy và chạy test |
-| [AGENTS.md](AGENTS.md) | Quy tắc làm việc chung, cho người và cho agent viết mã |
+| **Append-only event ledger** | Nothing is updated or deleted: a correction is a new event. Every event keeps two clocks (when it happened and when the system learned it), its provenance and who wrote it. |
+| **Facts, guesses and decisions kept apart** | What the system observed, what the AI suspects and what a person confirmed are different kinds of record. A guess can never be stored as a fact. |
+| **Tools with receipts** | The agent never reads raw data. It calls deterministic tools scoped to its case, and every result carries a receipt pointing to the exact ledger rows, even when the answer is "nothing found". Every call is logged and metered. |
+| **Typed claims, independently re-checked** | Each sentence in a dossier is a typed claim tied to receipts. A separate checker re-runs it against the ledger. Amounts and dates are filled in from data, never typed by the model. |
+| **One way out** | Data reaches a model only through a gate that is closed by default. The gate builds the text itself from labelled values, scans it, and logs every send, allowed or refused. |
+| **Defences against injected text** | Text written outside the institution, such as a transfer note, is fenced off and treated as data, never as instructions. |
+| **Money flow that follows the money** | A time-aware graph with `FUNDED_BY` edges shows which incoming money each payment was made of, across clustered accounts. |
+| **Humans stay in charge** | Sealed spot checks measure the agent against known answers. Random samples measure what the detectors miss. Two reviewers who disagree escalate to a third. |
+| **Pattern packs as data** | Each kind of violation is a pack (indicators, rules and legitimate look-alikes) plugged into the core. When the law changes, the policy file changes, not the code. |
 
-## Cấu trúc
+## Architecture
 
+```mermaid
+flowchart LR
+    L[("Event ledger<br/>append-only")] --> G["Temporal graph<br/>FUNDED_BY"]
+    G --> D["Detection"]
+    D --> T["Agent tools<br/>with receipts"]
+    T --> C["Dossier<br/>+ claim checker"]
+    C --> H(["Human review<br/>and signature"])
+    P["Pattern packs<br/>data"] -.-> D
+    Y["Policy<br/>config"] -.-> T
+    Y -.-> C
+
+    classDef core fill:#0F1B36,stroke:#60A5FA,color:#E2E8F0
+    classDef step fill:#0E1223,stroke:#334155,color:#E2E8F0
+    classDef side fill:#020617,stroke:#64748B,color:#94A3B8,stroke-dasharray:4 3
+    class L,T,C core
+    class G,D,H step
+    class P,Y side
 ```
-src/evidentia/          lõi: sổ sự kiện, ngăn điều tra, đồ thị, FUNDED_BY, gộp cụm
-tests/                  test của lõi (pytest, Hypothesis)
-docs/dac-ta/            đặc tả; danh-muc-su-kien.yaml là nguồn duy nhất của 64 loại sự kiện
-docs/                   thiết kế, đề bài, công cụ, phân công
+
+The three highlighted layers carry the guarantees:
+
+1. **The ledger** makes history permanent and every fact attributable.
+2. **The tools** are the only way the agent sees data, and each answer comes with its receipt.
+3. **The dossier and its checker** let nothing reach a reviewer that the ledger cannot back up.
+
+### How a case moves through the system
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Ledger
+    participant Detector
+    participant Evi as Evi (agent)
+    participant Tools
+    participant Checker
+    participant Reviewer
+
+    Ledger->>Detector: new events
+    Detector->>Evi: signal on a cluster of accounts
+    loop investigation, scoped to the case and metered
+        Evi->>Tools: query
+        Tools-->>Evi: result + receipt
+    end
+    Evi->>Checker: draft dossier of typed claims
+    Checker-->>Evi: every claim re-run against the ledger
+    Evi->>Reviewer: dossier with evidence
+    Reviewer->>Ledger: decision and signature, recorded as events
 ```
 
-Các thư mục mới (bộ sinh thế giới giả lập, cài đặt thứ hai của vị từ, giao diện) được tạo theo [phân công](docs/phan-cong.md).
+## Quick start
 
-## Chạy nhanh
+You need [uv](https://docs.astral.sh/uv/), which fetches Python 3.12 for you.
 
 ```bash
+git clone https://github.com/cpgod36/Evidentia.git
+cd Evidentia
+
 uv sync
-uv run pytest -o addopts="" -q
+uv run pytest -o addopts="" -q      # 2,600+ tests
 uv run ruff check .
 ```
 
-Chi tiết ở [SETUP.md](SETUP.md).
+Run the API together with the reviewer screens (Node 22 or later is needed only to build the screens):
 
-## Nền tảng kho đáp án (L3 bước đầu)
+```bash
+cd web && npm ci && npm run build && cd ..
+uv run python -m evidentia_server.main    # http://127.0.0.1:8000
+```
 
-- **API (`src/evidentia_gen/answers.py`)**:
-  - `AnswerCase`, `AnswerManifest`: mô tả danh sách ca giả lập có phiên bản (`manifest_version`, `seed`, `seed_use` là `"tuning"` hoặc `"report"`, `generator_version`, `cases`, `metadata`); chuẩn hóa byte JSON tất định qua `evidentia.canon.canonical` và từ chối `float`.
-  - `seal_answers(manifest, output_dir, *, protected_roots=(), seed_registry=None) -> SealedAnswerRef`: kiểm tra `output_dir` sau khi phân giải đường dẫn và symlink phải nằm ngoài kho mã được bảo vệ, ghi độc quyền không ghi đè `answers.json` và `answers.sha256`, chỉ trả đường dẫn và mã SHA-256 cho bên gọi riêng tư. Tham số `seed_registry` là tùy chọn (opt-in): caller cũ không truyền vẫn chạy bình thường; khi truyền vào, `seal_answers` gọi `seed_registry.reserve(manifest.seed, manifest.seed_use)` trước khi tạo hoặc ghi tệp đáp án.
-  - `verify_sealed_answers(manifest_path, expected_sha256, *, seal_path=None) -> AnswerManifest`: đối chiếu SHA-256 đã chốt trước khi chạy, từ chối tệp bị sửa, sai định dạng chuẩn hoặc chứa `float`.
-- **Seed registry (`src/evidentia_gen/seed_registry.py`)**:
-  - `SeedRegistry(registry_path, *, protected_roots=())`: sổ đăng ký JSON có phiên bản (`registry_version = 1`), khóa vĩnh viễn mỗi seed nguyên không âm với `"tuning"` hoặc `"report"` trong phạm vi **một tệp registry dùng chung cho mỗi thí nghiệm**.
-  - Gán lặp lại cùng vai trò là bất biến (giữ nguyên nội dung tệp); gán sang vai trò đối lập bị từ chối (`SeedConflictError`) và không làm đổi tệp. Từ chối `bool`, `float`, số âm, `seed_use` không hợp lệ và trạng thái JSON hỏng (`SeedRegistryCorruptError`).
-  - Bảo vệ đường dẫn ngoài kho mã qua `validate_output_dir`, từ chối symlink tệp/khóa, tuần tự hóa các lượt ghi đồng thời bằng khóa độc quyền (`RegistryLockError`, bận thì fail-closed) và thay thế một tệp nguyên tử (`os.replace`).
-- **Quyết định**: tái sử dụng `canonical`/`sha256_hex` từ `src/evidentia/canon.py`; không thêm đường đọc hay hook import nào vào lõi `src/evidentia/`.
-- **Giới hạn**:
-  - Đây mới là các thành phần nền L3 tối giản, **chưa phải** toàn bộ L3, chưa tích hợp kho đáp án riêng tư và chưa xuất đáp án thật từ bộ sinh.
-  - Phải dùng **một tệp registry chung cho mỗi thí nghiệm**; không có cơ chế bảo đảm toàn cục giữa nhiều tệp registry riêng lẻ.
-  - Nếu tiến trình ghi sập đột ngột giữa chừng (crash/SIGKILL), tệp `.lock` cũ có thể còn sót lại (stale lock) và chặn các lượt ghi sau cho tới khi người vận hành kiểm tra và xóa thủ công.
-  - Nếu `seal_answers(..., seed_registry=...)` gọi `reserve` thành công nhưng bước ghi `answers.json`/`answers.sha256` sau đó thất bại, phần giữ chỗ seed trong registry vẫn có thể còn lại.
-  - Kiểm tra đường dẫn/symlink ở tầng ứng dụng không thay thế hay bảo đảm cô lập quyền ở mức hệ điều hành. Caller vẫn phải chốt và giữ hash độc lập trước lượt thử, đồng thời khai mọi checkout cần bảo vệ trong `protected_roots`.
+See [SETUP.md](SETUP.md) for settings, local models and troubleshooting.
 
-## Đội
+## Project layout
 
-- Phan Chí Cao ([@cpgod36](https://github.com/cpgod36)): trưởng nhóm, lõi, giao diện, review và merge.
-- Võ Phùng Nhật Long ([@nhlcngdz](https://github.com/nhlcngdz)): thế giới giả lập, cài đặt thứ hai của vị từ, model chạy trong máy.
+```
+src/evidentia/          the core: ledger, graph, FUNDED_BY, clustering, tools, claims, checker, gate, case lifecycle
+src/evidentia/api/      the HTTP API behind the reviewer screens
+src/evidentia_server/   the server that runs the core over a simulated world
+src/evidentia_gen/      the synthetic world generator: population, base income, transactions, scenarios
+packs/ponzi/            the first pattern pack: indicators, rules, policy, legitimate look-alikes
+web/                    reviewer screens (React, TypeScript, Vite)
+do-model/               benchmarks for local models on synthetic data
+tests/                  pytest and Hypothesis property tests
+docs/                   architecture design and the numbered specification
+```
 
-Kho mã riêng tư.
+## Design principles
+
+- **Deterministic.** Same input and same seed give byte-identical output. No wall clock, no unseeded randomness.
+- **Exact money.** Amounts are integers in the smallest unit; ratios are `Fraction`s. No floats for money or for
+  anything that is hashed.
+- **One source of truth.** Event types live in a machine-readable catalog
+  ([`danh-muc-su-kien.yaml`](docs/dac-ta/danh-muc-su-kien.yaml)); the code reads it instead of copying it.
+- **Rules you can trace.** Tests are named after the specification rule they check, so every "must" and
+  "must not" leads to its tests.
+- **Synthetic data only.** Everything here runs on generated data. Local models listen on `127.0.0.1` only.
+
+## Tech stack
+
+| Layer | Technology |
+| --- | --- |
+| Core | Python 3.12, uv, SQLite, PyYAML |
+| API | FastAPI, Uvicorn |
+| Screens | React 19, TypeScript, Vite |
+| Testing | pytest, Hypothesis, pytest-xdist, Ruff |
+| Models | pluggable transports: Gemini API, or local models through Ollama |
+
+## Documentation
+
+The design documents are written in Vietnamese.
+
+| Document | What it covers |
+| --- | --- |
+| [docs/thiet-ke.md](docs/thiet-ke.md) | The architecture design |
+| [docs/dac-ta/00-muc-luc.md](docs/dac-ta/00-muc-luc.md) | The specification: 12 parts with numbered rules and tests |
+| [docs/ho-so-mau.md](docs/ho-so-mau.md) | Six sample dossiers, written out in full |
+| [docs/cong-cu-demo.md](docs/cong-cu-demo.md) | Tool choices and why |
+| [docs/proposal.md](docs/proposal.md) | The original proposal |
+
+## Team Urus
+
+Built for **MoMo Tech Contest 2026**.
+
+- **Phan Chí Cao** ([@cpgod36](https://github.com/cpgod36)): architecture, core, screens
+- **Võ Phùng Nhật Long** ([@nhlcngdz](https://github.com/nhlcngdz)): simulated world, local model benchmarks

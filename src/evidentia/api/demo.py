@@ -32,7 +32,7 @@ class DemoPolicy:
 
 
 class WorldControl(Protocol):
-    """The generator's three ways in (contract L2 of docs/phan-cong.md), seen from the panel. Each returns the
+    """The generator's three ways in (the generator contract L2), seen from the panel. Each returns the
     description of the world: seed, scenario, data mode, length in weeks, the current time `now`, generator
     version. Times are simulated microseconds, as in the ledger. None returns which case is which or the answers."""
 

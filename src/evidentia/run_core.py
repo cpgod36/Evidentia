@@ -1,4 +1,4 @@
-"""The core as a black box over a synthetic world (contract L2 of docs/phan-cong.md, part 12 section 4.1).
+"""The core as a black box over a synthetic world (the generator contract L2, part 12 section 4.1).
 
 The generator and the core take turns, one simulated day at a time, on the same ledger and the same clock:
 
