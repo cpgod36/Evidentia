@@ -1,88 +1,86 @@
-# Cài máy
+# Setup
 
-Cho người mới vào dự án. Chạy được trên Windows, macOS và Linux. Lệnh dưới đây dùng cú pháp bash; trên Windows dùng Git Bash hoặc PowerShell đều được.
+Evidentia runs on Windows, macOS and Linux. The commands below use bash syntax; on Windows, Git Bash and PowerShell
+both work.
 
-## 1. Cài công cụ
+## 1. Tools
 
-| Công cụ | Bản | Ghi chú |
+| Tool | Version | Notes |
 | --- | --- | --- |
-| Git | 2.40 trở lên | |
-| uv | 0.13 trở lên | [docs.astral.sh/uv](https://docs.astral.sh/uv/getting-started/installation/). uv tự tải Python 3.12, không cần cài Python riêng |
-| GitHub CLI `gh` | tùy chọn | Mở PR từ dòng lệnh cho tiện |
-| Ollama | bản mới nhất | Chỉ cần cho việc chạy model trong máy (xem mục 5) |
+| Git | 2.40 or later | |
+| [uv](https://docs.astral.sh/uv/getting-started/installation/) | 0.13 or later | Fetches Python 3.12 by itself; no separate Python install needed |
+| Node.js | 22 or later | Only to build the reviewer screens in `web/` |
+| [Ollama](https://ollama.com/) | latest | Optional, only to run a model on your own machine (section 6) |
 
-Không cần Docker, không cần Node, trừ khi làm giao diện. Giao diện do Cao làm.
-
-## 2. Lấy mã
-
-Nhận lời mời vào kho `cpgod36/evidentia` trên GitHub trước, rồi:
+## 2. Get the code
 
 ```bash
-git clone https://github.com/cpgod36/evidentia.git
-cd evidentia
-git config user.name  "Tên của bạn"
-git config user.email "email-github-cua-ban"
+git clone https://github.com/cpgod36/Evidentia.git
+cd Evidentia
 ```
 
-Kho đã có `.gitattributes` ép xuống dòng kiểu LF. Không cần chỉnh `core.autocrlf`.
+The repository ships a `.gitattributes` that keeps LF line endings; there is no need to change `core.autocrlf`.
 
-## 3. Cài thư viện và chạy test
+## 3. Install and run the tests
 
 ```bash
-uv sync                                   # tạo .venv, cài cả nhóm dev (pytest, hypothesis, ruff)
-uv run pytest -o addopts="" -q            # toàn bộ test, khoảng 30 giây
-uv run ruff check .                       # soát mã, phải sạch
+uv sync                                   # creates .venv with the dev group (pytest, Hypothesis, Ruff)
+uv run pytest -o addopts="" -q            # the whole suite
+uv run ruff check .                       # lint, should be clean
 ```
 
-Đúng thì pytest báo toàn bộ test đạt (`passed`), không có `failed` hay `error`. Nếu không như vậy thì báo Cao trước khi làm gì khác.
+On a multi-core machine the suite runs much faster in parallel:
 
-Trên Windows, khi in tiếng Việt ra màn hình bị lỗi mã hóa, đặt biến `PYTHONIOENCODING=utf-8`.
+```bash
+uv run pytest -o addopts="" -q -n auto --dist loadgroup
+```
 
-Chạy một tệp hoặc một test:
+Run one file or one rule:
 
 ```bash
 uv run pytest -o addopts="" -q tests/test_cluster.py
 uv run pytest -o addopts="" -q -k T18
 ```
 
-Thêm thư viện: `uv add <ten>` (hoặc `uv add --dev <ten>` cho thứ chỉ dùng khi test). Commit cả `pyproject.toml` và `uv.lock`, và ghi lý do trong PR.
+If Vietnamese text prints badly on Windows, set `PYTHONIOENCODING=utf-8`.
 
-## 4. Khóa API
-
-Khóa chỉ để trong tệp `.env` ở gốc kho. Tệp này đã nằm trong `.gitignore`.
-
-- Không commit, không dán vào chat, không in ra log, không gửi qua tin nhắn.
-- Mỗi người dùng khóa của chính mình. Cao không gửi khóa Gemini của Cao cho ai.
-- Việc của Long hiện tại không cần khóa nào.
-
-Tên biến Gemini: `GEMINI_API_KEY1` … `GEMINI_API_KEY5`. Bản miễn phí của Gemini chỉ được nhận dữ liệu tổng hợp (xem [AGENTS.md](AGENTS.md)).
-
-## 5. Ollama (model chạy trong máy)
+## 4. Run the server and the screens
 
 ```bash
-nvidia-smi                                # xem tên GPU và VRAM, gửi kết quả cho Cao
+cd web
+npm ci
+npm run build                             # writes web/dist
+cd ..
+uv run python -m evidentia_server.main    # http://127.0.0.1:8000
+```
+
+The server serves the built screens at `/` next to the API. Without `web/dist` it serves the API alone. Settings come
+from environment variables:
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `EVIDENTIA_SEED` | Seed of the default simulated world | `7` |
+| `EVIDENTIA_PROFILE` | Size of the simulated world | `demo` |
+| `EVIDENTIA_TAPES` | Folder of recorded model runs, one JSON tape per file | none |
+| `EVIDENTIA_HOST`, `EVIDENTIA_PORT` | Where to listen | `127.0.0.1`, `8000` |
+
+For live reloading while working on the screens, run `npm run dev` in `web/` with the server running.
+
+## 5. API keys
+
+Keys for hosted models go in a `.env` file at the repository root. `.env` is already in `.gitignore`.
+
+- Never commit a key, paste it into an issue or print it to a log.
+- Send only synthetic data to a free hosted tier.
+
+## 6. Local models (Ollama)
+
+```bash
 ollama pull qwen3.5:9b
 ollama pull gemma4:e2b
 ```
 
-Ollama không có mật khẩu. **Không** đặt `OLLAMA_HOST=0.0.0.0` và không mở cổng 11434 ra mạng chung, kể cả wifi trường hay quán. Cần nối hai máy thì dùng Tailscale hoặc đường hầm SSH.
+Ollama has no password, so keep it on `127.0.0.1`: do not set `OLLAMA_HOST=0.0.0.0` or open port 11434 to a shared
+network. To reach a model on another machine, use an SSH tunnel or a private network such as Tailscale.
 
-## 6. Agent viết mã
-
-- **Codex** (Long): tự đọc [AGENTS.md](AGENTS.md) ở gốc kho.
-- **Claude Code** (Cao): đọc [CLAUDE.md](CLAUDE.md), tệp này nạp lại AGENTS.md.
-
-Hai agent theo cùng một bộ quy tắc. Không cần dán quy tắc vào lời nhắc.
-
-## 7. Quy trình mỗi việc
-
-```bash
-git switch main && git pull
-git switch -c long/ten-viec               # nhánh mới cho mỗi việc
-# ... viết mã và test ...
-uv run pytest -o addopts="" -q && uv run ruff check .
-git push -u origin long/ten-viec
-gh pr create --base main --reviewer cpgod36
-```
-
-Sau đó dừng lại. Chỉ Cao review và merge. Quy tắc đầy đủ ở [AGENTS.md](AGENTS.md).
+Benchmarks for these models on synthetic data are in [do-model/](do-model/).

@@ -1,4 +1,4 @@
-"""The generator behind the panel (contract L2 of docs/phan-cong.md), for one trial world.
+"""The generator behind the panel (the generator contract L2), for one trial world.
 
     BackgroundWorld(seed, data)   ->  a new synthetic ledger with the background population, stopped at the time 0
                                       of the scenario; `describe`, `advance(until)`, `inject(case, target)`

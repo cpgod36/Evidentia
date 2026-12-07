@@ -1,4 +1,4 @@
-"""Repository rules that keep the UI design out of the repo (AGENTS.md section 2, items 4 and 5)."""
+"""Repository rules that keep the UI design out of the repo: no design folder, no links to it, images only in web/."""
 
 import shutil
 import subprocess

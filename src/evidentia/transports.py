@@ -164,7 +164,7 @@ class Transports:
 # ---------- the inside model ----------
 
 class InsideModel:
-    """Ollama on this machine. It is never given an address off 127.0.0.1 (AGENTS.md 7.4)."""
+    """Ollama on this machine. It is never given an address off 127.0.0.1: Ollama has no password."""
 
     def __init__(self, model: str, url: str = f"http://{LOOPBACK}:11434", post=http_post, timeout: float = 600):
         u = urlsplit(url)
